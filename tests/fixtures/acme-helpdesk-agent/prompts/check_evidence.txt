@@ -1,0 +1,8 @@
+Check whether the evidence backs the diagnosis before this ticket is handed to a human.
+
+Diagnosis: $diagnosis
+Evidence: $evidence
+Facts: $facts
+
+Return JSON only:
+{"supported": boolean, "gaps": [string]}

@@ -1,0 +1,164 @@
+# Curated candidate catalog. Numbers are PRIORS to be tested, not measurements.
+# Edit this file to add models your gateway can call. `suggest` may overlay
+# live price and availability from the configured gateway when that lookup works.
+version: 1
+updated: "2026-12-26"
+priors_notice: >
+  Cost and latency figures in this catalog are priors for choosing what to test.
+  They are not measurements from your traffic. The run report replaces them with
+  measured quality, cost, and latency.
+
+classes:
+  code:
+    summary: Deterministic rule on structured input.
+    typical_latency_ms: 2
+  decision:
+    summary: Decision model that returns a label plus calibrated probabilities.
+    typical_latency_ms: 300
+  small:
+    summary: Small or cheap generative model for narrow, high-volume work.
+    typical_latency_ms: 700
+  mid:
+    summary: Mid-size generative model; useful JSON mode and moderate reasoning.
+    typical_latency_ms: 1100
+  frontier:
+    summary: Frontier reasoning model. Use as a ceiling check or for hard reasoning.
+    typical_latency_ms: 1600
+
+models:
+  - id: code-rule
+    class: code
+    model: code
+    provider: code
+    family: code
+    strengths: [code, yes_no, pick_one, extraction]
+    prior_latency_ms: 2
+    prior_cost_per_request: 0.0
+    notes: Only when the step is a structured rule.
+
+  - id: decision-clef
+    class: decision
+    model: cloudflare/clef-flash
+    provider: openrouter-decisions
+    family: cloudflare
+    supports_decisions: true
+    strengths: [yes_no, pick_one, rank]
+    prior_latency_ms: 280
+    prior_cost_per_request: 0.00002
+    notes: Cloudflare Clef Flash on the OpenRouter Decisions API.
+
+  - id: decision-mercury
+    class: decision
+    model: inception/mercury-decide
+    provider: openrouter-decisions
+    family: inception
+    supports_decisions: true
+    strengths: [yes_no, pick_one, rank]
+    prior_latency_ms: 280
+    prior_cost_per_request: 0.00002
+    aliases: [mercury-decide, inception/mercury, mercury decide]
+    notes: Inception Mercury Decide. The Decisions slug is inception/mercury-decide. Live runs drop it when the gateway model list does not include that id.
+
+  - id: decision-liquid
+    class: decision
+    model: liquid/d1.3
+    provider: openrouter-decisions
+    family: liquid
+    supports_decisions: true
+    strengths: [yes_no, pick_one, rank]
+    prior_latency_ms: 300
+    prior_cost_per_request: 0.00002
+    aliases: [liquid/d1, liquid/d1.2]
+    notes: Liquid D1 on OpenRouter Decisions. liquid/d1 is the retired slug.
+
+  - id: small-openai
+    class: small
+    model: openai/gpt-4o-mini
+    provider: litellm
+    family: openai
+    strengths: [yes_no, pick_one, rank, extraction, summarization, writing]
+    prior_latency_ms: 700
+    input_cost_per_mtok: 0.15
+    output_cost_per_mtok: 0.60
+    output_mode: json
+
+  - id: small-anthropic
+    class: small
+    model: anthropic/claude-haiku-4.5
+    provider: litellm
+    family: anthropic
+    strengths: [extraction, summarization, writing, pick_one]
+    prior_latency_ms: 650
+    input_cost_per_mtok: 0.80
+    output_cost_per_mtok: 4.00
+    output_mode: json
+    aliases: [anthropic/claude-haiku-4-5, claude-haiku-4-5-20251001]
+
+  - id: small-groq
+    class: small
+    model: openai/gpt-oss-20b
+    provider: groq
+    family: groq
+    strengths: [yes_no, pick_one, extraction, summarization]
+    prior_latency_ms: 400
+    input_cost_per_mtok: 0.10
+    output_cost_per_mtok: 0.50
+    output_mode: json
+    notes: Replaces retired llama-3.1-8b-instant on Groq.
+
+  - id: small-groq-qwen
+    class: small
+    model: qwen/qwen3.8-27b
+    provider: groq
+    family: qwen
+    strengths: [yes_no, pick_one, extraction, summarization]
+    prior_latency_ms: 350
+    input_cost_per_mtok: 0.20
+    output_cost_per_mtok: 0.60
+    output_mode: json
+
+  - id: small-google
+    class: small
+    model: google/gemini-2.0-flash
+    provider: litellm
+    family: google
+    strengths: [extraction, summarization, pick_one, yes_no]
+    prior_latency_ms: 500
+    input_cost_per_mtok: 0.10
+    output_cost_per_mtok: 0.40
+    output_mode: json
+
+  - id: mid-openai
+    class: mid
+    model: openai/gpt-4o
+    provider: litellm
+    family: openai
+    strengths: [extraction, summarization, writing, diagnosis, rank]
+    prior_latency_ms: 1100
+    input_cost_per_mtok: 2.50
+    output_cost_per_mtok: 10.00
+    output_mode: json
+    reasoning_effort: low
+
+  - id: frontier-anthropic
+    class: frontier
+    model: anthropic/claude-sonnet-4.6
+    provider: litellm
+    family: anthropic
+    aliases: [anthropic/claude-sonnet-4-6, anthropic/claude-sonnet-4]
+    strengths: [diagnosis, writing, summarization]
+    prior_latency_ms: 1600
+    input_cost_per_mtok: 3.00
+    output_cost_per_mtok: 15.00
+    reasoning_effort: medium
+
+  - id: frontier-openai
+    class: frontier
+    model: openai/gpt-4.1
+    provider: litellm
+    family: openai
+    strengths: [diagnosis, writing]
+    prior_latency_ms: 1500
+    input_cost_per_mtok: 2.00
+    output_cost_per_mtok: 8.00
+    reasoning_effort: high

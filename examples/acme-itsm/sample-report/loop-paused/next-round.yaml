@@ -1,0 +1,25 @@
+round: 2
+instructions: Edit candidates, prompts, cases, or targets. Then run model-selector
+  loop --continue --next-round next-round.yaml --approve-round. The loop will not
+  advance on its own.
+steps:
+- task_id: gateway-classify
+  accuracy_target: 0.85
+  max_cost_usd_per_run: 0.044446
+  max_latency_ms: 1
+  prompt: Is this a Service Request, Incident, Problem, or Change?
+  candidates:
+  - model: mock-code
+    provider: mock
+    why: 'The step looks like a structured rule or can be checked as one. Test code
+      first: if it clears the bar, no model call is needed.'
+  - model: mock-decision
+    provider: mock
+    why: pick_one returns a label, rank, or probability. A decision model is worth
+      testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.
+  - model: mock-decision
+    provider: mock
+    why: pick_one returns a label, rank, or probability. A decision model is worth
+      testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.

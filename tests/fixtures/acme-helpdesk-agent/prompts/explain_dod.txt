@@ -1,0 +1,9 @@
+The definition of done failed. Explain why in plain language.
+
+Playbook: $playbook_id
+Definition of done: $definition
+Observed: $observed
+Actions: $actions
+
+Return JSON only:
+{"explanation": string, "missing": [string]}

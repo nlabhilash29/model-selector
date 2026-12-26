@@ -1,0 +1,39 @@
+{
+  "articles": [
+    {
+      "id": "kb-password-self",
+      "title": "Reset your Acme password",
+      "playbooks": ["password_reset"],
+      "answers_fully": true,
+      "body": "Go to https://id.acme.example/reset, enter your work email, and follow the link. The link expires in 30 minutes. If you are locked out of MFA as well, reply and we will open an MFA reset."
+    },
+    {
+      "id": "kb-mailbox-archive",
+      "title": "Free space in a full mailbox",
+      "playbooks": ["mailbox_full"],
+      "answers_fully": true,
+      "body": "Open Outlook, run Mailbox Cleanup, and archive items older than 12 months to the online archive. The quota is 50 GB. If you still cannot send, we can raise a temporary quota."
+    },
+    {
+      "id": "kb-printer-driver",
+      "title": "Reconnect to a floor printer",
+      "playbooks": ["printer"],
+      "answers_fully": false,
+      "body": "Remove the printer, add it again from the office print server, and print a test page. If the queue is stuck for everyone on the floor, this is an incident for endpoint support."
+    },
+    {
+      "id": "kb-vpn-basics",
+      "title": "VPN client checks",
+      "playbooks": ["vpn_failing"],
+      "answers_fully": false,
+      "body": "Confirm you are on a trusted network, quit the VPN client, and reconnect. If the gateway is degraded, support will reroute you."
+    },
+    {
+      "id": "kb-figma-request",
+      "title": "How Figma access is granted",
+      "playbooks": ["grant_app_access"],
+      "answers_fully": false,
+      "body": "Viewer and editor seats are granted by the help desk when a seat is free. Admin seats need your manager to approve."
+    }
+  ]
+}

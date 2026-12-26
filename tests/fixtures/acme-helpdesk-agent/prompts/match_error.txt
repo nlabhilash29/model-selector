@@ -1,0 +1,8 @@
+Map this messy vendor error onto one known category.
+
+Known categories: $categories
+Known codes: $codes
+Error text: $error_text
+
+Return JSON only:
+{"category": string, "code": string, "confidence": number}

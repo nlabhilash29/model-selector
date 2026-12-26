@@ -1,0 +1,31 @@
+version: 1
+budget_usd: 2.0
+targets:
+  default:
+    accuracy: 0.80
+    latency_ms: 2000
+weights:
+  quality: 0.55
+  cost: 0.25
+  latency: 0.20
+repeats: 1
+synthetic_per_example: 0
+provider: mock
+judge_model: mock-judge
+generator_model: mock-generator
+reasoning_model: mock-frontier
+reasoning_provider: mock
+max_rounds: 1
+max_cases_per_task: 3
+# Sample-run setting for this fixture only.
+ranking:
+  priority: accuracy
+  limits:
+    accuracy: hard
+    cost: hard
+    latency: soft
+log_mapping:
+  steps_field: steps
+  step_field: step
+  input_field: input
+  expected_field: output

@@ -1,0 +1,94 @@
+{
+  "allowed_models": [
+    "mock-small",
+    "mock-frontier",
+    "mock-decision"
+  ],
+  "routes": {
+    "anchor-extraction": {
+      "model": "mock-small",
+      "tier": "small",
+      "provider_pin": null,
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "anchor-extraction:frontier-a",
+        "when": {
+          "on_fail": true
+        },
+        "confidence_threshold": 0.6
+      }
+    },
+    "gateway-classify": {
+      "model": "mock-decision",
+      "tier": "decision",
+      "provider_pin": null,
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "gateway-classify:frontier-a:low",
+        "when": {
+          "confidence_below": 0.6
+        },
+        "confidence_threshold": 0.6
+      }
+    },
+    "handover-summary": {
+      "model": "mock-small",
+      "tier": "small",
+      "provider_pin": null,
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "handover-summary:frontier-a",
+        "when": {
+          "on_fail": true
+        },
+        "confidence_threshold": 0.6
+      }
+    },
+    "playbook-rank": {
+      "model": "mock-decision",
+      "tier": "decision",
+      "provider_pin": null,
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "playbook-rank:frontier-a:low",
+        "when": {
+          "on_fail": true
+        },
+        "confidence_threshold": 0.6
+      }
+    },
+    "policy-check": {
+      "model": "mock-decision",
+      "tier": "decision",
+      "provider_pin": null,
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "policy-check:frontier-a:low",
+        "when": {
+          "confidence_below": 0.6
+        },
+        "confidence_threshold": 0.6
+      }
+    },
+    "root-cause": {
+      "model": "mock-frontier",
+      "tier": "frontier",
+      "provider_pin": null,
+      "fallback": {
+        "tier": "human",
+        "model": null,
+        "candidate_id": null,
+        "when": {
+          "on_fail": true
+        },
+        "confidence_threshold": 0.6
+      }
+    }
+  },
+  "note": "Optional OpenRouter allow-list derived from model-decisions.yaml. The neutral file remains the source of truth."
+}

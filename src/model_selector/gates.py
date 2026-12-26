@@ -1,0 +1,234 @@
+"""Human approval gates. There is no blanket yes."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from model_selector.limits import MAX_YAML_BYTES, LimitExceeded, read_text_limited
+from model_selector.privacy import restrict_file, safe_error
+from model_selector.secrets import redact_mapping
+
+# Ordered developer gates. calibration and plan run before any model call.
+# logs is data-access. spend is the hard cap. round is the between-rounds pick.
+# pr is the final reviewable pull request. Nothing auto-merges.
+GATES = ("calibration", "logs", "plan", "send", "spend", "judge", "round", "write", "pr", "watch")
+APPROVAL_MAX_AGE = timedelta(hours=24)
+
+
+class ApprovalRequired(RuntimeError):
+    pass
+
+
+class DryRunComplete(RuntimeError):
+    def __init__(self, summaries: list[dict[str, Any]]) -> None:
+        super().__init__("dry-run: no action taken")
+        self.summaries = summaries
+
+
+@dataclass
+class ApprovalState:
+    flags: set[str] = field(default_factory=set)
+    approvals_file: Path | None = None
+    approver: str = "unknown"
+    dry_run: bool = False
+    audit_path: Path = field(default_factory=lambda: Path(".model-selector") / "approvals.jsonl")
+    summaries: list[dict[str, Any]] = field(default_factory=list)
+    plan_sha256: str | None = None
+
+    def approved_in_file(self, gate: str) -> bool:
+        if not self.approvals_file or not self.approvals_file.exists():
+            return False
+        try:
+            raw = read_text_limited(self.approvals_file, MAX_YAML_BYTES)
+        except (OSError, LimitExceeded):
+            return False
+        data = yaml.safe_load(raw) or {}
+        if not isinstance(data, dict):
+            return False
+        if not self.plan_sha256 or data.get("plan_sha256") != self.plan_sha256:
+            return False
+        expires = data.get("expires_at")
+        if not expires or _expired(str(expires)):
+            return False
+        gates = data.get("gates") or {}
+        if not isinstance(gates, dict):
+            return False
+        entry = gates.get(gate)
+        if entry is True:
+            return False  # a bare true is not a reviewed approval
+        if isinstance(entry, dict) and entry.get("approved") is True and entry.get("approver"):
+            return True
+        return False
+
+
+_STATE = ApprovalState()
+
+
+def configure(
+    *,
+    flags: set[str] | None = None,
+    approvals_file: Path | None = None,
+    approver: str | None = None,
+    dry_run: bool = False,
+    audit_path: Path | None = None,
+    plan_sha256: str | None = None,
+) -> ApprovalState:
+    global _STATE
+    _reject_env_bypass()
+    _STATE = ApprovalState(
+        flags=set(flags or []),
+        approvals_file=approvals_file,
+        approver=approver or os.environ.get("MODEL_SELECTOR_APPROVER") or os.environ.get("USER") or "unknown",
+        dry_run=dry_run,
+        audit_path=audit_path or Path(".model-selector") / "approvals.jsonl",
+        plan_sha256=plan_sha256,
+    )
+    return _STATE
+
+
+def bind_plan(plan_sha256: str) -> None:
+    _STATE.plan_sha256 = plan_sha256
+
+
+def current() -> ApprovalState:
+    return _STATE
+
+
+def require(gate: str, summary: dict[str, Any]) -> None:
+    if gate not in GATES:
+        raise ValueError(f"unknown gate {gate}")
+    state = _STATE
+    record = {"gate": gate, "summary": _safe_summary(summary)}
+    state.summaries.append(record)
+    print(f"Approval required [{gate}]: {json.dumps(record['summary'], sort_keys=True)}", file=sys.stderr)
+    if state.plan_sha256:
+        print(f"Plan hash: {state.plan_sha256}", file=sys.stderr)
+    if state.dry_run:
+        _audit(gate, "dry-run", record["summary"], state)
+        return
+    if gate in state.flags or state.approved_in_file(gate):
+        _audit(gate, "approved", record["summary"], state)
+        _record_yaml(gate, "approved", record["summary"], state)
+        return
+    if sys.stdin.isatty():
+        from model_selector.interactive import ask
+
+        answer = ask(f"Approve {gate}? [y/N] ", optional=True).strip().lower()
+        if answer in {"y", "yes"}:
+            _audit(gate, "approved", record["summary"], state)
+            _record_yaml(gate, "approved", record["summary"], state)
+            return
+        _audit(gate, "denied", record["summary"], state)
+        raise ApprovalRequired(f"Gate {gate} was not approved. Nothing further was done.")
+    _audit(gate, "blocked", record["summary"], state)
+    raise ApprovalRequired(
+        f"Gate {gate} needs explicit approval. Re-run with --approve-{gate} "
+        f"or a reviewed approvals file bound to this plan hash. A blanket yes is not accepted."
+    )
+
+
+def finish_dry_run() -> None:
+    if _STATE.dry_run:
+        raise DryRunComplete(_STATE.summaries)
+
+
+def abort_if_dry_run() -> None:
+    finish_dry_run()
+
+
+def _expired(value: str) -> bool:
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    if stamp <= now:
+        return True
+    if stamp - now > APPROVAL_MAX_AGE + timedelta(minutes=5):
+        return True
+    return False
+
+
+def _reject_env_bypass() -> None:
+    for key in os.environ:
+        upper = key.upper()
+        if upper in {"MODEL_SELECTOR_YES", "MODEL_SELECTOR_APPROVE_ALL"} or upper.startswith("MODEL_SELECTOR_APPROVE_"):
+            raise ApprovalRequired(f"{key} cannot approve a gate. Use a per-gate flag or a bound approvals file.")
+
+
+def _record_yaml(gate: str, decision: str, summary: dict[str, Any], state: ApprovalState) -> None:
+    """Keep a reviewed approvals.yaml next to the jsonl audit log."""
+    path = state.audit_path.with_suffix(".yaml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing: dict[str, Any] = {"version": 1, "kind": "developer-approvals", "gates": []}
+    if path.exists():
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            if isinstance(loaded, dict):
+                existing = loaded
+        except yaml.YAMLError:
+            existing = {"version": 1, "kind": "developer-approvals", "gates": []}
+    gates = existing.get("gates")
+    if not isinstance(gates, list):
+        gates = []
+        existing["gates"] = gates
+    gates.append(
+        {
+            "gate": gate,
+            "decision": decision,
+            "approver": state.approver,
+            "plan_sha256": state.plan_sha256,
+            "summary": summary,
+        }
+    )
+    existing["plan_sha256"] = state.plan_sha256
+    path.write_text(yaml.safe_dump(existing, sort_keys=False), encoding="utf-8")
+    restrict_file(path)
+
+
+def _audit(gate: str, decision: str, summary: dict[str, Any], state: ApprovalState) -> None:
+    state.audit_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(state.audit_path.parent, 0o700)
+    except OSError:
+        pass
+    row = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "approver": state.approver,
+        "gate": gate,
+        "decision": decision,
+        "plan_sha256": state.plan_sha256,
+        "summary": summary,
+    }
+    with state.audit_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, sort_keys=True) + "\n")
+    restrict_file(state.audit_path)
+
+
+def _safe_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    """Drop anything that could carry record content or credentials."""
+    blocked = {"input", "expected", "prompt", "content", "raw", "authorization", "api_key", "key"}
+    clean: dict[str, Any] = {}
+    redacted = redact_mapping(summary)
+    if not isinstance(redacted, dict):
+        return {}
+    for key, value in redacted.items():
+        if key.lower() in blocked or "secret" in key.lower() or "token" in key.lower():
+            continue
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            clean[key] = safe_error(RuntimeError(str(value))) if isinstance(value, str) else value
+        elif isinstance(value, list) and all(isinstance(v, (str, int, float)) for v in value):
+            clean[key] = value
+        elif isinstance(value, dict):
+            clean[key] = _safe_summary(value)
+    return clean

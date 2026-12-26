@@ -1,0 +1,102 @@
+"""Drop candidate model ids the gateway does not list, before any spend gate."""
+
+from __future__ import annotations
+
+import sys
+from typing import Any, Callable
+
+from model_selector.models import Candidate
+from model_selector.providers.model_ids import native_model_id
+
+Lister = Callable[[str], list[str] | None]
+
+
+def gateway_model_ids(provider: str) -> list[str] | None:
+    """Return ids from the gateway list. None means the list could not be read."""
+    name = str(provider or "").strip().lower()
+    if name in {"mock", "code", ""}:
+        return None
+    try:
+        if name in {"openrouter-decisions", "decisions"}:
+            return _openrouter_decision_ids()
+        if name in {"openrouter", "litellm", "router", "auto"}:
+            return _openrouter_ids()
+        from model_selector.providers.registry import get_plugin
+
+        plugin = get_plugin(name)
+        return [str(row.get("id")) for row in plugin.list_models() if row.get("id")]
+    except Exception:
+        return None
+
+
+def filter_listed_candidates(
+    candidates: list[Candidate],
+    *,
+    offline: bool,
+    list_ids: Lister | None = None,
+) -> tuple[list[Candidate], list[str]]:
+    """Keep candidates whose mapped model id is on the gateway list.
+
+    Offline and mock candidates are left unchanged. A candidate whose gateway
+    list was read and does not contain the id is dropped with a clear message.
+    """
+    if offline:
+        return list(candidates), []
+    lookup = list_ids or gateway_model_ids
+    kept: list[Candidate] = []
+    messages: list[str] = []
+    cache: dict[str, list[str] | None] = {}
+    for cand in candidates:
+        if cand.provider in {"mock", "code"} or cand.tier == "code" or str(cand.model).startswith("mock-"):
+            kept.append(cand)
+            continue
+        mapped = native_model_id(cand.model, cand.provider)
+        if mapped != cand.model:
+            cand.model = mapped
+        provider = cand.provider or "openrouter"
+        if provider not in cache:
+            cache[provider] = lookup(provider)
+        listed = cache[provider]
+        if listed is None:
+            messages.append(
+                f"Could not read the {provider} model list; {cand.model} was not checked before the spend gate."
+            )
+            kept.append(cand)
+            continue
+        known = set(listed)
+        short = {item.split("/")[-1] for item in known}
+        if mapped in known or mapped.split("/")[-1] in short:
+            kept.append(cand)
+            continue
+        messages.append(
+            f"Dropped candidate {cand.id} ({mapped}): not on the {provider} model list."
+        )
+    return kept, messages
+
+
+def announce(messages: list[str]) -> None:
+    for message in messages:
+        print(message, file=sys.stderr)
+
+
+def _openrouter_ids() -> list[str]:
+    from model_selector.providers.hosts import OpenRouterPlugin
+
+    return [str(row.get("id")) for row in OpenRouterPlugin().list_models() if row.get("id")]
+
+
+def _openrouter_decision_ids() -> list[str]:
+    from model_selector.providers.http_util import env_key, get_json
+
+    headers = {}
+    key = env_key("OPENROUTER_API_KEY")
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    data = get_json("https://openrouter.ai/api/v1/models?output_modalities=decisions", headers)
+    return [str(row.get("id")) for row in data.get("data") or [] if row.get("id")]
+
+
+def apply_model_ids(candidates: list[Candidate]) -> list[Candidate]:
+    for cand in candidates:
+        cand.model = native_model_id(cand.model, cand.provider)
+    return candidates

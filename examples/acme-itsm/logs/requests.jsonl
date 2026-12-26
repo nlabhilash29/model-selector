@@ -1,0 +1,17 @@
+{"task_id": "gateway-classify", "input": "I need admin access to Figma", "expected": "Service Request", "model": "anthropic/claude-sonnet-4"}
+{"task_id": "gateway-classify", "input": "My laptop is slow", "expected": "Incident", "model": "anthropic/claude-sonnet-4"}
+{"task_id": "gateway-classify", "input": "Contact owner at jordan.hale@examplecorp.com about VPN", "expected": "Service Request"}
+{"task_id": "gateway-classify", "input": "Maybe something about Figma, not sure", "expected": "Service Request"}
+{"task_id": "gateway-classify", "input": "The design app has been unusable since standup", "expected": "Incident"}
+{"task_id": "policy-check", "input": "Temporary Figma admin while the usual owner is out", "expected": "yes"}
+{"task_id": "playbook-rank", "input": {"query": "Laptop is slow on the office network", "options": ["Network latency playbook", "Figma access guide", "Disk cache playbook"]}, "expected": {"ranking": ["Network latency playbook", "Disk cache playbook", "Figma access guide"]}}
+{"task_id": "anchor-extraction", "input": "Riley Chen says the laptop is slow", "expected": {"person": "Riley Chen", "app": "unknown-app", "intent": "report_incident", "goal": "restore performance"}}
+{"task_id": "handover-summary", "input": {"person": "Riley Chen", "app": "laptop", "status": "unresolved"}, "expected": {"text": "Handover for Riley Chen: request involving laptop is unresolved. Steps tried are listed in the run record. Evidence is attached for the human owner."}}
+{"task_id": "root-cause", "input": {"text": "Device disk cache is full. App health degraded. Network latency normal."}, "expected": {"diagnosis": "Local disk cache is full; clearing the cache should restore speed."}}
+{"task_id": "root-cause", "input": {"text": "Figma admin grant returned success but Okta group membership is missing."}, "expected": {"diagnosis": "The Okta group membership did not apply after the grant call."}}
+{"task_id": "policy-check", "input": {"text": "Design employee asks for Figma admin", "employment": "employee"}, "expected": "yes"}
+{"task_id": "policy-check", "input": {"text": "Contractor asks for Figma admin", "employment": "contractor"}, "expected": "no"}
+{"task_id": "playbook-rank", "input": {"query": "How do I get Figma admin access?", "options": ["Figma access guide", "Figma licence FAQ", "Okta group guide"]}, "expected": {"ranking": ["Figma access guide", "Figma licence FAQ", "Okta group guide"]}}
+{"task_id": "anchor-extraction", "input": "Jordan Hale needs admin access to Figma", "expected": {"person": "Jordan Hale", "app": "Figma", "intent": "request_access", "goal": "obtain admin access"}}
+{"task_id": "handover-summary", "input": {"person": "Jordan Hale", "app": "Figma", "status": "unresolved"}, "expected": {"text": "Handover for Jordan Hale: request involving Figma is unresolved. Steps tried are listed in the run record. Evidence is attached for the human owner."}}
+{"task_id": "root-cause", "input": {"text": "App health ok. Device CPU 20%. Network latency 180ms with packet loss on the office path."}, "expected": {"diagnosis": "Network path latency, not the laptop CPU, is the root cause."}}

@@ -1,0 +1,9 @@
+Pick the directory group that grants the requested access. Prefer the least privilege group that still satisfies the request.
+
+Employee: $employee
+App: $app
+Access level: $access_level
+Available groups: $groups
+
+Return JSON only:
+{"group": string, "reason": string}

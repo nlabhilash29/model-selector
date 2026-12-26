@@ -1,0 +1,104 @@
+round: 1
+steps:
+- task_id: gateway-classify
+  message: No model meets the target yet
+  closest:
+    candidate_id: gateway-classify:decision-a
+    model: mock-decision
+    quality: 1.0
+    cost_usd: 0.000198
+    latency_p95_ms: 337.0
+    meets_target: false
+  analysis:
+    likely_cause: model
+    explanation: At least one candidate reached the accuracy target, but every accurate
+      candidate missed the cost or latency limit. Try a cheaper or faster model. The
+      limit is not relaxed automatically.
+    source: rule-based-fallback
+  next_candidates:
+  - model: mock-code
+    provider: mock
+    class: code
+    role: baseline
+    why: 'The step looks like a structured rule or can be checked as one. Test code
+      first: if it clears the bar, no model call is needed.'
+    candidate:
+      id: gateway-classify:code-rule
+      catalog_id: code-rule
+      class: code
+      tier: code
+      model: mock-code
+      provider: mock
+      family: code
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 2
+      prior_cost_per_request: 0.0
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0
+      price_source: catalog-prior
+      available: null
+    source: rule-based-fallback
+  - model: mock-decision
+    provider: mock
+    class: decision
+    role: primary
+    why: pick_one returns a label, rank, or probability. A decision model is worth
+      testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.
+    candidate:
+      id: gateway-classify:decision-a
+      catalog_id: decision-a
+      class: decision
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      supports_decisions: true
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 296
+      prior_cost_per_request: 1.65e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 1.65e-05
+      price_source: catalog-prior
+      available: null
+    source: rule-based-fallback
+  - model: mock-decision
+    provider: mock
+    class: decision
+    role: primary
+    why: pick_one returns a label, rank, or probability. A decision model is worth
+      testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.
+    candidate:
+      id: gateway-classify:decision-b
+      catalog_id: decision-b
+      class: decision
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      supports_decisions: true
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 310
+      prior_cost_per_request: 2.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 2.0e-05
+      price_source: catalog-prior
+      available: null
+    source: rule-based-fallback

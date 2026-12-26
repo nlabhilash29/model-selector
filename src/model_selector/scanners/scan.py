@@ -1,0 +1,482 @@
+"""Static call-site scanner for Python and JS/TS model calls."""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Iterable
+
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    "dist",
+    "build",
+    ".model-selector",
+    ".tox",
+}
+
+PY_SUFFIXES = {".py"}
+JS_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+
+
+@dataclass
+class CallSite:
+    file: str
+    line: int
+    language: str
+    sdk: str
+    model: str | None
+    prompt: str | None
+    function: str | None
+    snippet: str = ""
+    enclosing: str | None = None
+    step: str | None = None
+    prompt_file: str | None = None
+    config_file: str | None = None
+    config_key: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def scan_repo(root: Path) -> list[CallSite]:
+    root = root.resolve()
+    sites: list[CallSite] = []
+    for path in _iter_files(root):
+        rel = path.relative_to(root).as_posix()
+        try:
+            from model_selector.limits import MAX_SOURCE_BYTES, read_text_limited
+
+            source = read_text_limited(path, MAX_SOURCE_BYTES)
+        except (OSError, UnicodeDecodeError, ValueError, RuntimeError):
+            continue
+        if path.suffix in PY_SUFFIXES:
+            sites.extend(scan_python(source, rel))
+        elif path.suffix in JS_SUFFIXES:
+            sites.extend(scan_js(source, rel))
+    from model_selector.scanners.wrappers import scan_wrappers
+
+    sites.extend(scan_wrappers(root))
+    sites.sort(key=lambda s: (s.file, s.line, s.step or ""))
+    return sites
+
+
+def _iter_files(root: Path) -> Iterable[Path]:
+    if root.is_file():
+        yield root
+        return
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not Path(dirpath, d).is_symlink()]
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                path.resolve().relative_to(root.resolve() if root.is_dir() else root.resolve().parent)
+            except ValueError:
+                continue
+            if path.suffix in PY_SUFFIXES | JS_SUFFIXES:
+                yield path
+
+
+def scan_python(source: str, filename: str = "<stdin>") -> list[CallSite]:
+    from model_selector.limits import MAX_SOURCE_BYTES
+
+    if source is None:
+        return []
+    if len(source) > MAX_SOURCE_BYTES:
+        source = source[:MAX_SOURCE_BYTES]
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        # Python 3.10 raises ValueError for null bytes; later versions use SyntaxError.
+        return _scan_python_regex(source, filename)
+    visitor = _PyVisitor(source, filename)
+    visitor.visit(tree)
+    return visitor.sites
+
+
+class _PyVisitor(ast.NodeVisitor):
+    def __init__(self, source: str, filename: str) -> None:
+        self.source = source
+        self.filename = filename
+        self.lines = source.splitlines()
+        self.sites: list[CallSite] = []
+        self.aliases: dict[str, str] = {}
+        self.imports: set[str] = set()
+        self.strings: dict[str, str] = {}
+        self.models: dict[str, str] = {}
+        self._enclosing: list[str] = []
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._enclosing.append(node.name)
+        self.generic_visit(node)
+        self._enclosing.pop()
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._enclosing.append(node.name)
+        self.generic_visit(node)
+        self._enclosing.pop()
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            self.aliases[alias.asname or alias.name] = alias.name
+            self.imports.add(alias.name.split(".")[0])
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        mod = node.module or ""
+        if mod:
+            self.imports.add(mod.split(".")[0])
+        for alias in node.names:
+            self.aliases[alias.asname or alias.name] = f"{mod}.{alias.name}" if mod else alias.name
+        self.generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        origin = _expr_origin(node.value, self.aliases)
+        assigned_model = self._model_from_value(node.value)
+        assigned_str = self._string_from_value(node.value)
+        for target in node.targets:
+            if not isinstance(target, ast.Name):
+                continue
+            if origin:
+                self.aliases[target.id] = origin
+            if assigned_str:
+                self.strings[target.id] = assigned_str
+            if assigned_model:
+                self.models[target.id] = assigned_model
+        self.generic_visit(node)
+
+    def _string_from_value(self, node: ast.AST) -> str | None:
+        direct = _const_str(node)
+        if direct:
+            return direct
+        if isinstance(node, ast.Name):
+            return self.strings.get(node.id)
+        if isinstance(node, ast.Subscript):
+            return self._subscript_string(node)
+        return None
+
+    def _model_from_value(self, node: ast.AST) -> str | None:
+        if isinstance(node, ast.Call):
+            model = self._call_model(node)
+            if model:
+                return model
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "model":
+                    return self._string_from_value(value)
+        if isinstance(node, ast.Name):
+            return self.models.get(node.id) or self.strings.get(node.id)
+        return None
+
+    def _subscript_string(self, node: ast.Subscript) -> str | None:
+        if not isinstance(node.value, ast.Name):
+            return None
+        key = None
+        if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+            key = node.slice.value
+        if key != "model":
+            return None
+        return self.models.get(node.value.id) or self.strings.get(f"{node.value.id}.model")
+
+    def _call_model(self, node: ast.Call) -> str | None:
+        for kw in node.keywords:
+            if kw.arg == "model":
+                return self._string_from_value(kw.value)
+        return None
+
+    def visit_Call(self, node: ast.Call) -> None:
+        sdk, func = self._classify(node)
+        if sdk:
+            model = self._call_model(node) or self._receiver_model(node)
+            prompt = _extract_prompt(node)
+            snippet = self.lines[node.lineno - 1].strip() if 0 < node.lineno <= len(self.lines) else ""
+            self.sites.append(
+                CallSite(
+                    file=self.filename,
+                    line=node.lineno,
+                    language="python",
+                    sdk=sdk,
+                    model=model,
+                    prompt=prompt,
+                    function=func,
+                    snippet=snippet,
+                    enclosing=self._enclosing[-1] if self._enclosing else None,
+                )
+            )
+        self.generic_visit(node)
+
+    def _receiver_model(self, node: ast.Call) -> str | None:
+        func = node.func
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            return self.models.get(func.value.id)
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Call):
+            return self._call_model(func.value)
+        return None
+
+    def _classify(self, node: ast.Call) -> tuple[str | None, str | None]:
+        name = _call_name(node.func)
+        if not name:
+            return None, None
+        resolved = self._resolve(name)
+        checks = [
+            ("openai", ("chat.completions.create", "ChatCompletion.create", "completions.create", "responses.create")),
+            ("anthropic", ("messages.create", "completions.create")),
+            ("litellm", ("completion", "acompletion", "text_completion")),
+            ("langchain", ("invoke", "ainvoke", "predict", "generate")),
+            ("openrouter", ("post",)),
+        ]
+        lower = resolved.lower()
+        tail = name.split(".")[-1]
+        if ("litellm" in lower or "litellm" in self.imports) and tail in {
+            "completion",
+            "acompletion",
+            "text_completion",
+        }:
+            return "litellm", resolved
+        if tail in {"create", "acreate"} and (
+            "anthropic" in lower or name.endswith("messages.create") or "anthropic" in self.imports
+        ):
+            # messages.create is the Anthropic SDK shape; chat.completions.create is OpenAI.
+            if "completions" not in name:
+                return "anthropic", resolved
+        if tail in {"create", "acreate"} and (
+            "openai" in lower
+            or name.endswith("chat.completions.create")
+            or "ChatCompletion" in name
+            or ("openai" in self.imports and "completions" in name)
+        ):
+            return "openai", resolved
+        if tail in {"invoke", "ainvoke", "predict"} and (
+            "langchain" in lower
+            or any(tok in lower for tok in ("chat", "llm", "openai", "anthropic", "model"))
+            or any(imp.startswith("langchain") for imp in self.imports)
+        ):
+            return "langchain", resolved
+        # OpenRouter HTTP
+        if tail in {"post", "request"}:
+            url = _first_str_arg(node) or _kw_or_arg(node, "url") or ""
+            if "openrouter.ai" in url:
+                return "openrouter", resolved
+        origin = self.aliases.get(name.split(".")[0], "")
+        if tail in {"completion", "acompletion"} and "litellm" in origin:
+            return "litellm", resolved
+        if tail == "create" and "anthropic" in origin and "completions" not in name:
+            return "anthropic", resolved
+        return None, None
+
+    def _resolve(self, name: str) -> str:
+        head, *rest = name.split(".")
+        if head in self.aliases:
+            return ".".join([self.aliases[head], *rest])
+        return name
+
+
+def _call_name(func: ast.AST) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        base = _call_name(func.value)
+        if base:
+            return f"{base}.{func.attr}"
+        return func.attr
+    if isinstance(func, ast.Call):
+        return _call_name(func.func)
+    return None
+
+
+def _expr_origin(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Call):
+        name = _call_name(node.func)
+        if not name:
+            return None
+        head, *rest = name.split(".")
+        resolved = ".".join([aliases.get(head, head), *rest])
+        return resolved
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        return _call_name(node)
+    return None
+
+
+def _kw_or_arg(node: ast.Call, key: str) -> str | None:
+    for kw in node.keywords:
+        if kw.arg == key:
+            return _const_str(kw.value)
+    return None
+
+
+def _first_str_arg(node: ast.Call) -> str | None:
+    if node.args:
+        return _const_str(node.args[0])
+    return None
+
+
+def _const_str(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for v in node.values:
+            if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                parts.append(v.value)
+            else:
+                parts.append("{...}")
+        return "".join(parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _const_str(node.left) or ""
+        right = _const_str(node.right) or ""
+        text = (left + right).strip()
+        return text or None
+    return None
+
+
+def _extract_prompt(node: ast.Call) -> str | None:
+    for key in ("prompt", "input", "content"):
+        value = _kw_or_arg(node, key)
+        if value:
+            return value
+    for kw in node.keywords:
+        if kw.arg == "messages":
+            text = _messages_text(kw.value)
+            if text:
+                return text
+    if node.args:
+        # langchain invoke("...") or completion(model, messages)
+        first = _const_str(node.args[0])
+        if first and len(node.args) == 1:
+            return first
+        if len(node.args) >= 2:
+            text = _messages_text(node.args[1])
+            if text:
+                return text
+    return None
+
+
+def _messages_text(node: ast.AST) -> str | None:
+    if isinstance(node, ast.List):
+        chunks = []
+        for elt in node.elts:
+            if isinstance(elt, ast.Dict):
+                for k, v in zip(elt.keys, elt.values):
+                    if isinstance(k, ast.Constant) and k.value == "content":
+                        s = _const_str(v)
+                        if s:
+                            chunks.append(s)
+        return "\n".join(chunks) if chunks else None
+    return _const_str(node)
+
+
+_PY_REGEXES = [
+    (re.compile(r"chat\.completions\.create\s*\("), "openai"),
+    (re.compile(r"ChatCompletion\.create\s*\("), "openai"),
+    (re.compile(r"messages\.create\s*\("), "anthropic"),
+    (re.compile(r"litellm\.(?:a)?completion\s*\("), "litellm"),
+    (re.compile(r"openrouter\.ai"), "openrouter"),
+]
+
+
+def _scan_python_regex(source: str, filename: str) -> list[CallSite]:
+    sites = []
+    from model_selector.limits import MAX_LINE_CHARS
+
+    for i, line in enumerate(source.splitlines(), start=1):
+        line = line[:MAX_LINE_CHARS]
+        for pattern, sdk in _PY_REGEXES:
+            if pattern.search(line):
+                sites.append(
+                    CallSite(
+                        file=filename,
+                        line=i,
+                        language="python",
+                        sdk=sdk,
+                        model=_regex_model(line),
+                        prompt=None,
+                        function=None,
+                        snippet=line.strip(),
+                    )
+                )
+                break
+    return sites
+
+
+_JS_PATTERNS = [
+    (re.compile(r"chat\.completions\.create\s*\("), "openai"),
+    (re.compile(r"\.messages\.create\s*\("), "anthropic"),
+    (re.compile(r"litellm\.(?:a)?completion\s*\("), "litellm"),
+    (re.compile(r"openrouter\.ai/api"), "openrouter"),
+    (re.compile(r"ChatOpenAI|ChatAnthropic|AzureChatOpenAI"), "langchain"),
+    (re.compile(r"\.invoke\s*\("), "langchain"),
+]
+
+
+def scan_js(source: str, filename: str = "<stdin>") -> list[CallSite]:
+    sites: list[CallSite] = []
+    lines = source.splitlines()
+    # Multi-line: look at a sliding window so model/prompt on following lines are captured.
+    from model_selector.limits import MAX_LINE_CHARS, MAX_SOURCE_BYTES
+
+    if len(source) > MAX_SOURCE_BYTES:
+        source = source[:MAX_SOURCE_BYTES]
+        lines = source.splitlines()
+    for i, line in enumerate(lines):
+        line = line[:MAX_LINE_CHARS]
+        sdk = None
+        for pattern, name in _JS_PATTERNS:
+            if pattern.search(line):
+                # Avoid flagging every .invoke if the file has no langchain hint.
+                if name == "langchain" and pattern.pattern.startswith(r"\.invoke"):
+                    window = "\n".join(lines[max(0, i - 15) : i + 1])
+                    if not re.search(r"langchain|ChatOpenAI|ChatAnthropic|llm|model", window, re.I):
+                        continue
+                sdk = name
+                break
+        if not sdk:
+            continue
+        window = "\n".join(lines[max(0, i - 20) : min(len(lines), i + 12)])
+        sites.append(
+            CallSite(
+                file=filename,
+                line=i + 1,
+                language="javascript",
+                sdk=sdk,
+                model=_regex_model(window) or _js_assigned_model(lines[: i + 1]),
+                prompt=_regex_prompt(window),
+                function=None,
+                snippet=line.strip(),
+            )
+        )
+    return sites
+
+
+def _js_assigned_model(lines: list[str]) -> str | None:
+    found = None
+    for line in lines:
+        match = re.search(
+            r"""(?:const|let|var)?\s*([A-Za-z_][\w]*)\s*=\s*['"]([^'"]+)['"]""",
+            line,
+        )
+        if match and "model" in match.group(1).lower():
+            found = match.group(2)
+        ctor = re.search(r"""model\s*:\s*([A-Za-z_][\w]*)""", line)
+        if ctor and found:
+            return found
+    return found
+
+
+def _regex_model(text: str) -> str | None:
+    match = re.search(r"""model\s*[:=]\s*['"]([^'"]+)['"]""", text)
+    return match.group(1) if match else None
+
+
+def _regex_prompt(text: str) -> str | None:
+    match = re.search(r"""(?:content|prompt)\s*[:=]\s*['"]([^'"]+)['"]""", text)
+    return match.group(1) if match else None

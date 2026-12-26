@@ -1,0 +1,9 @@
+Write a short reason the employee or the approver can read. Do not invent facts.
+
+Verdict: $verdict
+Risk: $risk
+Rule reason: $rule_reason
+Ticket: $ticket
+
+Return JSON only:
+{"reason": string}

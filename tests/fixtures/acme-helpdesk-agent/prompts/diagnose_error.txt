@@ -1,0 +1,8 @@
+This error did not match the catalog. Diagnose it and say whether the agent should retry, skip, or hand over.
+
+Error text: $error_text
+Step: $failed_step
+Ticket: $ticket
+
+Return JSON only:
+{"diagnosis": string, "action": "retry" | "skip" | "handover", "confidence": number}

@@ -1,0 +1,325 @@
+playbooks:
+  - id: figma-admin-access
+    version: "3"
+    title: Figma admin access
+    type: access_request
+    kind: sr
+    seeded: true
+    intents: [request_access]
+    apps: [Figma]
+    risk: R2
+    dod: Okta membership in Figma Admins or Design Figma Admins
+    near_miss_of: null
+    steps:
+      - {id: read-facts, text: Read seat availability, role, department, and requester from the context graph}
+      - {id: eligibility, text: Apply compiled Figma admin eligibility rules}
+      - {id: pick-group, text: Pick which group grants Figma admin when several could}
+      - {id: grant, text: Add the requester to the chosen Okta group}
+      - {id: verify-dod, text: Verify Okta group membership after the grant}
+
+  - id: figma-viewer-access
+    version: "1"
+    title: Figma viewer access
+    type: access_request
+    kind: sr
+    intents: [request_access]
+    apps: [Figma]
+    risk: R1
+    dod: Okta membership in Figma Users
+    near_miss_of: figma-admin-access
+    steps:
+      - {id: read-facts, text: Read Figma seat and role facts}
+      - {id: grant, text: Add the requester to Figma Users}
+      - {id: verify-dod, text: Verify Figma Users membership}
+
+  - id: figma-licence
+    version: "2"
+    title: Figma licence FAQ
+    type: licence_request
+    kind: sr
+    seeded: true
+    intents: [request_licence]
+    apps: [Figma]
+    risk: R2
+    dod: A free Figma seat is assigned
+    steps:
+      - {id: read-seats, text: Read free Figma seats from the context graph}
+      - {id: assign-seat, text: Assign a Figma seat if one is free}
+      - {id: verify-dod, text: Verify the seat assignment}
+
+  - id: okta-group-add
+    version: "2"
+    title: Okta group guide
+    type: access_request
+    kind: sr
+    seeded: true
+    intents: [request_access]
+    apps: [Okta]
+    risk: R2
+    dod: Named Okta group membership is present
+    steps:
+      - {id: resolve-group, text: Match the requested group name in the context graph}
+      - {id: grant, text: Add the person to the Okta group}
+      - {id: verify-dod, text: Verify Okta membership}
+
+  - id: tableau-creator-licence
+    version: "1"
+    title: Tableau Creator licence
+    type: licence_request
+    kind: sr
+    intents: [request_licence]
+    apps: [Tableau Creator]
+    risk: R2
+    dod: Tableau Creator seat assigned
+    steps:
+      - {id: read-seats, text: Read Tableau Creator seats}
+      - {id: policy, text: Apply confidential-data and contractor rules}
+      - {id: assign-seat, text: Assign a Tableau Creator seat}
+      - {id: verify-dod, text: Verify the Tableau seat}
+
+  - id: visio-plan-request
+    version: "1"
+    title: Visio Plan request
+    type: licence_request
+    kind: sr
+    intents: [request_licence]
+    apps: [Visio Plan]
+    risk: R2
+    dod: Visio Plan assigned
+    steps:
+      - {id: read-seats, text: Read Visio Plan seats}
+      - {id: assign-seat, text: Assign Visio Plan}
+      - {id: verify-dod, text: Verify Visio assignment}
+
+  - id: claude-premium-seat
+    version: "1"
+    title: Claude Premium seat
+    type: licence_request
+    kind: sr
+    intents: [request_licence]
+    apps: [Claude Premium]
+    risk: R2
+    dod: Claude Premium seat assigned
+    steps:
+      - {id: read-seats, text: Read Claude Premium seats}
+      - {id: assign-seat, text: Assign a Claude Premium seat if one is free}
+      - {id: verify-dod, text: Verify the Claude Premium seat}
+
+  - id: secure-client-install
+    version: "1"
+    title: Secure Client install
+    type: software_install
+    kind: sr
+    intents: [install_software]
+    apps: [Secure Client]
+    risk: R1
+    dod: Secure Client installed on a compliant device
+    steps:
+      - {id: read-compliance, text: Read Intune compliance for the requester device}
+      - {id: install, text: Install Secure Client when the device is compliant}
+      - {id: verify-dod, text: Verify Secure Client is present}
+
+  - id: software-install-standard
+    version: "1"
+    title: Standard software install
+    type: software_install
+    kind: sr
+    intents: [install_software]
+    apps: []
+    risk: R1
+    dod: Requested application installed
+    steps:
+      - {id: read-compliance, text: Read Intune compliance}
+      - {id: install, text: Install the catalog application}
+      - {id: verify-dod, text: Verify the install}
+
+  - id: joiner-provisioning
+    version: "1"
+    title: Joiner provisioning
+    type: onboarding
+    kind: sr
+    intents: [joiner]
+    apps: []
+    risk: R2
+    dod: Joiner has baseline groups and a compliant device record
+    steps:
+      - {id: read-hr, text: Read the HR joiner event and department}
+      - {id: grant-baseline, text: Add baseline department groups}
+      - {id: verify-dod, text: Verify baseline access}
+
+  - id: password-reset
+    version: "1"
+    title: Password reset
+    type: access_request
+    kind: sr
+    intents: [request_access]
+    apps: [Okta]
+    risk: R1
+    dod: Password reset completed
+    steps:
+      - {id: verify-person, text: Match the person in the context graph}
+      - {id: reset, text: Trigger a password reset}
+      - {id: verify-dod, text: Verify the reset ticket closed}
+
+  - id: shared-mailbox-access
+    version: "1"
+    title: Shared mailbox access
+    type: access_request
+    kind: sr
+    intents: [request_access]
+    apps: [Email]
+    risk: R3
+    dod: Shared mailbox permission granted after approval
+    steps:
+      - {id: read-facts, text: Read mailbox and requester facts}
+      - {id: wait-approval, text: Wait for a person because shared access is R3}
+      - {id: grant, text: Grant shared mailbox access}
+      - {id: verify-dod, text: Verify mailbox permission}
+
+  - id: contractor-access-review
+    version: "1"
+    title: Contractor access review
+    type: access_request
+    kind: sr
+    intents: [request_access]
+    apps: []
+    risk: R2
+    dod: Contractor access reviewed
+    near_miss_of: figma-admin-access
+    steps:
+      - {id: read-employment, text: Read employment type from the context graph}
+      - {id: policy, text: Apply contractor access rules}
+      - {id: verify-dod, text: Record the review outcome}
+
+  - id: laptop-disk-cache
+    version: "2"
+    title: Disk cache playbook
+    type: incident_diagnosis
+    kind: incident
+    seeded: true
+    intents: [report_incident]
+    apps: []
+    risk: R1
+    dod: Device performance restored after cache clear
+    steps:
+      - {id: collect-signals, text: Collect app health, device health, and network latency}
+      - {id: diagnose, text: Combine mixed signals to find the root cause}
+      - {id: clear-cache, text: Clear the local disk cache}
+      - {id: verify-dod, text: Verify the laptop is responsive}
+
+  - id: laptop-network-latency
+    version: "2"
+    title: Network latency playbook
+    type: incident_diagnosis
+    kind: incident
+    seeded: true
+    intents: [report_incident]
+    apps: []
+    risk: R1
+    dod: Network path latency is back in range
+    steps:
+      - {id: collect-signals, text: Collect app health, device health, and network latency}
+      - {id: diagnose, text: Combine mixed signals to find the root cause}
+      - {id: reroute, text: Reroute the network path}
+      - {id: verify-dod, text: Verify latency recovered}
+
+  - id: laptop-slow-general
+    version: "1"
+    title: Laptop slow general
+    type: incident_diagnosis
+    kind: incident
+    intents: [report_incident]
+    apps: []
+    risk: R1
+    dod: Performance restored
+    near_miss_of: laptop-disk-cache
+    steps:
+      - {id: collect-signals, text: Collect device health}
+      - {id: restart, text: Restart the laptop}
+      - {id: verify-dod, text: Verify performance}
+
+  - id: wifi-drops
+    version: "1"
+    title: Wi-Fi drops
+    type: incident_diagnosis
+    kind: incident
+    intents: [report_incident]
+    apps: []
+    risk: R1
+    dod: Wi-Fi stays connected
+    steps:
+      - {id: collect-signals, text: Collect Wi-Fi and site network signals}
+      - {id: diagnose, text: Combine mixed signals to find the root cause}
+      - {id: reset-wifi, text: Reset the wireless profile}
+      - {id: verify-dod, text: Verify Wi-Fi stability}
+
+  - id: vpn-secure-client
+    version: "1"
+    title: Secure Client VPN incident
+    type: incident_diagnosis
+    kind: incident
+    intents: [report_incident]
+    apps: [Secure Client]
+    risk: R1
+    dod: VPN reconnects
+    steps:
+      - {id: collect-signals, text: Collect VPN and network signals}
+      - {id: reconnect, text: Reconnect Secure Client}
+      - {id: verify-dod, text: Verify VPN session}
+
+  - id: payroll-service-down
+    version: "1"
+    title: Payroll service down
+    type: incident_diagnosis
+    kind: incident
+    intents: [report_incident]
+    apps: [Payroll]
+    risk: R3
+    dod: Payroll service health restored
+    steps:
+      - {id: collect-signals, text: Collect Payroll service health}
+      - {id: diagnose, text: Combine mixed signals to find the root cause}
+      - {id: wait-approval, text: Wait for a person because Payroll is a live system}
+      - {id: verify-dod, text: Verify Payroll health}
+
+  - id: kiosk-wont-boot
+    version: "1"
+    title: Lobby kiosk will not boot
+    type: incident_diagnosis
+    kind: incident
+    intents: [report_incident]
+    apps: []
+    risk: R1
+    dod: Kiosk boots
+    steps:
+      - {id: collect-signals, text: Collect kiosk device health}
+      - {id: reboot, text: Reboot the kiosk}
+      - {id: verify-dod, text: Verify the kiosk boots}
+
+  - id: device-compliance
+    version: "1"
+    title: Device compliance
+    type: software_install
+    kind: incident
+    intents: [report_incident]
+    apps: [Intune]
+    risk: R1
+    dod: Device reports compliant
+    steps:
+      - {id: read-compliance, text: Read Intune compliance}
+      - {id: remediate, text: Push the compliance policy}
+      - {id: verify-dod, text: Verify complianceState}
+
+  - id: email-outage
+    version: "1"
+    title: Email outage
+    type: incident_diagnosis
+    kind: incident
+    intents: [report_incident]
+    apps: [Email]
+    risk: R2
+    dod: Email service health restored
+    steps:
+      - {id: collect-signals, text: Collect Email service health}
+      - {id: diagnose, text: Combine mixed signals to find the root cause}
+      - {id: verify-dod, text: Verify Email health}

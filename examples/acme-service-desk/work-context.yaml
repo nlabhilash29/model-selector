@@ -1,0 +1,30 @@
+history:
+  - id: wc-1
+    text: Jordan Hale needed Figma admin
+    intent: request_access
+    app: Figma
+    playbook: figma-admin-access
+    outcome: resolved
+  - id: wc-2
+    text: Riley Chen laptop slow because disk cache was full
+    intent: report_incident
+    app: laptop
+    playbook: laptop-disk-cache
+    outcome: resolved
+  - id: wc-3
+    text: Office Wi-Fi drops on HQ
+    intent: report_incident
+    app: wifi
+    playbook: wifi-drops
+    outcome: resolved
+  - id: wc-4
+    text: Design employee asked for Figma viewer
+    intent: request_access
+    app: Figma
+    playbook: figma-viewer-access
+    outcome: resolved
+  - id: wc-5
+    text: How do I reset MFA
+    intent: how_to
+    playbook: null
+    outcome: answered

@@ -1,0 +1,320 @@
+"""Heuristic PII and secret scrubbing. Optional Presidio hook if installed.
+
+Patterns are linear (no nested unbounded quantifiers) so a hostile log line
+cannot stall the process. Input longer than MAX_SCRUB_CHARS is clipped first.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import Any, Callable
+
+from model_selector.limits import MAX_SCRUB_CHARS, clip
+
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b")
+# US-style groups, Indian 10-digit mobiles, and E.164.
+PHONE_RE = re.compile(
+    r"(?<!\w)(?:"
+    r"\+91[\s.-]?[6-9]\d{9}|"
+    r"[6-9]\d{9}|"
+    r"\+\d{1,3}[\s.-]?\d{6,12}|"
+    r"(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}"
+    r")(?!\w)"
+)
+# Two capitalised tokens. The second token must not continue into a hyphenated
+# product term such as Wi-Fi, so "Laptop Wi-Fi" is left intact.
+NAME_RE = re.compile(r"\b([A-Z][a-z]{1,20})\s+([A-Z][a-z]{1,20})(?![-A-Za-z0-9])")
+SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+AADHAAR_RE = re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")
+PAN_RE = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b")
+IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b")
+JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+SECRET_RE = re.compile(
+    r"\b(?:sk-|rk-|sk-ant-|sk-or-|xai-|ghp_|gho_|github_pat_|xox[baprs]-|AKIA|ASIA)[A-Za-z0-9_\-]{8,}\b"
+)
+BEARER_RE = re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-+/=]{8,}")
+IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+IPV6_RE = re.compile(r"\b(?:[A-Fa-f0-9]{1,4}:){2,7}[A-Fa-f0-9]{1,4}\b")
+CARD_CANDIDATE_RE = re.compile(r"\b(?:\d[ -]?){13,19}\b")
+
+_NAME_FIELDS = {
+    "full_name",
+    "fullname",
+    "first_name",
+    "last_name",
+    "given_name",
+    "family_name",
+    "customer_name",
+    "user_name",
+    "employee_name",
+    "person",
+    "contact_name",
+    "person_name",
+}
+_ADDRESS_FIELDS = {
+    "address",
+    "street",
+    "street_address",
+    "addr",
+    "address1",
+    "address2",
+    "city",
+    "postal_code",
+    "zip",
+    "pincode",
+    "pin_code",
+}
+
+_SKIP_FIRST = {
+    "Service", "Request", "Incident", "Problem", "Change", "Admin", "Access",
+    "Policy", "Handover", "Root", "Cause",
+    "Work", "Learning", "Loop", "Open", "Router", "Model", "Selector",
+    "The", "This", "That", "A", "An",
+}
+# Common tech nouns and product words. A pair is kept when either token is listed.
+_TECH_NOUNS = {
+    "Wifi", "WiFi", "Wi", "Fi", "Laptop", "Mac", "Office", "Windows", "Linux",
+    "Android", "Iphone", "Ipad", "Chrome", "Firefox", "Safari", "Edge",
+    "Vpn", "Dns", "Dhcp", "Usb", "Ssid", "Lan", "Wan", "Cpu", "Gpu", "Ram",
+    "Ssd", "Hdd", "Api", "Sdk", "Json", "Yaml", "Http", "Https", "Tcp",
+    "Bluetooth", "Ethernet", "Outlook", "Excel", "Word", "Github", "Gitlab",
+    "Docker", "Kubernetes", "Python", "Java", "Linux", "Ubuntu", "Debian",
+    "Printer", "Monitor", "Keyboard", "Mouse", "Headset", "Webcam",
+    "Network", "Wireless", "Driver", "Router", "Modem", "Firewall",
+    "Email", "Inbox", "Calendar", "Password", "Account", "Ticket",
+}
+_NAME_ALLOWLIST = {
+    "Wi-Fi", "WiFi", "Mac Wi-Fi", "Laptop Wi-Fi", "Office Wi-Fi",
+    "Service Request", "Root Cause", "Open Router", "Model Selector",
+}
+_SKIP_TOKEN = _SKIP_FIRST | _TECH_NOUNS | {
+    "Licence", "License", "Admin", "Group",
+}
+_CATALOG_TERMS: set[str] = set()
+_DOMAIN_VALUES: set[str] = set()
+
+
+def reset_catalog_terms() -> None:
+    """Drop user-supplied allowlist terms. Tests use this so one sample cannot leak into the next."""
+    _CATALOG_TERMS.clear()
+    _DOMAIN_VALUES.clear()
+    _NAME_ALLOWLIST.intersection_update({
+        "Wi-Fi", "WiFi", "Mac Wi-Fi", "Laptop Wi-Fi", "Office Wi-Fi",
+        "Service Request", "Root Cause", "Open Router", "Model Selector",
+    })
+
+
+def allow_catalog_terms(terms: list[str] | set[str] | tuple[str, ...]) -> None:
+    """Keep user-supplied catalog and domain phrases out of the [NAME] redaction."""
+    for term in terms:
+        text = str(term or "").strip()
+        if not text:
+            continue
+        _CATALOG_TERMS.add(text)
+        _NAME_ALLOWLIST.add(text)
+        _DOMAIN_VALUES.add(text.lower())
+
+_EXTRA_DETECTOR: Callable[[str], str] | None = None
+
+
+def set_detector(fn: Callable[[str], str] | None) -> None:
+    """Install a stronger detector. Used by the optional Presidio extra."""
+    global _EXTRA_DETECTOR
+    _EXTRA_DETECTOR = fn
+
+
+def _maybe_load_presidio() -> None:
+    if os.environ.get("MODEL_SELECTOR_PRESIDIO", "").strip() not in {"1", "true", "yes"}:
+        return
+    if _EXTRA_DETECTOR is not None:
+        return
+    try:
+        from presidio_analyzer import AnalyzerEngine
+        from presidio_anonymizer import AnonymizerEngine
+    except Exception:
+        return
+    analyzer = AnalyzerEngine()
+    anonymizer = AnonymizerEngine()
+
+    def _run(text: str) -> str:
+        results = analyzer.analyze(text=text, language="en")
+        return anonymizer.anonymize(text=text, analyzer_results=results).text
+
+    set_detector(_run)
+
+
+def luhn_ok(digits: str) -> bool:
+    if not digits.isdigit() or not 13 <= len(digits) <= 19:
+        return False
+    total = 0
+    reverse = digits[::-1]
+    for i, ch in enumerate(reverse):
+        n = ord(ch) - 48
+        if i % 2 == 1:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
+def _verhoeff_ok(digits: str) -> bool:
+    if not digits.isdigit() or len(digits) != 12:
+        return False
+    d = (
+        (0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+        (1, 2, 3, 4, 0, 6, 7, 8, 9, 5),
+        (2, 3, 4, 0, 1, 7, 8, 9, 5, 6),
+        (3, 4, 0, 1, 2, 8, 9, 5, 6, 7),
+        (4, 0, 1, 2, 3, 9, 5, 6, 7, 8),
+        (5, 9, 8, 7, 6, 0, 4, 3, 2, 1),
+        (6, 5, 9, 8, 7, 1, 0, 4, 3, 2),
+        (7, 6, 5, 9, 8, 2, 1, 0, 4, 3),
+        (8, 7, 6, 5, 9, 3, 2, 1, 0, 4),
+        (9, 8, 7, 6, 5, 4, 3, 2, 1, 0),
+    )
+    p = (
+        (0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+        (1, 5, 7, 6, 2, 8, 3, 0, 9, 4),
+        (5, 8, 0, 3, 7, 9, 6, 1, 4, 2),
+        (8, 9, 1, 6, 0, 4, 3, 5, 2, 7),
+        (9, 4, 5, 3, 1, 2, 6, 8, 7, 0),
+        (4, 2, 8, 6, 5, 7, 3, 9, 0, 1),
+        (2, 7, 9, 3, 8, 0, 6, 4, 1, 5),
+        (7, 0, 4, 6, 9, 1, 3, 2, 5, 8),
+    )
+    c = 0
+    for i, ch in enumerate(reversed(digits)):
+        c = d[c][p[i % 8][ord(ch) - 48]]
+    return c == 0
+
+
+def _iban_ok(value: str) -> bool:
+    compact = re.sub(r"\s+", "", value).upper()
+    if not 15 <= len(compact) <= 34:
+        return False
+    rearranged = compact[4:] + compact[:4]
+    numeric = ""
+    for ch in rearranged:
+        if ch.isdigit():
+            numeric += ch
+        elif "A" <= ch <= "Z":
+            numeric += str(ord(ch) - 55)
+        else:
+            return False
+    try:
+        return int(numeric) % 97 == 1
+    except ValueError:
+        return False
+
+
+def _redact_cards(text: str) -> str:
+    def repl(match: re.Match[str]) -> str:
+        digits = re.sub(r"\D", "", match.group(0))
+        if luhn_ok(digits):
+            return "[CARD]"
+        return match.group(0)
+
+    return CARD_CANDIDATE_RE.sub(repl, text)
+
+
+def _redact_aadhaar(text: str) -> str:
+    def repl(match: re.Match[str]) -> str:
+        digits = re.sub(r"\D", "", match.group(0))
+        # Redact 12-digit Aadhaar-like values. Prefer checksum hits, but still
+        # redact grouped 4-4-4 forms that look like an Aadhaar printout.
+        grouped = bool(re.search(r"\d{4}[\s-]\d{4}[\s-]\d{4}", match.group(0)))
+        if _verhoeff_ok(digits) or grouped:
+            return "[AADHAAR]"
+        return match.group(0)
+
+    return AADHAAR_RE.sub(repl, text)
+
+
+def _redact_iban(text: str) -> str:
+    def repl(match: re.Match[str]) -> str:
+        return "[IBAN]" if _iban_ok(match.group(0)) else match.group(0)
+
+    return IBAN_RE.sub(repl, text)
+
+
+def _protect_allowlisted(text: str, redact) -> str:
+    """Scrub the gaps between user-allowlisted phrases, and leave those phrases intact."""
+    phrases = sorted({term for term in _CATALOG_TERMS | _NAME_ALLOWLIST if term}, key=len, reverse=True)
+    if not phrases:
+        return redact(text)
+    pattern = re.compile("|".join(re.escape(term) for term in phrases))
+    parts = []
+    last = 0
+    for match in pattern.finditer(text):
+        parts.append(redact(text[last:match.start()]))
+        parts.append(match.group(0))
+        last = match.end()
+    parts.append(redact(text[last:]))
+    return "".join(parts)
+
+
+def scrub_text(text: str) -> str:
+    if not text:
+        return text
+    text = clip(str(text), MAX_SCRUB_CHARS)
+    _maybe_load_presidio()
+    text = EMAIL_RE.sub("[EMAIL]", text)
+    text = JWT_RE.sub("[JWT]", text)
+    text = SECRET_RE.sub("[SECRET]", text)
+    text = BEARER_RE.sub(r"\1[SECRET]", text)
+    text = SSN_RE.sub("[SSN]", text)
+    text = PAN_RE.sub("[PAN]", text)
+    text = _redact_iban(text)
+    text = _redact_cards(text)
+    text = _redact_aadhaar(text)
+    text = PHONE_RE.sub("[PHONE]", text)
+    text = IP_RE.sub("[IP]", text)
+    text = IPV6_RE.sub("[IP]", text)
+
+    def _name(match: re.Match[str]) -> str:
+        first, last = match.group(1), match.group(2)
+        pair = f"{first} {last}"
+        if (
+            pair in _NAME_ALLOWLIST
+            or pair in _CATALOG_TERMS
+            or first in _SKIP_TOKEN
+            or last in _SKIP_TOKEN
+            or pair.lower() in _DOMAIN_VALUES
+        ):
+            return match.group(0)
+        after = match.string[match.end() : match.end() + 1]
+        if after == "-":
+            return match.group(0)
+        return "[NAME]"
+
+    text = _protect_allowlisted(text, lambda chunk: NAME_RE.sub(_name, chunk))
+    if _EXTRA_DETECTOR is not None:
+        try:
+            text = _EXTRA_DETECTOR(text)
+        except Exception:  # nosec B110
+            pass
+    return text
+
+
+def scrub(value: Any) -> Any:
+    if isinstance(value, str):
+        return scrub_text(value)
+    if isinstance(value, list):
+        return [scrub(v) for v in value]
+    if isinstance(value, dict):
+        clean = {}
+        for key, item in value.items():
+            lowered = str(key).lower()
+            if lowered in _NAME_FIELDS and isinstance(item, str) and item.strip():
+                if item.strip() in _CATALOG_TERMS or item.strip() in _NAME_ALLOWLIST or item.strip().lower() in _DOMAIN_VALUES:
+                    clean[key] = item
+                else:
+                    clean[key] = "[NAME]"
+            elif lowered in _ADDRESS_FIELDS and isinstance(item, str) and item.strip():
+                clean[key] = "[ADDRESS]"
+            else:
+                clean[key] = scrub(item)
+        return clean
+    return value

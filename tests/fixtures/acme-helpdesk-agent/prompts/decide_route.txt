@@ -1,0 +1,15 @@
+Decide the next route for this ticket.
+
+Routes:
+- run: the agent should execute the playbook
+- clarify: the message is missing a required detail
+- handover: a human must take it (policy, risk, or missing data)
+
+Classification: $kind
+Anchors: $anchors
+Top playbook: $playbook_id
+Knowledge answered: $kb_answered
+Message: $message
+
+Return JSON only:
+{"decision": "run" | "clarify" | "handover", "reason": string}

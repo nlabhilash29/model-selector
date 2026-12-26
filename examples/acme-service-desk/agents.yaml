@@ -1,0 +1,99 @@
+scenarios:
+  sr-figma-admin-teams:
+    signals: {app_health: ok, device_health: ok, network_latency_ms: 18}
+    dod: {default: {met: true, checks: {okta_member: true}}}
+  sr-figma-admin-portal:
+    dod: {default: {met: true, checks: {okta_member: true}}}
+  sr-figma-admin-contractor:
+    dod: {default: {met: false, checks: {okta_member: false}}}
+  sr-ambiguous-jordan:
+    dod: {default: {met: true, checks: {okta_member: true}}}
+  sr-ambiguous-riley:
+    dod: {default: {met: true, checks: {okta_member: true}}}
+  sr-clarify-unresolved:
+    dod: {default: {met: false}}
+  sr-figma-viewer:
+    dod: {default: {met: true, checks: {okta_member: true}}}
+  sr-figma-licence:
+    dod: {default: {met: true, checks: {seat: true}}}
+  sr-tableau-finance:
+    dod: {default: {met: true, checks: {seat: true}}}
+  sr-tableau-design-fuzzy:
+    dod: {default: {met: false}}
+  sr-visio:
+    dod: {default: {met: true, checks: {seat: true}}}
+  sr-claude-no-seat:
+    dod: {default: {met: false, checks: {seat: false}}}
+  sr-secure-client-install:
+    dod: {default: {met: true, checks: {installed: true}}}
+  sr-secure-client-noncompliant:
+    dod: {default: {met: false, checks: {installed: false}, reason: device not compliant}}
+  sr-temp-admin-fuzzy:
+    dod: {default: {met: true, checks: {okta_member: true}}}
+  sr-shared-mailbox:
+    dod: {default: {met: false}}
+  sr-password-reset:
+    dod: {default: {met: true, checks: {reset: true}}}
+  kb-mfa-howto: {}
+  kb-figma-known-issue: {}
+  kb-wifi-howto: {}
+  inc-laptop-slow-cache:
+    signals: {app_health: degraded, device_health: disk_cache_full, device_cpu: 22, disk_cache: full, network_latency_ms: 18, packet_loss: false}
+    dod: {default: {met: true, checks: {responsive: true}}}
+  inc-laptop-slow-network:
+    signals: {app_health: ok, device_health: ok, device_cpu: 20, disk_cache: ok, network_latency_ms: 180, packet_loss: true}
+    dod: {default: {met: true, checks: {latency_ok: true}}}
+  inc-wifi-drops:
+    signals: {app_health: ok, device_health: ok, network_latency_ms: 40, wifi: dropping}
+    dod: {default: {met: true, checks: {wifi: stable}}}
+  inc-vpn:
+    signals: {app_health: ok, device_health: ok, network_latency_ms: 30}
+    dod: {default: {met: true, checks: {vpn: up}}}
+  inc-payroll-telemetry:
+    signals: {app_health: down, device_health: ok, network_latency_ms: 22}
+    dod: {default: {met: false}}
+  inc-kiosk:
+    signals: {device_health: wont_boot}
+    dod: {default: {met: true, checks: {boot: true}}}
+  inc-email-outage:
+    signals: {app_health: degraded, network_latency_ms: 25}
+    dod: {default: {met: true, checks: {email: ok}}}
+  hr-joiner:
+    dod: {default: {met: true, checks: {baseline: true}}}
+  oos-legal-hold: {}
+  oos-purchase-laptop: {}
+  err-known-timeout:
+    errors:
+      - {on: grant, code: ETIMEDOUT, message: "upstream timed out", kind: known}
+    actions: {grant_retry: {ok: true}}
+    dod: {default: {met: true, checks: {okta_member: true}}}
+  err-messy-permission:
+    errors:
+      - {on: grant, message: "the directory said you cannot do that right now, sorry", kind: messy}
+    dod: {default: {met: false}}
+  err-unknown:
+    errors:
+      - {on: grant, message: "SCIM bridge status 599 zebra", kind: unknown}
+    dod: {default: {met: false}}
+  dod-fail-then-rerank:
+    dod:
+      "1": {met: false, checks: {okta_member: false}, reason: membership missing}
+      default: {met: true, checks: {okta_member: true}}
+  dod-fail-handover:
+    signals: {app_health: degraded, device_health: disk_cache_full, disk_cache: full, network_latency_ms: 160, packet_loss: true}
+    dod: {default: {met: false, reason: still slow}}
+  risk-second-attempt:
+    dod:
+      "1": {met: false, checks: {okta_member: false}}
+      default: {met: false}
+  risk-contractor-install:
+    dod: {default: {met: false}}
+  no-rule-safe-default:
+    dod: {default: {met: false}}
+  work-context-precedent:
+    signals: {app_health: degraded, device_health: disk_cache_full, disk_cache: full, network_latency_ms: 16}
+    dod: {default: {met: true, checks: {responsive: true}}}
+  several-groups-admin:
+    dod: {default: {met: true, checks: {okta_member: true}}}
+  device-compliance-incident:
+    dod: {default: {met: true, checks: {compliant: true}}}

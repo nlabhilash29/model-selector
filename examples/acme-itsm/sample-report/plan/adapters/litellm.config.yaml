@@ -1,0 +1,125 @@
+model_list:
+- model_name: task-gateway-classify
+  litellm_params:
+    model: mock-decision
+    temperature: 0.0
+    max_tokens: 512
+- model_name: task-gateway-classify-fallback
+  litellm_params:
+    model: mock-frontier
+- model_name: task-policy-check
+  litellm_params:
+    model: mock-decision
+    temperature: 0.0
+    max_tokens: 512
+- model_name: task-policy-check-fallback
+  litellm_params:
+    model: mock-frontier
+- model_name: task-playbook-rank
+  litellm_params:
+    model: mock-decision
+    temperature: 0.0
+    max_tokens: 512
+- model_name: task-playbook-rank-fallback
+  litellm_params:
+    model: mock-frontier
+- model_name: task-anchor-extraction
+  litellm_params:
+    model: mock-small
+    temperature: 0.0
+    max_tokens: 512
+- model_name: task-anchor-extraction-fallback
+  litellm_params:
+    model: mock-frontier
+- model_name: task-handover-summary
+  litellm_params:
+    model: mock-small
+    temperature: 0.0
+    max_tokens: 512
+- model_name: task-handover-summary-fallback
+  litellm_params:
+    model: mock-frontier
+- model_name: task-root-cause
+  litellm_params:
+    model: mock-frontier
+    temperature: 0.0
+    max_tokens: 1024
+router_settings:
+  fallbacks:
+  - task-gateway-classify:
+    - task-gateway-classify-fallback
+  - task-policy-check:
+    - task-policy-check-fallback
+  - task-playbook-rank:
+    - task-playbook-rank-fallback
+  - task-anchor-extraction:
+    - task-anchor-extraction-fallback
+  - task-handover-summary:
+    - task-handover-summary-fallback
+model_selector_routes:
+  gateway-classify:
+    model_name: task-gateway-classify
+    tier: decision
+    confidence_threshold: 0.6
+    fallback:
+      tier: frontier
+      model: mock-frontier
+      candidate_id: gateway-classify:frontier-a:low
+      when:
+        confidence_below: 0.6
+      confidence_threshold: 0.6
+  policy-check:
+    model_name: task-policy-check
+    tier: decision
+    confidence_threshold: 0.6
+    fallback:
+      tier: frontier
+      model: mock-frontier
+      candidate_id: policy-check:frontier-a:low
+      when:
+        confidence_below: 0.6
+      confidence_threshold: 0.6
+  playbook-rank:
+    model_name: task-playbook-rank
+    tier: decision
+    confidence_threshold: null
+    fallback:
+      tier: frontier
+      model: mock-frontier
+      candidate_id: playbook-rank:frontier-a:low
+      when:
+        on_fail: true
+      confidence_threshold: 0.6
+  anchor-extraction:
+    model_name: task-anchor-extraction
+    tier: small
+    confidence_threshold: null
+    fallback:
+      tier: frontier
+      model: mock-frontier
+      candidate_id: anchor-extraction:frontier-a
+      when:
+        on_fail: true
+      confidence_threshold: 0.6
+  handover-summary:
+    model_name: task-handover-summary
+    tier: small
+    confidence_threshold: null
+    fallback:
+      tier: frontier
+      model: mock-frontier
+      candidate_id: handover-summary:frontier-a
+      when:
+        on_fail: true
+      confidence_threshold: 0.6
+  root-cause:
+    model_name: task-root-cause
+    tier: frontier
+    confidence_threshold: null
+    fallback:
+      tier: human
+      model: null
+      candidate_id: null
+      when:
+        on_fail: true
+      confidence_threshold: 0.6

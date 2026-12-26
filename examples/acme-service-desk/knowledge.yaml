@@ -1,0 +1,19 @@
+articles:
+  - id: kb-mfa-reset
+    title: How to reset MFA
+    kind: how_to
+    intents: [how_to]
+    match: [reset mfa, reset my mfa, how do i reset mfa]
+    answer: Open Okta, choose Reset MFA, and confirm the prompt on your registered device.
+  - id: kb-figma-login
+    title: Known issue Figma login
+    kind: known_issue
+    intents: [how_to, report_incident]
+    match: [figma login loop, known issue figma]
+    answer: This is a known Figma login loop. Clear the browser cache and sign in again. No playbook run is needed.
+  - id: kb-wifi-password
+    title: How to join office Wi-Fi
+    kind: how_to
+    intents: [how_to]
+    match: [how do i join wifi, how do i join office wifi, office wifi password]
+    answer: Join SSID Acme-Corp and sign in with your Okta account.

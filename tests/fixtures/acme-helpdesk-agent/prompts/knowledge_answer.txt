@@ -1,0 +1,9 @@
+Decide whether a knowledge article fully answers the employee. If it does, write the reply they should receive. If it does not, set answered to false and leave reply empty.
+
+Message: $message
+Playbook: $playbook_id
+Articles:
+$articles
+
+Return JSON only:
+{"answered": boolean, "article_id": string, "reply": string}

@@ -1,0 +1,4 @@
+name: model-selector
+
+paths-ignore:
+  - tests/fixtures

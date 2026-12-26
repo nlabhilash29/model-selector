@@ -1,0 +1,9 @@
+Several directory records matched the same anchor. Pick exactly one.
+
+Anchor type: $anchor_type
+Query: $query
+Candidates:
+$candidates
+
+Return JSON only:
+{"id": string, "reason": string}

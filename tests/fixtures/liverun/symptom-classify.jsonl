@@ -1,0 +1,4 @@
+{"id":"symptom-classify-syn-1","task_id":"symptom-classify","input":"It drops all day, every few minutes, wherever I sit.","expected":"all day","source":"synthetic","approved":true,"metadata":{"customer":"Acme"}}
+{"id":"symptom-classify-syn-2","task_id":"symptom-classify","input":"Wi-Fi disconnects whenever I join a call.","expected":"only on calls","source":"synthetic","approved":true,"metadata":{"customer":"Acme"}}
+{"id":"symptom-classify-syn-3","task_id":"symptom-classify","input":"My Wi-Fi keeps dropping in the 3rd-floor meeting rooms.","expected":"only in one room","source":"synthetic","approved":true,"metadata":{"customer":"Acme"}}
+{"id":"symptom-classify-syn-4","task_id":"symptom-classify","input":"My Wi-Fi keeps dropping.","expected":"not stated","source":"synthetic","approved":true,"metadata":{"customer":"Acme"}}

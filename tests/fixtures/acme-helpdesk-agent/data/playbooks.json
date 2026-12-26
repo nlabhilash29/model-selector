@@ -1,0 +1,112 @@
+{
+  "playbooks": [
+    {
+      "id": "grant_app_access",
+      "title": "Grant application access",
+      "kind": "service_request",
+      "keywords": ["access", "permission", "admin", "seat", "add me", "figma", "github", "salesforce"],
+      "risk_default": "R1",
+      "definition_of_done": ["user_in_target_group", "seat_consumed_if_named"],
+      "owner_queue": "identity"
+    },
+    {
+      "id": "install_app",
+      "title": "Install an application on a managed device",
+      "kind": "service_request",
+      "keywords": ["install", "download", "setup app", "get the app"],
+      "risk_default": "R1",
+      "definition_of_done": ["device_compliant", "app_installed"],
+      "owner_queue": "endpoint"
+    },
+    {
+      "id": "reset_mfa",
+      "title": "Reset multi-factor authentication",
+      "kind": "service_request",
+      "keywords": ["mfa", "2fa", "authenticator", "okta verify", "lost phone"],
+      "risk_default": "R2",
+      "definition_of_done": ["mfa_factor_cleared", "user_notified"],
+      "owner_queue": "identity"
+    },
+    {
+      "id": "vpn_failing",
+      "title": "VPN will not connect or keeps dropping",
+      "kind": "incident",
+      "keywords": ["vpn", "tunnel", "can't connect", "keeps dropping", "globalprotect"],
+      "risk_default": "R1",
+      "definition_of_done": ["vpn_session_up", "latency_under_80ms"],
+      "owner_queue": "network"
+    },
+    {
+      "id": "laptop_slow",
+      "title": "Laptop is slow or unresponsive",
+      "kind": "incident",
+      "keywords": ["slow", "laptop", "spinning", "freeze", "disk full"],
+      "risk_default": "R0",
+      "definition_of_done": ["device_health_ok", "disk_free_above_10gb"],
+      "owner_queue": "endpoint"
+    },
+    {
+      "id": "wifi_drops",
+      "title": "Wi-Fi drops or office network is unstable",
+      "kind": "incident",
+      "keywords": ["wifi", "wi-fi", "wireless", "drops", "office network"],
+      "risk_default": "R1",
+      "definition_of_done": ["packet_loss_under_1pct", "user_reconnected"],
+      "owner_queue": "network"
+    },
+    {
+      "id": "mailbox_full",
+      "title": "Mailbox is full",
+      "kind": "service_request",
+      "keywords": ["mailbox", "inbox full", "quota", "can't receive mail"],
+      "risk_default": "R0",
+      "definition_of_done": ["mailbox_under_quota"],
+      "owner_queue": "collaboration"
+    },
+    {
+      "id": "printer",
+      "title": "Printer will not print",
+      "kind": "incident",
+      "keywords": ["printer", "print", "toner", "queue stuck"],
+      "risk_default": "R0",
+      "definition_of_done": ["print_queue_cleared", "test_page_ok"],
+      "owner_queue": "endpoint"
+    },
+    {
+      "id": "new_joiner_setup",
+      "title": "New joiner account and device setup",
+      "kind": "service_request",
+      "keywords": ["new joiner", "onboarding", "starts monday", "new hire"],
+      "risk_default": "R2",
+      "definition_of_done": ["account_created", "groups_assigned", "device_enrolled"],
+      "owner_queue": "identity"
+    },
+    {
+      "id": "offboarding",
+      "title": "Offboard a departing employee",
+      "kind": "service_request",
+      "keywords": ["offboard", "leaving", "last day", "disable account", "revoke"],
+      "risk_default": "R3",
+      "definition_of_done": ["account_disabled", "sessions_revoked", "device_locked"],
+      "owner_queue": "identity"
+    },
+    {
+      "id": "license_request",
+      "title": "Request a software license or extra seat",
+      "kind": "service_request",
+      "keywords": ["license", "seat", "no seats", "buy a license"],
+      "risk_default": "R2",
+      "definition_of_done": ["license_approved_or_queued"],
+      "owner_queue": "procurement"
+    },
+    {
+      "id": "password_reset",
+      "title": "Reset a forgotten password",
+      "kind": "service_request",
+      "keywords": ["password", "locked out", "can't log in", "forgot"],
+      "risk_default": "R0",
+      "definition_of_done": ["reset_link_sent"],
+      "owner_queue": "identity"
+    }
+  ]
+}

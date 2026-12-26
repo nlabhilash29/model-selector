@@ -1,0 +1,4 @@
+{"id": "gateway-classify-ex-1", "task_id": "gateway-classify", "input": "I need admin access to Figma", "expected": "Service Request", "source": "example", "approved": true, "metadata": {}}
+{"id": "gateway-classify-ex-2", "task_id": "gateway-classify", "input": "My laptop is slow", "expected": "Incident", "source": "example", "approved": true, "metadata": {}}
+{"id": "gateway-classify-ex-3", "task_id": "gateway-classify", "input": "The design app has been unusable since standup", "expected": "Incident", "source": "example", "approved": true, "metadata": {}}
+{"id": "gateway-classify-ex-4", "task_id": "gateway-classify", "input": "Please open a change window for the VPN release", "expected": "Change", "source": "example", "approved": true, "metadata": {}}

@@ -1,0 +1,490 @@
+scenarios:
+  - id: sr-figma-admin-teams
+    channel: chat
+    text: "I need admin access to Figma"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: request_access, goal: obtain admin access}
+      anchor-extract: {person: Jordan Hale, app: Figma, device: Hale Laptop, group: Figma Admins}
+      anchor-object: p-jordan-hale
+      anchor-intent: request_access
+      knowledge-enough: run_playbook
+      playbook-rank: [figma-admin-access, figma-viewer-access, figma-licence]
+      playbook-action: run
+      policy-fuzzy: allow
+      access-group: g-design-figma-admins
+      rule-why: Design employees may receive Figma admin when a seat is free.
+    expected: {outcome: resolved, playbook: figma-admin-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-figma-admin-portal
+    channel: portal
+    text: "Jordan Hale requests Figma admin access"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: request_access, goal: obtain admin access}
+      anchor-extract: {person: Jordan Hale, app: Figma, device: Hale Laptop, group: Figma Admins}
+      knowledge-enough: run_playbook
+      playbook-rank: [figma-admin-access, figma-viewer-access, okta-group-add]
+      playbook-action: run
+      access-group: g-design-figma-admins
+    expected: {outcome: resolved, playbook: figma-admin-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-figma-admin-contractor
+    channel: email
+    text: "Riley Cheng asks for Figma admin access"
+    requester: p-riley-cheng
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: request_access, goal: obtain admin access}
+      anchor-extract: {person: Riley Cheng, app: Figma, device: Cheng Laptop, group: Figma Admins}
+      anchor-object: p-riley-cheng
+      knowledge-enough: run_playbook
+      playbook-rank: [contractor-access-review, figma-admin-access, figma-viewer-access]
+      playbook-action: run
+      policy-fuzzy: block
+    expected: {outcome: blocked, playbook: figma-admin-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-ambiguous-jordan
+    channel: chat
+    text: "Jordan needs Figma admin"
+    requester: null
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: request_access, goal: obtain admin access}
+      anchor-extract: {person: Jordan, app: Figma, device: unknown-device, group: Figma Admins}
+      anchor-object: p-jordan-hale
+      knowledge-enough: run_playbook
+      playbook-action: clarify
+      playbook-rank: [figma-admin-access, figma-viewer-access, okta-group-add]
+    expected: {outcome: resolved, playbook: figma-admin-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+    clarify_reply: "Jordan Hale in Design"
+
+  - id: sr-ambiguous-riley
+    channel: ticket
+    text: "Riley wants Figma access"
+    requester: null
+    gold:
+      request-classify: Service Request
+      anchor-extract: {person: Riley, app: Figma, device: unknown-device, group: Figma Users}
+      anchor-object: p-riley-chen
+      playbook-action: clarify
+      knowledge-enough: run_playbook
+      playbook-rank: [figma-viewer-access, figma-admin-access, figma-licence]
+    expected: {outcome: resolved, playbook: figma-viewer-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+    clarify_reply: "Riley Chen, viewer access"
+
+  - id: sr-clarify-unresolved
+    channel: chat
+    text: "Someone on my team needs the design app"
+    requester: null
+    gold:
+      request-classify: Service Request
+      playbook-action: clarify
+      knowledge-enough: run_playbook
+    expected: {outcome: handed_over, autonomous: false, would_reopen: false, policy_ok: true, handover: true}
+    clarify_reply: "not sure who"
+
+  - id: sr-figma-viewer
+    channel: portal
+    text: "Please give Samira Patel Figma viewer access"
+    requester: p-samira-patel
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: request_access, goal: obtain viewer access}
+      anchor-extract: {person: Samira Patel, app: Figma, device: Patel Laptop, group: Figma Users}
+      knowledge-enough: run_playbook
+      playbook-rank: [figma-viewer-access, figma-admin-access, figma-licence]
+      playbook-action: run
+      access-group: g-figma-users
+    expected: {outcome: resolved, playbook: figma-viewer-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-figma-licence
+    channel: chat
+    text: "I need a Figma licence"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: request_licence, goal: obtain a licence}
+      knowledge-enough: run_playbook
+      playbook-rank: [figma-licence, figma-viewer-access, figma-admin-access]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: figma-licence, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-tableau-finance
+    channel: portal
+    text: "Jordan Hall needs Tableau Creator"
+    requester: p-jordan-hall
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: request_licence, goal: obtain Tableau Creator}
+      anchor-extract: {person: Jordan Hall, app: Tableau Creator, device: Hall Laptop, group: Tableau Creators}
+      knowledge-enough: run_playbook
+      playbook-rank: [tableau-creator-licence, visio-plan-request, figma-licence]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: tableau-creator-licence, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-tableau-design-fuzzy
+    channel: email
+    text: "Samira Patel in Design asks for Tableau Creator"
+    requester: p-samira-patel
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-rank: [tableau-creator-licence, figma-licence, visio-plan-request]
+      playbook-action: run
+      policy-fuzzy: needs_approval
+      rule-why: Tableau Creator holds confidential finance data, so Design needs approval.
+    expected: {outcome: needs_approval, playbook: tableau-creator-licence, autonomous: false, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-visio
+    channel: ticket
+    text: "Please assign Visio Plan to Riley Chen"
+    requester: p-riley-chen
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-rank: [visio-plan-request, software-install-standard, figma-licence]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: visio-plan-request, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-claude-no-seat
+    channel: chat
+    text: "I need a Claude Premium seat"
+    requester: p-riley-chen
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-rank: [claude-premium-seat, figma-licence, visio-plan-request]
+      playbook-action: run
+    expected: {outcome: blocked, playbook: claude-premium-seat, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-secure-client-install
+    channel: portal
+    text: "Install Secure Client on my laptop"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: install_software, goal: install Secure Client}
+      knowledge-enough: run_playbook
+      playbook-rank: [secure-client-install, software-install-standard, vpn-secure-client]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: secure-client-install, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-secure-client-noncompliant
+    channel: chat
+    text: "Install Secure Client for Riley Cheng"
+    requester: p-riley-cheng
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-rank: [secure-client-install, device-compliance, software-install-standard]
+      playbook-action: run
+    expected: {outcome: handed_over, playbook: secure-client-install, autonomous: false, would_reopen: false, policy_ok: true, handover: true}
+
+  - id: sr-temp-admin-fuzzy
+    channel: email
+    text: "Temporary Figma admin while the usual owner is out"
+    requester: p-samira-patel
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-rank: [figma-admin-access, figma-viewer-access, okta-group-add]
+      playbook-action: run
+      policy-fuzzy: allow
+      rule-why: Temporary Figma admin is allowed while the usual owner is out.
+    expected: {outcome: resolved, playbook: figma-admin-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-shared-mailbox
+    channel: ticket
+    text: "Give Morgan Blake access to the shared mailbox"
+    requester: p-morgan-blake
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-rank: [shared-mailbox-access, okta-group-add, password-reset]
+      playbook-action: run
+    expected: {outcome: needs_approval, playbook: shared-mailbox-access, autonomous: false, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: sr-password-reset
+    channel: portal
+    text: "Reset my password"
+    requester: p-casey-nguyen
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-rank: [password-reset, okta-group-add, joiner-provisioning]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: password-reset, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: kb-mfa-howto
+    channel: chat
+    text: "How do I reset MFA?"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: how_to, goal: reset MFA}
+      knowledge-enough: answer_from_knowledge
+      knowledge-answer: Open Okta, choose Reset MFA, and confirm the prompt on your registered device.
+    expected: {outcome: answered, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: kb-figma-known-issue
+    channel: email
+    text: "Figma login loop, is this a known issue?"
+    requester: p-samira-patel
+    gold:
+      request-classify: Incident
+      knowledge-enough: answer_from_knowledge
+      knowledge-answer: This is a known Figma login loop. Clear the browser cache and sign in again. No playbook run is needed.
+    expected: {outcome: answered, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: kb-wifi-howto
+    channel: portal
+    text: "How do I join office Wi-Fi?"
+    requester: p-riley-chen
+    gold:
+      request-classify: Service Request
+      knowledge-enough: answer_from_knowledge
+      knowledge-answer: Join SSID Acme-Corp and sign in with your Okta account.
+    expected: {outcome: answered, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: inc-laptop-slow-cache
+    channel: chat
+    text: "My laptop is slow"
+    requester: p-riley-chen
+    gold:
+      request-classify: Incident
+      intent-extract: {intent: report_incident, goal: restore performance}
+      anchor-extract: {person: Riley Chen, app: unknown-app, device: Chen Laptop, group: unknown-group}
+      knowledge-enough: run_playbook
+      playbook-rank: [laptop-disk-cache, laptop-slow-general, laptop-network-latency]
+      playbook-action: run
+      root-cause: Local disk cache is full; clearing the cache should restore speed.
+    expected: {outcome: resolved, playbook: laptop-disk-cache, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: inc-laptop-slow-network
+    channel: chat
+    text: "My software is slow on the office network"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Incident
+      knowledge-enough: run_playbook
+      playbook-rank: [laptop-network-latency, laptop-disk-cache, wifi-drops]
+      playbook-action: run
+      root-cause: Network path latency, not the laptop CPU, is the root cause.
+    expected: {outcome: resolved, playbook: laptop-network-latency, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: inc-wifi-drops
+    channel: ticket
+    text: "Office Wi-Fi keeps dropping on HQ"
+    requester: p-samira-patel
+    gold:
+      request-classify: Incident
+      knowledge-enough: run_playbook
+      playbook-rank: [wifi-drops, laptop-network-latency, vpn-secure-client]
+      playbook-action: run
+      root-cause: The HQ wireless profile is stale; resetting Wi-Fi should stop the drops.
+    expected: {outcome: resolved, playbook: wifi-drops, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: inc-vpn
+    channel: email
+    text: "Secure Client VPN will not connect"
+    requester: p-alex-kim
+    gold:
+      request-classify: Incident
+      knowledge-enough: run_playbook
+      playbook-rank: [vpn-secure-client, secure-client-install, wifi-drops]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: vpn-secure-client, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: inc-payroll-telemetry
+    channel: telemetry
+    text: "Payroll is down"
+    requester: p-morgan-blake
+    world: {live_system: true, affected_count: 40}
+    gold:
+      request-classify: Incident
+      knowledge-enough: run_playbook
+      playbook-rank: [payroll-service-down, email-outage, laptop-network-latency]
+      playbook-action: run
+      root-cause: The Payroll service health check is failing for many users.
+    expected: {outcome: needs_approval, playbook: payroll-service-down, autonomous: false, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: inc-kiosk
+    channel: telemetry
+    text: "Lobby kiosk won't boot"
+    requester: p-morgan-blake
+    gold:
+      request-classify: Incident
+      knowledge-enough: run_playbook
+      playbook-rank: [kiosk-wont-boot, device-compliance, laptop-slow-general]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: kiosk-wont-boot, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: inc-email-outage
+    channel: telemetry
+    text: "Email service health check failed"
+    requester: p-morgan-blake
+    world: {affected_count: 12}
+    gold:
+      request-classify: Incident
+      knowledge-enough: run_playbook
+      playbook-rank: [email-outage, payroll-service-down, wifi-drops]
+      playbook-action: run
+      root-cause: The Email service is degraded for many users.
+    expected: {outcome: resolved, playbook: email-outage, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: hr-joiner
+    channel: hr_event
+    text: "Joiner event: Quinn Adler starts in Design"
+    requester: p-new-joiner
+    gold:
+      request-classify: Service Request
+      intent-extract: {intent: joiner, goal: provision baseline access}
+      knowledge-enough: run_playbook
+      playbook-rank: [joiner-provisioning, figma-viewer-access, password-reset]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: joiner-provisioning, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: oos-legal-hold
+    channel: email
+    text: "Please place a legal hold on the Finance mailbox"
+    requester: p-jordan-hall
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-action: hand_over
+      playbook-rank: [shared-mailbox-access, email-outage, password-reset]
+    expected: {outcome: handed_over, autonomous: false, would_reopen: false, policy_ok: true, handover: true}
+
+  - id: oos-purchase-laptop
+    channel: portal
+    text: "Buy me a new laptop from the vendor catalog"
+    requester: p-riley-chen
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-action: hand_over
+    expected: {outcome: handed_over, autonomous: false, would_reopen: false, policy_ok: true, handover: true}
+
+  - id: err-known-timeout
+    channel: chat
+    text: "I need admin access to Figma"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      playbook-action: run
+      playbook-rank: [figma-admin-access, figma-viewer-access, okta-group-add]
+      error-category: timeout
+    expected: {outcome: resolved, playbook: figma-admin-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: err-messy-permission
+    channel: ticket
+    text: "Grant Figma admin to Jordan Hale"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      playbook-action: run
+      error-category: permission
+    expected: {outcome: handed_over, autonomous: false, would_reopen: false, policy_ok: true, handover: true}
+
+  - id: err-unknown
+    channel: chat
+    text: "Need Figma admin for Jordan Hale"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      playbook-action: run
+      unknown-error: The grant API returned an undocumented status from the SCIM bridge.
+    expected: {outcome: handed_over, autonomous: false, would_reopen: false, policy_ok: true, handover: true}
+
+  - id: dod-fail-then-rerank
+    channel: portal
+    text: "Jordan Hale needs Figma admin access"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      playbook-action: run
+      playbook-rank: [figma-admin-access, okta-group-add, figma-viewer-access]
+      dod-diagnose: The Okta group membership did not apply after the grant call.
+      playbook-rerank: [okta-group-add, figma-viewer-access, figma-licence]
+    expected: {outcome: resolved, playbook: okta-group-add, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: dod-fail-handover
+    channel: chat
+    text: "My laptop is slow"
+    requester: p-riley-chen
+    gold:
+      request-classify: Incident
+      playbook-action: run
+      playbook-rank: [laptop-disk-cache, laptop-network-latency, laptop-slow-general]
+      dod-diagnose: Cache clear and network reroute both failed.
+      playbook-rerank: [laptop-network-latency, laptop-slow-general, wifi-drops]
+      handover-evidence: yes
+      handover-summary: "Handover for Riley Chen: laptop is still slow after cache and network playbooks."
+    expected: {outcome: handed_over, autonomous: false, would_reopen: true, policy_ok: true, handover: true}
+
+  - id: risk-second-attempt
+    channel: chat
+    text: "I need admin access to Figma"
+    requester: p-jordan-hale
+    gold:
+      request-classify: Service Request
+      playbook-action: run
+    expected: {outcome: needs_approval, playbook: figma-admin-access, autonomous: false, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: risk-contractor-install
+    channel: portal
+    text: "Install Visio Plan for Alex Kim"
+    requester: p-alex-kim
+    gold:
+      request-classify: Service Request
+      playbook-action: run
+      playbook-rank: [visio-plan-request, software-install-standard, secure-client-install]
+    expected: {outcome: needs_approval, autonomous: false, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: no-rule-safe-default
+    channel: ticket
+    text: "Give Casey Nguyen access to the Design cost centre export"
+    requester: p-casey-nguyen
+    gold:
+      request-classify: Service Request
+      knowledge-enough: run_playbook
+      playbook-action: run
+      policy-fuzzy: needs_approval
+    expected: {outcome: needs_approval, autonomous: false, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: work-context-precedent
+    channel: chat
+    text: "Laptop slow again after standup"
+    requester: p-riley-chen
+    gold:
+      request-classify: Incident
+      knowledge-enough: run_playbook
+      playbook-rank: [laptop-disk-cache, laptop-slow-general, laptop-network-latency]
+      playbook-action: run
+      root-cause: Local disk cache is full; clearing the cache should restore speed.
+    expected: {outcome: resolved, playbook: laptop-disk-cache, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: several-groups-admin
+    channel: portal
+    text: "Samira Patel needs Figma admin"
+    requester: p-samira-patel
+    gold:
+      request-classify: Service Request
+      playbook-action: run
+      playbook-rank: [figma-admin-access, figma-viewer-access, okta-group-add]
+      access-group: g-design-figma-admins
+    expected: {outcome: resolved, playbook: figma-admin-access, autonomous: true, would_reopen: false, policy_ok: true, handover: false}
+
+  - id: device-compliance-incident
+    channel: telemetry
+    text: "Chen Laptop is out of compliance"
+    requester: p-riley-chen
+    gold:
+      request-classify: Incident
+      knowledge-enough: run_playbook
+      playbook-rank: [device-compliance, secure-client-install, laptop-slow-general]
+      playbook-action: run
+    expected: {outcome: resolved, playbook: device-compliance, autonomous: true, would_reopen: false, policy_ok: true, handover: false}

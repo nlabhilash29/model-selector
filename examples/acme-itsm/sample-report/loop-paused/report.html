@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>Selection loop report</title>
+  <style>
+    :root { font-family: "IBM Plex Sans", "Segoe UI", sans-serif; color: #1b1f24; background: #f4f1ea; }
+    body { margin: 0 auto; max-width: 980px; padding: 32px 20px 64px; }
+    h1 { font-weight: 650; letter-spacing: -0.02em; }
+    .meta { color: #5c6570; }
+    .card { background: #fff; border: 1px solid #e2ddd2; border-radius: 12px; padding: 20px 22px; margin: 18px 0; }
+    .pick { font-size: 1.15rem; }
+    .tier { background: #1f4d3a; color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 0.8rem; }
+    .flag { background: #f3e0b5; border-radius: 6px; padding: 2px 8px; margin-right: 6px; font-size: 0.85rem; }
+    .flag.code { background: #d7e6f5; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+    tr.win { background: #eef6f0; font-weight: 600; }
+    pre { background: #1b1f24; color: #f4f1ea; padding: 12px; border-radius: 8px; overflow: auto; }
+    code { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <h1>Selection loop report</h1>
+  <p class="meta">Budget estimate $0.066669 (raw $0.044446, margin 1.5) · cap $2.0 · spent $0.031038</p>
+  
+<section class="card">
+  <h2>gateway-classify <small>pick_one</small></h2>
+  <p class="pick">No model meets the target yet</p>
+  <p>Closest option: <code>mock-decision</code>. Flagged for a human. Targets were not relaxed.</p>
+  <p>Fallback: <code>human</code></p>
+  <p class="why">No model meets the target yet. Closest option: mock-decision.</p>
+  
+  <p>Quality 1.0 · cost $0.000198 ·
+     p50 303.1 ms · p95 337.0 ms</p>
+  <p></p>
+  <table>
+    <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
+    <tbody><tr class=''><td>gateway-classify:code-rule</td><td>0.5</td><td>0.0</td><td>0.0</td><td>0.0</td><td>1.0</td><td>1.0</td><td>False</td><td>True</td></tr><tr class=''><td>gateway-classify:decision-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.000198</td><td>303.1</td><td>337.0</td><td>True</td><td>False</td></tr><tr class=''><td>gateway-classify:decision-b</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.00024</td><td>303.1</td><td>337.0</td><td>True</td><td>False</td></tr><tr class=''><td>gateway-classify:small-a</td><td>0.5</td><td>0.0</td><td>0.0</td><td>0.0012</td><td>772.2</td><td>846.1</td><td>False</td><td>True</td></tr><tr class=''><td>gateway-classify:small-b</td><td>0.75</td><td>0.75</td><td>0.0</td><td>0.0006</td><td>417.1</td><td>472.6</td><td>False</td><td>False</td></tr><tr class=''><td>gateway-classify:mid-a</td><td>0.5</td><td>0.0</td><td>0.0</td><td>0.0048</td><td>772.2</td><td>846.1</td><td>False</td><td>True</td></tr><tr class=''><td>gateway-classify:frontier-a:low</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.024</td><td>1479.4</td><td>1621.0</td><td>True</td><td>False</td></tr></tbody>
+  </table>
+  
+  <pre># task: gateway-classify
+model: UNSET
+status: missed
+</pre>
+</section>
+
+</body>
+</html>

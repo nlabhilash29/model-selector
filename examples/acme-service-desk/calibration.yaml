@@ -1,0 +1,1009 @@
+version: 1
+kind: step-calibration
+pending: 0
+approved: true
+approver: demo
+approved_at: '2026-12-26T09:48:01.085343+00:00'
+groups:
+  access_request:
+  - id: figma-admin-access
+    title: Figma admin access
+    version: '3'
+    type: access_request
+    steps:
+    - id: read-facts
+      text: Read seat availability
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 49a24d953a3ae0ab
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: eligibility
+      text: Apply compiled Figma admin eligibility rules
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: bf1786d5dc2a5786
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: pick-group
+      text: Pick which group grants Figma admin when several could
+      proposed: decision
+      handling: code
+      reason: The group follows from the requested access level and the requester department. Viewer goes to Figma Users, a Design admin goes to Design Figma Admins, otherwise Figma Admins.
+      estimated_cost_usd: 1.65e-05
+      fingerprint: 9dc4dbdedfffa73b
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: grant
+      text: Add the requester to the chosen Okta group
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: bc424f4e23691eb8
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify Okta group membership after the grant
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 29ac8f08bdb69aa0
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: figma-viewer-access
+    title: Figma viewer access
+    version: '1'
+    type: access_request
+    steps:
+    - id: read-facts
+      text: Read Figma seat and role facts
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 6558a3dcebb47f4b
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: grant
+      text: Add the requester to Figma Users
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: e0b631d034a0a44c
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify Figma Users membership
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 132d94e76260dcb7
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: okta-group-add
+    title: Okta group guide
+    version: '2'
+    type: access_request
+    steps:
+    - id: resolve-group
+      text: Match the requested group name in the context graph
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: c125be6fd25d27d2
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: grant
+      text: Add the person to the Okta group
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 766c8b5fabc4a155
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify Okta membership
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: d563a45a76fb38c5
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: password-reset
+    title: Password reset
+    version: '1'
+    type: access_request
+    steps:
+    - id: verify-person
+      text: Match the person in the context graph
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 25d8c27d1e3a0992
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: reset
+      text: Trigger a password reset
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 3eba61c11d2bcc6a
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify the reset ticket closed
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 340c89d4a8de8c6d
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: shared-mailbox-access
+    title: Shared mailbox access
+    version: '1'
+    type: access_request
+    steps:
+    - id: read-facts
+      text: Read mailbox and requester facts
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 6aba955cb7bfaeaa
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: wait-approval
+      text: Wait for a person because shared access is R3
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: e90bac22d6b748c0
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: grant
+      text: Grant shared mailbox access
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 0d8d1a625d38a243
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify mailbox permission
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 98b40a04398ab6a0
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: contractor-access-review
+    title: Contractor access review
+    version: '1'
+    type: access_request
+    steps:
+    - id: read-employment
+      text: Read employment type from the context graph
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 6d4f83c071c48e2c
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: policy
+      text: Apply contractor access rules
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 6177264dc1ecf793
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Record the review outcome
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: e6b98f08715d6559
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  licence_request:
+  - id: figma-licence
+    title: Figma licence FAQ
+    version: '2'
+    type: licence_request
+    steps:
+    - id: read-seats
+      text: Read free Figma seats from the context graph
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: a0d77781f6a37e31
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: assign-seat
+      text: Assign a Figma seat if one is free
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 9b158cb965dc9f12
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify the seat assignment
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: aabc6ce84537b4d6
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: tableau-creator-licence
+    title: Tableau Creator licence
+    version: '1'
+    type: licence_request
+    steps:
+    - id: read-seats
+      text: Read Tableau Creator seats
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 53bc1ee44de15697
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: policy
+      text: Apply confidential-data and contractor rules
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: eecf4d4fdcf0e923
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: assign-seat
+      text: Assign a Tableau Creator seat
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 700000bdce1d17f3
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify the Tableau seat
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 45e28a9a92c6cef1
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: visio-plan-request
+    title: Visio Plan request
+    version: '1'
+    type: licence_request
+    steps:
+    - id: read-seats
+      text: Read Visio Plan seats
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 1c8779775cb7e3b3
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: assign-seat
+      text: Assign Visio Plan
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: a7027ed067577a0b
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify Visio assignment
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 356665b4583328e4
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: claude-premium-seat
+    title: Claude Premium seat
+    version: '1'
+    type: licence_request
+    steps:
+    - id: read-seats
+      text: Read Claude Premium seats
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: f184c17a8184b3a0
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: assign-seat
+      text: Assign a Claude Premium seat if one is free
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 956037c25c9b2e33
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify the Claude Premium seat
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 8c9c5dfa4d9f82eb
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  software_install:
+  - id: secure-client-install
+    title: Secure Client install
+    version: '1'
+    type: software_install
+    steps:
+    - id: read-compliance
+      text: Read Intune compliance for the requester device
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 2882b862f646aee7
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: install
+      text: Install Secure Client when the device is compliant
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: f223ee27f2b48d5f
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify Secure Client is present
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 2017b94ab07a38ed
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: software-install-standard
+    title: Standard software install
+    version: '1'
+    type: software_install
+    steps:
+    - id: read-compliance
+      text: Read Intune compliance
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: f2425a42f5be3a56
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: install
+      text: Install the catalog application
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: ed0070434d5b1cc1
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify the install
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: efb5ec0e26fa1f83
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: device-compliance
+    title: Device compliance
+    version: '1'
+    type: software_install
+    steps:
+    - id: read-compliance
+      text: Read Intune compliance
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: abc0d93f706897aa
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: remediate
+      text: Push the compliance policy
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: d3f116300de015da
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify complianceState
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 9281280774f001f2
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  onboarding:
+  - id: joiner-provisioning
+    title: Joiner provisioning
+    version: '1'
+    type: onboarding
+    steps:
+    - id: read-hr
+      text: Read the HR joiner event and department
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 4f6a505f6c0b0dda
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: grant-baseline
+      text: Add baseline department groups
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: c45464710ae11ae6
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify baseline access
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 4568e42fcded67fa
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  incident_diagnosis:
+  - id: laptop-disk-cache
+    title: Disk cache playbook
+    version: '2'
+    type: incident_diagnosis
+    steps:
+    - id: collect-signals
+      text: Collect app health
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 5d00bf717dfca04f
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: diagnose
+      text: Combine mixed signals to find the root cause
+      proposed: llm
+      handling: llm
+      reason: Several live signals must be combined to name a cause. That is multi-signal
+        reasoning.
+      estimated_cost_usd: 0.012
+      fingerprint: bcd529fc1e830ed2
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: clear-cache
+      text: Clear the local disk cache
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 893eb41229948712
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify the laptop is responsive
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 76c01068861045ad
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: laptop-network-latency
+    title: Network latency playbook
+    version: '2'
+    type: incident_diagnosis
+    steps:
+    - id: collect-signals
+      text: Collect app health
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 802dea99a9584fc3
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: diagnose
+      text: Combine mixed signals to find the root cause
+      proposed: llm
+      handling: llm
+      reason: Several live signals must be combined to name a cause. That is multi-signal
+        reasoning.
+      estimated_cost_usd: 0.012
+      fingerprint: c14e9021f77a991d
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: reroute
+      text: Reroute the network path
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 52289c0b19e3d6f5
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify latency recovered
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: fc02560db04e4e73
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: laptop-slow-general
+    title: Laptop slow general
+    version: '1'
+    type: incident_diagnosis
+    steps:
+    - id: collect-signals
+      text: Collect device health
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 8e22731de0d99533
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: restart
+      text: Restart the laptop
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 7c448ca1197e14df
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify performance
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 2bb1bc192cb7042c
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: wifi-drops
+    title: Wi-Fi drops
+    version: '1'
+    type: incident_diagnosis
+    steps:
+    - id: collect-signals
+      text: Collect Wi-Fi and site network signals
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 169434b55fff83c9
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: diagnose
+      text: Combine mixed signals to find the root cause
+      proposed: llm
+      handling: llm
+      reason: Several live signals must be combined to name a cause. That is multi-signal
+        reasoning.
+      estimated_cost_usd: 0.012
+      fingerprint: 3d622aa62a4a0a9e
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: reset-wifi
+      text: Reset the wireless profile
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 7552ba6fdf528bc2
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify Wi-Fi stability
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 501fd640ed286b56
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: vpn-secure-client
+    title: Secure Client VPN incident
+    version: '1'
+    type: incident_diagnosis
+    steps:
+    - id: collect-signals
+      text: Collect VPN and network signals
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 5a02cfbe27293972
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: reconnect
+      text: Reconnect Secure Client
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 6216e07a390d7f4c
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify VPN session
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 148f167c644a03cd
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: payroll-service-down
+    title: Payroll service down
+    version: '1'
+    type: incident_diagnosis
+    steps:
+    - id: collect-signals
+      text: Collect Payroll service health
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 0c2a425e23b33868
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: diagnose
+      text: Combine mixed signals to find the root cause
+      proposed: llm
+      handling: llm
+      reason: Several live signals must be combined to name a cause. That is multi-signal
+        reasoning.
+      estimated_cost_usd: 0.012
+      fingerprint: 16acaa8f78fe3a66
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: wait-approval
+      text: Wait for a person because Payroll is a live system
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: e790101a335ef288
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify Payroll health
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 905ecd79ff447912
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: kiosk-wont-boot
+    title: Lobby kiosk will not boot
+    version: '1'
+    type: incident_diagnosis
+    steps:
+    - id: collect-signals
+      text: Collect kiosk device health
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: a8b8265ae14635a0
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: reboot
+      text: Reboot the kiosk
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 8c890019323fce1c
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify the kiosk boots
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 029c3b5c7494bc79
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+  - id: email-outage
+    title: Email outage
+    version: '1'
+    type: incident_diagnosis
+    steps:
+    - id: collect-signals
+      text: Collect Email service health
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 17d3ebabfa12b925
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: diagnose
+      text: Combine mixed signals to find the root cause
+      proposed: llm
+      handling: llm
+      reason: Several live signals must be combined to name a cause. That is multi-signal
+        reasoning.
+      estimated_cost_usd: 0.012
+      fingerprint: 5f5ddcf061bb983a
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'
+    - id: verify-dod
+      text: Verify Email health
+      proposed: code
+      handling: code
+      reason: The step reads or writes structured state with a clear rule, so code
+        is enough.
+      estimated_cost_usd: 0.0
+      fingerprint: 3626b59db50dc341
+      approved: true
+      changed: false
+      approver: demo
+      approved_at: '2026-12-26T09:48:01.085343+00:00'

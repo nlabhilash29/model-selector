@@ -1,0 +1,13 @@
+title = "model-selector"
+
+[allowlist]
+description = "Synthetic fixtures and documented test values"
+paths = [
+  '''tests/test_security.py''',
+  '''tests/test_privacy.py''',
+  '''tests/fixtures/.*''',
+]
+regexes = [
+  '''AKIAIOSFODNN7EXAMPLE''',
+  '''sk-abcdefghijklmnopqrstuvwxyz''',
+]

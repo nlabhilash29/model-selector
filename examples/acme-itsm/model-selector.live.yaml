@@ -1,0 +1,32 @@
+# Cheap live run of the synthetic Acme example.
+# Use with an OpenRouter key. Catalog priors are not measurements.
+version: 1
+budget_usd: 2.0
+targets:
+  default:
+    accuracy: 0.80
+    latency_ms: 2000
+weights:
+  quality: 0.55
+  cost: 0.25
+  latency: 0.20
+repeats: 1
+early_prune: true
+prune_after_cases: 2
+confidence_threshold: 0.6
+synthetic_per_example: 0
+max_cases_per_task: 3
+seed: 7
+generator_family: openai
+judge_family: anthropic
+judge_model: anthropic/claude-haiku-4.5
+generator_model: openai/gpt-4o-mini
+provider: router
+max_rounds: 3
+# Sample-run setting only.
+ranking:
+  priority: accuracy
+  limits:
+    accuracy: hard
+    cost: hard
+    latency: soft

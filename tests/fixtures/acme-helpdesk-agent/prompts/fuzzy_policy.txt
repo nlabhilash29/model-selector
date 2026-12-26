@@ -1,0 +1,16 @@
+Compiled policy rules did not fire. Make a judgement call.
+
+Verdict must be one of: yes, needs_approval, block.
+Risk must be one of: R0, R1, R2, R3. R2 needs manager approval. R3 needs security.
+
+Ticket:
+$ticket
+
+Facts:
+$facts
+
+Hints:
+$hints
+
+Return JSON only:
+{"verdict": "yes" | "needs_approval" | "block", "risk": "R0" | "R1" | "R2" | "R3", "reason": string}

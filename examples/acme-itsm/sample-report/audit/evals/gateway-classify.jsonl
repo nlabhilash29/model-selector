@@ -1,0 +1,5 @@
+{"id": "gateway-classify-real-1", "task_id": "gateway-classify", "input": "I need admin access to Figma", "expected": "Service Request", "source": "real", "approved": true, "metadata": {}}
+{"id": "gateway-classify-real-2", "task_id": "gateway-classify", "input": "My laptop is slow", "expected": "Incident", "source": "real", "approved": true, "metadata": {}}
+{"id": "gateway-classify-real-3", "task_id": "gateway-classify", "input": "Contact owner at [EMAIL] about VPN", "expected": "Service Request", "source": "real", "approved": true, "metadata": {}}
+{"id": "gateway-classify-real-4", "task_id": "gateway-classify", "input": "Maybe something about Figma, not sure", "expected": "Service Request", "source": "real", "approved": true, "metadata": {}}
+{"id": "gateway-classify-real-5", "task_id": "gateway-classify", "input": "The design app has been unusable since standup", "expected": "Incident", "source": "real", "approved": true, "metadata": {}}

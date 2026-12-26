@@ -1,0 +1,8 @@
+{
+  "type": "message",
+  "id": "teams-msg-8841",
+  "from": { "id": "29:maya", "name": "Maya Chen" },
+  "text": "VPN keeps dropping from home",
+  "channelData": { "tenant": { "id": "acme-tenant" } },
+  "employee_id": "emp-1001"
+}

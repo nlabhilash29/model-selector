@@ -1,0 +1,12 @@
+{
+  "type": "event_callback",
+  "team_id": "T0ACME01",
+  "event": {
+    "type": "message",
+    "user": "U0MAYA",
+    "text": "I need Figma admin access",
+    "channel": "D0HELPDESK",
+    "ts": "1766750000.000100"
+  },
+  "employee_id": "emp-1001"
+}

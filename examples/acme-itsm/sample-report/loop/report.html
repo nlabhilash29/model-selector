@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>Selection loop report</title>
+  <style>
+    :root { font-family: "IBM Plex Sans", "Segoe UI", sans-serif; color: #1b1f24; background: #f4f1ea; }
+    body { margin: 0 auto; max-width: 980px; padding: 32px 20px 64px; }
+    h1 { font-weight: 650; letter-spacing: -0.02em; }
+    .meta { color: #5c6570; }
+    .card { background: #fff; border: 1px solid #e2ddd2; border-radius: 12px; padding: 20px 22px; margin: 18px 0; }
+    .pick { font-size: 1.15rem; }
+    .tier { background: #1f4d3a; color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 0.8rem; }
+    .flag { background: #f3e0b5; border-radius: 6px; padding: 2px 8px; margin-right: 6px; font-size: 0.85rem; }
+    .flag.code { background: #d7e6f5; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+    tr.win { background: #eef6f0; font-weight: 600; }
+    pre { background: #1b1f24; color: #f4f1ea; padding: 12px; border-radius: 8px; overflow: auto; }
+    code { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <h1>Selection loop report</h1>
+  <p class="meta">Budget estimate $0.310311 (raw $0.206874, margin 1.5) · cap $2.0 · spent $0.166095</p>
+  
+<section class="card">
+  <h2>gateway-classify <small>pick_one</small></h2>
+  <p class="pick">Pick <code>mock-decision</code> <span class='tier'>decision</span></p>
+  
+  <p>Fallback: <code>human</code></p>
+  <p class="why">gateway-classify:decision-a meets the target.</p>
+  
+  <p>Quality 1.0 · cost $0.000198 ·
+     p50 303.1 ms · p95 337.0 ms</p>
+  <p></p>
+  <table>
+    <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
+    <tbody><tr class=''><td>gateway-classify:code-rule</td><td>0.5</td><td>0.0</td><td>0.0</td><td>0.0</td><td>1.0</td><td>1.0</td><td>False</td><td>True</td></tr><tr class='win'><td>gateway-classify:decision-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.000198</td><td>303.1</td><td>337.0</td><td>True</td><td>False</td></tr><tr class=''><td>gateway-classify:decision-b</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.00024</td><td>303.1</td><td>337.0</td><td>True</td><td>False</td></tr><tr class=''><td>gateway-classify:small-a</td><td>0.5</td><td>0.0</td><td>0.0</td><td>0.0012</td><td>772.2</td><td>846.1</td><td>False</td><td>True</td></tr><tr class=''><td>gateway-classify:small-b</td><td>0.75</td><td>0.75</td><td>0.0</td><td>0.0006</td><td>417.1</td><td>472.6</td><td>False</td><td>False</td></tr><tr class=''><td>gateway-classify:mid-a</td><td>0.5</td><td>0.0</td><td>0.0</td><td>0.0048</td><td>772.2</td><td>846.1</td><td>False</td><td>True</td></tr><tr class=''><td>gateway-classify:frontier-a:low</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.024</td><td>1479.4</td><td>1621.0</td><td>True</td><td>False</td></tr></tbody>
+  </table>
+  
+  <pre># task: gateway-classify
+model: mock-decision
+status: met
+</pre>
+</section>
+
+<section class="card">
+  <h2>policy-check <small>yes_no</small></h2>
+  <p class="pick">Pick <code>mock-decision</code> <span class='tier'>decision</span></p>
+  
+  <p>Fallback: <code>human</code></p>
+  <p class="why">policy-check:decision-a meets the target.</p>
+  
+  <p>Quality 1.0 · cost $0.000198 ·
+     p50 283.1 ms · p95 329.1 ms</p>
+  <p></p>
+  <table>
+    <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
+    <tbody><tr class=''><td>policy-check:code-rule</td><td>0.75</td><td>0.75</td><td>0.0</td><td>0.0</td><td>1.0</td><td>1.0</td><td>False</td><td>False</td></tr><tr class='win'><td>policy-check:decision-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.000198</td><td>283.1</td><td>329.1</td><td>True</td><td>False</td></tr><tr class=''><td>policy-check:decision-b</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.00024</td><td>283.1</td><td>329.1</td><td>True</td><td>False</td></tr><tr class=''><td>policy-check:small-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.0024</td><td>831.5</td><td>902.6</td><td>True</td><td>False</td></tr><tr class=''><td>policy-check:small-b</td><td>0.5</td><td>0.0</td><td>0.0</td><td>0.0003</td><td>444.4</td><td>453.0</td><td>False</td><td>True</td></tr><tr class=''><td>policy-check:mid-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.0096</td><td>831.5</td><td>902.6</td><td>True</td><td>False</td></tr><tr class=''><td>policy-check:frontier-a:low</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.024</td><td>1552.9</td><td>1708.9</td><td>True</td><td>False</td></tr></tbody>
+  </table>
+  
+  <pre># task: policy-check
+model: mock-decision
+status: met
+</pre>
+</section>
+
+<section class="card">
+  <h2>playbook-rank <small>rank</small></h2>
+  <p class="pick">Pick <code>mock-decision</code> <span class='tier'>decision</span></p>
+  
+  <p>Fallback: <code>human</code></p>
+  <p class="why">playbook-rank:decision-a meets the target.</p>
+  
+  <p>Quality 0.9861 · cost $9.9e-05 ·
+     p50 380.2 ms · p95 406.8 ms</p>
+  <p></p>
+  <table>
+    <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
+    <tbody><tr class='win'><td>playbook-rank:decision-a</td><td>0.9861</td><td>1.0</td><td>0.0</td><td>9.9e-05</td><td>380.2</td><td>406.8</td><td>True</td><td>False</td></tr><tr class=''><td>playbook-rank:decision-b</td><td>0.9861</td><td>1.0</td><td>0.0</td><td>0.00012</td><td>380.2</td><td>406.8</td><td>True</td><td>False</td></tr><tr class=''><td>playbook-rank:small-a</td><td>0.9861</td><td>1.0</td><td>0.0</td><td>0.0012</td><td>944.5</td><td>976.9</td><td>True</td><td>False</td></tr><tr class=''><td>playbook-rank:small-b</td><td>0.9861</td><td>1.0</td><td>0.0</td><td>0.0003</td><td>552.2</td><td>569.0</td><td>True</td><td>False</td></tr><tr class=''><td>playbook-rank:mid-a</td><td>0.9861</td><td>1.0</td><td>0.0</td><td>0.0048</td><td>944.5</td><td>976.9</td><td>True</td><td>False</td></tr><tr class=''><td>playbook-rank:frontier-a:low</td><td>0.9861</td><td>1.0</td><td>0.0</td><td>0.012</td><td>1829.4</td><td>1854.5</td><td>True</td><td>False</td></tr></tbody>
+  </table>
+  
+  <pre># task: playbook-rank
+model: mock-decision
+status: met
+</pre>
+</section>
+
+<section class="card">
+  <h2>anchor-extraction <small>extraction</small></h2>
+  <p class="pick">Pick <code>mock-small</code> <span class='tier'>small</span></p>
+  
+  <p>Fallback: <code>human</code></p>
+  <p class="why">anchor-extraction:small-a meets the target.</p>
+  
+  <p>Quality 1.0 · cost $0.0012 ·
+     p50 742.9 ms · p95 786.5 ms</p>
+  <p></p>
+  <table>
+    <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
+    <tbody><tr class=''><td>anchor-extraction:code-rule</td><td>0.0</td><td>0.0</td><td>0.0</td><td>0.0</td><td>1.0</td><td>1.0</td><td>False</td><td>True</td></tr><tr class='win'><td>anchor-extraction:small-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.0012</td><td>742.9</td><td>786.5</td><td>True</td><td>False</td></tr><tr class=''><td>anchor-extraction:small-b</td><td>0.875</td><td>0.5</td><td>0.0</td><td>0.0003</td><td>426.4</td><td>440.6</td><td>False</td><td>False</td></tr><tr class=''><td>anchor-extraction:mid-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.0048</td><td>742.9</td><td>786.5</td><td>True</td><td>False</td></tr><tr class=''><td>anchor-extraction:frontier-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.012</td><td>1572.4</td><td>1610.6</td><td>True</td><td>False</td></tr></tbody>
+  </table>
+  
+  <pre># task: anchor-extraction
+model: mock-small
+status: met
+</pre>
+</section>
+
+<section class="card">
+  <h2>handover-summary <small>summarization</small></h2>
+  <p class="pick">Pick <code>mock-small</code> <span class='tier'>small</span></p>
+  
+  <p>Fallback: <code>human</code></p>
+  <p class="why">handover-summary:small-a meets the target.</p>
+  
+  <p>Quality 1.0 · cost $0.0012 ·
+     p50 768.1 ms · p95 834.8 ms</p>
+  <p></p>
+  <table>
+    <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
+    <tbody><tr class='win'><td>handover-summary:small-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.0012</td><td>768.1</td><td>834.8</td><td>True</td><td>False</td></tr><tr class=''><td>handover-summary:small-b</td><td>0.525</td><td>0.0</td><td>0.0</td><td>0.0003</td><td>450.7</td><td>459.8</td><td>False</td><td>True</td></tr><tr class=''><td>handover-summary:mid-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.0048</td><td>768.1</td><td>834.8</td><td>True</td><td>False</td></tr><tr class=''><td>handover-summary:frontier-a</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.012</td><td>1520.7</td><td>1630.5</td><td>True</td><td>False</td></tr></tbody>
+  </table>
+  
+  <pre># task: handover-summary
+model: mock-small
+status: met
+</pre>
+</section>
+
+<section class="card">
+  <h2>root-cause <small>diagnosis</small></h2>
+  <p class="pick">Pick <code>mock-frontier</code> <span class='tier'>frontier</span></p>
+  
+  <p>Fallback: <code>human</code></p>
+  <p class="why">root-cause:frontier-b:high meets the target.</p>
+  
+  <p>Quality 1.0 · cost $0.0162 ·
+     p50 1506.2 ms · p95 1666.8 ms</p>
+  <p></p>
+  <table>
+    <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
+    <tbody><tr class=''><td>root-cause:small-a</td><td>0.7</td><td>0.6667</td><td>0.0</td><td>0.0018</td><td>817.1</td><td>900.4</td><td>False</td><td>False</td></tr><tr class=''><td>root-cause:mid-a:medium</td><td>0.7</td><td>0.6667</td><td>0.0</td><td>0.0072</td><td>817.1</td><td>900.4</td><td>False</td><td>False</td></tr><tr class=''><td>root-cause:frontier-a:medium</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.018</td><td>1506.2</td><td>1666.8</td><td>True</td><td>False</td></tr><tr class='win'><td>root-cause:frontier-b:high</td><td>1.0</td><td>1.0</td><td>0.0</td><td>0.0162</td><td>1506.2</td><td>1666.8</td><td>True</td><td>False</td></tr></tbody>
+  </table>
+  
+  <pre># task: root-cause
+model: mock-frontier
+status: met
+</pre>
+</section>
+
+</body>
+</html>

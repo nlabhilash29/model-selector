@@ -1,0 +1,4 @@
+{"id": "policy-check-ex-1", "task_id": "policy-check", "input": {"text": "Design employee asks for Figma admin", "role": "designer", "employment": "employee"}, "expected": "yes", "source": "example", "approved": true, "metadata": {}}
+{"id": "policy-check-ex-2", "task_id": "policy-check", "input": {"text": "Contractor asks for Figma admin", "role": "designer", "employment": "contractor"}, "expected": "no", "source": "example", "approved": true, "metadata": {}}
+{"id": "policy-check-ex-3", "task_id": "policy-check", "input": {"text": "Manager approved Figma admin for the design lead", "role": "lead", "employment": "employee"}, "expected": "yes", "source": "example", "approved": true, "metadata": {}}
+{"id": "policy-check-ex-4", "task_id": "policy-check", "input": "Temporary Figma admin while the usual owner is out", "expected": "yes", "source": "example", "approved": true, "metadata": {}}

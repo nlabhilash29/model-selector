@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acme-helpdesk"
+version = "1.4.2"
+description = "Acme IT help-desk agent: classifies employee requests, runs playbooks, and hands over when it cannot finish."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Acme IT Platform" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+helpdesk = "helpdesk.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["helpdesk*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

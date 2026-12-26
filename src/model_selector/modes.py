@@ -1,0 +1,1074 @@
+"""Plan, audit, run, apply, and watch."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from model_selector.adapters.base import apply_adapters
+from model_selector.config import dump_yaml, load_config
+from model_selector.datasources.base import load_inputs
+from model_selector.decisions import read_decisions, write_decisions
+from model_selector.design import parse_design_file
+from model_selector.engine import run_eval, save_run
+from model_selector.importers.base import import_evals
+from model_selector.infer import infer_task_type, slugify, suggested_grader
+from model_selector.models import Candidate, EvalCase, TaskSpec
+from model_selector.pii import scrub
+from model_selector.report.render import write_report
+from model_selector.scanners.scan import scan_repo
+from model_selector.config import estimate_safety_margin, synthetic_count
+from model_selector.mapping import attach_call_sites, attach_sites_to_tasks, load_mapping
+from model_selector.synth import cases_from_examples, generate_synthetic, write_samples_for_review
+from model_selector.suggest import (
+    candidates_from_test_plan,
+    load_test_plan,
+    suggest_for_tasks,
+    write_test_plan,
+)
+from model_selector.workspace import load_eval_files, work_dir, write_eval_files
+
+
+def plan(
+    design_path: Path,
+    *,
+    out_dir: Path,
+    config_path: Path | None = None,
+    offline: bool = False,
+    approve_samples: bool = False,
+    samples_approved: Path | None = None,
+    evals_dir: Path | None = None,
+    budget: float | None = None,
+    confirm_yes: bool = False,
+    suggest_only: bool = False,
+    test_plan_path: Path | None = None,
+    repo: Path | None = None,
+    mapping_path: Path | None = None,
+    vision: bool = False,
+    confirm_steps: bool = False,
+    per_step_targets: bool = False,
+    per_run_cost_limit: float | None = None,
+) -> dict[str, Any]:
+    from model_selector.runstate import resolve_settings
+
+    cfg = resolve_settings(
+        config_path=config_path,
+        out_dir=out_dir,
+        offline=offline,
+        budget=budget,
+        per_run_cost_limit=per_run_cost_limit,
+        per_step_targets=per_step_targets,
+    )
+    from model_selector.ranking import RankingRequired, require_ranking
+
+    try:
+        require_ranking(cfg)
+    except RankingRequired:
+        import sys
+
+        if not sys.stdin.isatty():
+            raise
+        from model_selector.loop import _prompt_ranking
+
+        cfg["ranking"] = _prompt_ranking()
+    cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    from model_selector.gates import bind_plan
+    from model_selector.planhash import hash_file, plan_hash
+
+    bind_plan(plan_hash({"cmd": "plan", "design": hash_file(design_path), "config": hash_file(config_path), "budget": budget or cfg.get("budget_usd"), "offline": offline}))
+    tasks = _tasks_from_design_input(
+        design_path,
+        out_dir=out_dir,
+        cfg=cfg,
+        offline=offline,
+        vision=vision,
+        confirm_steps=confirm_steps,
+    )
+    if isinstance(tasks, dict):
+        return tasks
+    runtime_cases = None
+    from model_selector.runtime.plugin import example_has_runtime, load_plugin
+
+    design_tasks = list(tasks) if isinstance(tasks, list) else []
+    if example_has_runtime(Path(design_path)):
+        plugin = load_plugin(Path(design_path).parent)
+        tasks = plugin.tasks()
+        runtime_cases = plugin.cases()
+        if not any(runtime_cases.values()):
+            runtime_cases = None
+    from model_selector.runstate import prepare_tasks, resolve_settings
+
+    cfg = resolve_settings(
+        config_path=config_path,
+        out_dir=out_dir,
+        offline=offline,
+        budget=budget,
+        per_run_cost_limit=per_run_cost_limit,
+        per_step_targets=per_step_targets,
+        resume=True,
+        tasks=tasks,
+    )
+    cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    if runtime_cases:
+        prepare_tasks(tasks, runtime_cases, cfg, repo=Path(design_path).parent)
+    if not tasks:
+        headings = _heading_titles(design_path)
+        if headings and not confirm_steps:
+            print("This document has headings, but no explicit model-call sections.")
+            print("Confirm these headings before they become steps:")
+            for title in headings:
+                print(f"- {title}")
+            return {"status": "awaiting_step_confirmation", "headings": headings}
+        raise SystemExit(f"No tasks inferred from {design_path}")
+    if repo:
+        attach_sites_to_tasks(tasks, Path(repo), load_mapping(mapping_path) if mapping_path else None)
+    from model_selector.privacy import restrict_dir
+
+    restrict_dir(out_dir)
+    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path)
+    tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
+    if suggest_only:
+        return {
+            "status": "suggested",
+            "test_plan": test_plan["_paths"],
+            "tasks": [t.id for t in tasks],
+            "skipped_tasks": skipped_tasks,
+        }
+    cases_by_task: dict[str, list[EvalCase]] = {}
+    imported = []
+    if evals_dir and Path(evals_dir).exists():
+        imported = import_evals(Path(evals_dir))
+    for task in tasks:
+        cases = cases_from_examples(task)
+        if not cases:
+            matched = next((row for row in design_tasks if row.id == task.id or row.name == task.id), None)
+            if matched is None:
+                from model_selector.runstate import steps_match
+
+                matched = next((row for row in design_tasks if steps_match(row.id, task.id)), None)
+            if matched:
+                cases = cases_from_examples(matched)
+        if runtime_cases:
+            from model_selector.runstate import align_cases
+
+            aligned = align_cases(tasks, runtime_cases)
+            if aligned.get(task.id):
+                cases = list(aligned[task.id])
+        from model_selector.runstate import steps_match
+
+        cases.extend([c for c in imported if steps_match(c.task_id, task.id) or c.task_id in {task.id, ""}])
+        n_synth = synthetic_count(cfg)
+        if not offline and n_synth > 0:
+            from model_selector.gates import finish_dry_run, require
+
+            require("send", {"providers": [cfg.get("generator_model")], "samples": len(cases), "purpose": "synthetic generation"})
+            finish_dry_run()
+        generator = None
+        if cfg.get("generator_model"):
+            generator = Candidate(
+                id="generator",
+                tier="small",
+                model=str(cfg.get("generator_model")),
+                provider=str(cfg.get("provider") or "litellm"),
+                family=str(cfg.get("generator_family") or "unknown"),
+            )
+        synth = generate_synthetic(
+            task,
+            n_synth,
+            offline=offline,
+            generator=generator,
+        )
+        cases.extend(synth)
+        cases_by_task[task.id] = cases
+
+    missing_cases = [task.id for task in tasks if not cases_by_task.get(task.id)]
+    if missing_cases:
+        print(
+            "Steps with no cases: "
+            + ", ".join(missing_cases)
+            + ". Plan uses design examples and approved eval files only. It does not read logs until the data-access gate.",
+            file=__import__("sys").stderr,
+        )
+    from model_selector.runstate import prepare_tasks
+
+    cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(design_path).parent)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    eval_dir = out_dir / "evals"
+    write_eval_files(eval_dir, tasks, cases_by_task)
+    dump_yaml(out_dir / "tasks.yaml", {"tasks": [t.to_dict() for t in tasks]})
+
+    all_cases = [c for cases in cases_by_task.values() for c in cases]
+    review_path = out_dir / "samples-for-review.jsonl"
+    write_samples_for_review(review_path, all_cases)
+    if approve_samples and not samples_approved:
+        return {
+            "status": "awaiting_sample_approval",
+            "samples": str(review_path),
+            "evals": str(eval_dir),
+            "tasks": [t.id for t in tasks],
+        }
+    if samples_approved:
+        approved = _load_jsonl_cases(samples_approved)
+        cases_by_task = {}
+        for case in approved:
+            cases_by_task.setdefault(case.task_id, []).append(case)
+
+    by_task, why = _candidates_and_why(test_plan)
+    run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
+    run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
+    run["skipped_tasks"] = skipped_tasks
+    for decision, task in zip(run["decision_objects"], tasks):
+        if task.call_sites:
+            decision.evidence["call_sites"] = task.call_sites
+    decisions_path = out_dir / "model-decisions.yaml"
+    write_decisions(
+        decisions_path,
+        run["decision_objects"],
+        weights=cfg.get("weights"),
+        quality_bar=cfg.get("quality_bar"),
+    )
+    run["ranking"] = cfg.get("ranking")
+    _attach_scenario_tables(run, design_path, out_dir)
+    reports = write_report(out_dir, run, title="Plan report")
+    save_run(out_dir, run)
+    apply_adapters(read_decisions(decisions_path), out_dir / "adapters")
+    return {
+        "status": "ok",
+        "tasks": [t.id for t in tasks],
+        "skipped_tasks": skipped_tasks,
+        "decisions": str(decisions_path),
+        "evals": str(eval_dir),
+        "report": reports,
+        "run": {k: v for k, v in run.items() if k not in {"decision_objects", "result_objects"}},
+    }
+
+
+def audit(
+    repo: Path,
+    *,
+    out_dir: Path,
+    config_path: Path | None = None,
+    offline: bool = False,
+    logs: list[Path] | None = None,
+    evals_dir: Path | None = None,
+    langfuse: bool = False,
+    otel: Path | None = None,
+    langsmith: bool = False,
+    helicone: bool = False,
+    openrouter_logs: bool = False,
+    start: str | None = None,
+    end: str | None = None,
+    model: str | None = None,
+    generation_ids: list[str] | None = None,
+    openrouter_export: Path | None = None,
+    budget: float | None = None,
+    confirm_yes: bool = False,
+    approve_samples: bool = False,
+    suggest_only: bool = False,
+    test_plan_path: Path | None = None,
+    allow_unscrubbed: bool = False,
+    per_step_targets: bool = False,
+    per_run_cost_limit: float | None = None,
+    resume: bool = False,
+) -> dict[str, Any]:
+    repo = Path(repo).expanduser().resolve()
+    out_dir = Path(out_dir).expanduser().resolve()
+    if config_path:
+        cfg_path = Path(config_path).expanduser().resolve()
+    else:
+        default_cfg = repo / "model-selector.yaml"
+        cfg_path = default_cfg if default_cfg.exists() else None
+    from model_selector.runstate import resolve_settings
+
+    cfg = resolve_settings(
+        config_path=cfg_path,
+        out_dir=out_dir,
+        offline=offline,
+        budget=budget,
+        per_run_cost_limit=per_run_cost_limit,
+        per_step_targets=per_step_targets,
+        resume=resume,
+    )
+    from model_selector.ranking import RankingRequired, require_ranking
+
+    try:
+        require_ranking(cfg)
+    except RankingRequired:
+        import sys
+
+        if not sys.stdin.isatty():
+            raise
+        from model_selector.loop import _prompt_ranking
+
+        cfg["ranking"] = _prompt_ranking()
+    cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    from model_selector.gates import bind_plan
+    from model_selector.planhash import hash_file, hash_tree, plan_hash
+
+    bind_plan(
+        plan_hash(
+            {
+                "cmd": "audit",
+                "repo": str(Path(repo).resolve()),
+                "config": hash_file(cfg_path if cfg_path and Path(cfg_path).exists() else None),
+                "logs": [hash_file(p) for p in (logs or [])],
+                "evals": hash_tree(evals_dir),
+                "budget": budget or cfg.get("budget_usd"),
+                "offline": offline,
+            }
+        )
+    )
+    from model_selector.runtime.flow_gates import _write_draft_pipeline
+    from model_selector.runtime.plugin import example_has_runtime
+
+    if not example_has_runtime(Path(repo)):
+        _write_draft_pipeline(Path(repo))
+    sites = scan_repo(repo)
+    from model_selector.scanners.wrappers import declared_wrappers, manual_call_sites, scan_wrappers
+
+    if declared_wrappers(cfg):
+        sites.extend(manual_call_sites(cfg))
+    if not sites:
+        print(
+            "No model call sites found. Declare wrappers or call_sites in model-selector.yaml.",
+            file=__import__("sys").stderr,
+        )
+    tasks = _tasks_from_sites(sites)
+    from model_selector.privacy import restrict_dir
+
+    restrict_dir(out_dir)
+    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path)
+    tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
+    if suggest_only:
+        from model_selector.privacy import safe_write_text
+
+        safe_write_text(
+            out_dir / "call-sites.json",
+            json.dumps([scrub(s.to_dict()) for s in sites], indent=2),
+        )
+        return {
+            "status": "suggested",
+            "test_plan": test_plan["_paths"],
+            "tasks": [t.id for t in tasks],
+            "skipped_tasks": skipped_tasks,
+            "call_sites": len(sites),
+        }
+    pulling = bool(logs or langfuse or otel or langsmith or helicone or openrouter_logs)
+    if pulling:
+        from model_selector.gates import require
+
+        require(
+            "logs",
+            {
+                "sources": [
+                    name
+                    for name, on in {
+                        "files": bool(logs),
+                        "langfuse": langfuse,
+                        "otel": bool(otel),
+                        "langsmith": langsmith,
+                        "helicone": helicone,
+                        "openrouter": openrouter_logs,
+                    }.items()
+                    if on
+                ],
+                "time_window": {"start": start, "end": end},
+                "fields": ["input", "expected", "model", "latency_ms", "cost_usd"],
+                "record_count_estimate": _estimate_local_records(logs),
+                "scrub_summary": "Records are scrubbed locally. Raw text is not printed.",
+            },
+        )
+        from model_selector.gates import current, finish_dry_run
+
+        if current().dry_run:
+            finish_dry_run()
+    from model_selector.gates import finish_dry_run as _finish_dry
+
+    _finish_dry()
+    records = load_inputs(
+        logs or [],
+        langfuse=langfuse,
+        otel_path=otel,
+        langsmith=langsmith,
+        helicone=helicone,
+        openrouter_logs=openrouter_logs,
+        start=start,
+        end=end,
+        model=model,
+        generation_ids=generation_ids,
+        openrouter_export=openrouter_export,
+        scrub_pii=not allow_unscrubbed,
+        mapping=cfg.get("log_mapping") or {},
+    )
+    if allow_unscrubbed:
+        print(
+            "WARNING: unscrubbed PII is enabled. Records are stored and may be sent without scrubbing.",
+            file=__import__("sys").stderr,
+        )
+    from model_selector.privacy import store_pulled
+
+    if logs and not records:
+        raise RuntimeError("Log files produced no usable records. Check that the file is non-empty and each record has input and output.")
+    if records:
+        store_pulled("audit-inputs.json", json.dumps({"record_count": len(records)}))
+    imported = import_evals(evals_dir) if evals_dir and Path(evals_dir).exists() else []
+
+    from model_selector.runstate import expected_for_step, pick_expected, resolve_logged_step
+
+    known_ids = {task.id for task in tasks} | {task.name for task in tasks}
+    unmatched: dict[str, int] = {}
+    for rec in records:
+        rec_task = rec.get("task_id")
+        if rec_task and resolve_logged_step(str(rec_task), known_ids, cfg.get("log_mapping") or {}) is None:
+            unmatched[str(rec_task)] = unmatched.get(str(rec_task), 0) + 1
+    if unmatched:
+        print("Unmatched log steps: " + ", ".join(f"{name} ({count})" for name, count in sorted(unmatched.items())), file=__import__("sys").stderr)
+    cases_by_task: dict[str, list[EvalCase]] = {}
+    for task in tasks:
+        cases: list[EvalCase] = []
+        for i, rec in enumerate(records):
+            rec_task = rec.get("task_id")
+            resolved = resolve_logged_step(str(rec_task) if rec_task else None, known_ids, cfg.get("log_mapping") or {})
+            if rec_task and resolved not in {task.id, task.name}:
+                continue
+            if rec.get("input") is None:
+                continue
+            expected = pick_expected(rec.get("expected"), expected_for_step(task.id, cfg))
+            cases.append(
+                EvalCase(
+                    id=f"{task.id}-real-{i+1}",
+                    task_id=task.id,
+                    input=scrub(rec.get("input")),
+                    expected=scrub(expected),
+                    source="real",
+                )
+            )
+        from model_selector.runstate import steps_match
+
+        cases.extend([c for c in imported if steps_match(c.task_id, task.id) or c.task_id in {task.id, Path(str(c.task_id)).stem, ""}])
+        # Fill gaps with synthetic cases when real labelled inputs are thin.
+        labelled = [c for c in cases if c.expected is not None]
+        if len(labelled) < 3:
+            if not task.examples:
+                task.examples = [
+                    {"input": c.input, "expected": c.expected}
+                    for c in labelled
+                ] or _examples_from_unlabelled(task, cases)
+            # Seed synthetic cases from labelled traffic; do not invent empty gold labels.
+            if labelled:
+                cases.extend(
+                    generate_synthetic(task, synthetic_count(cfg), offline=offline)
+                )
+            else:
+                cases.extend(cases_from_examples(task))
+                cases.extend(
+                    generate_synthetic(task, synthetic_count(cfg), offline=offline)
+                )
+        # Graders need expected values; drop unlabelled leftovers.
+        cases_by_task[task.id] = [c for c in cases if c.expected is not None]
+
+    from model_selector.runstate import prepare_tasks, resolve_settings
+
+    cfg = resolve_settings(
+        config_path=cfg_path,
+        out_dir=out_dir,
+        offline=offline,
+        budget=budget,
+        per_run_cost_limit=per_run_cost_limit,
+        per_step_targets=per_step_targets,
+        resume=True,
+        tasks=tasks,
+    )
+    cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(repo))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    from model_selector.privacy import safe_write_text
+
+    safe_write_text(
+        out_dir / "call-sites.json",
+        json.dumps([scrub(s.to_dict()) for s in sites], indent=2),
+    )
+    write_eval_files(out_dir / "evals", tasks, cases_by_task)
+    review_path = out_dir / "samples-for-review.jsonl"
+    write_samples_for_review(review_path, [c for cs in cases_by_task.values() for c in cs])
+    if approve_samples:
+        return {"status": "awaiting_sample_approval", "samples": str(review_path), "call_sites": len(sites)}
+
+    if not test_plan_path:
+        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None)
+    by_task, why = _candidates_and_why(test_plan)
+    run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
+    run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
+    run["skipped_tasks"] = skipped_tasks
+    # Attach call sites onto decisions for the code-edit adapter.
+    for decision, task in zip(run["decision_objects"], tasks):
+        decision.evidence["call_sites"] = task.call_sites
+    decisions_path = out_dir / "model-decisions.yaml"
+    write_decisions(
+        decisions_path,
+        run["decision_objects"],
+        weights=cfg.get("weights"),
+        quality_bar=cfg.get("quality_bar"),
+    )
+    run["ranking"] = cfg.get("ranking")
+    _attach_scenario_tables(run, Path(repo), out_dir, logs_approved=bool(logs))
+    reports = write_report(out_dir, run, title="Audit report")
+    save_run(out_dir, run)
+    adapters = apply_adapters(read_decisions(decisions_path), out_dir / "adapters", repo=repo)
+    return {
+        "status": "ok" if sites else "warning",
+        "warning": None if sites else "No model call sites found. Declare wrappers or call_sites in model-selector.yaml.",
+        "call_sites": [s.to_dict() for s in sites],
+        "unmatched_log_steps": unmatched if records else {},
+        "tasks": [t.id for t in tasks],
+        "skipped_tasks": skipped_tasks,
+        "decisions": str(decisions_path),
+        "report": reports,
+        "adapters": adapters,
+        "run": {k: v for k, v in run.items() if k not in {"decision_objects", "result_objects"}},
+    }
+
+
+def suggest(
+    *,
+    out_dir: Path,
+    design_path: Path | None = None,
+    repo: Path | None = None,
+    offline: bool = False,
+) -> dict[str, Any]:
+    if design_path:
+        tasks = parse_design_file(design_path)
+    elif repo:
+        tasks = _tasks_from_sites(scan_repo(repo))
+    else:
+        raise SystemExit("suggest needs a design doc or --repo")
+    if not tasks and design_path:
+        headings = _heading_titles(design_path)
+        if headings and not confirm_steps:
+            print("This document has headings, but no explicit model-call sections.")
+            print("Confirm these headings before they become steps:")
+            for title in headings:
+                print(f"- {title}")
+            return {"status": "awaiting_step_confirmation", "headings": headings}
+        raise SystemExit("No tasks found. Add explicit model-call sections, or confirm the headings.")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    plan_doc = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None)
+    return {"status": "suggested", "test_plan": plan_doc["_paths"], "tasks": [t.id for t in tasks]}
+
+
+def rerun(
+    evals_dir: Path,
+    *,
+    out_dir: Path,
+    config_path: Path | None = None,
+    offline: bool = False,
+    budget: float | None = None,
+    test_plan_path: Path | None = None,
+    confirm_yes: bool = False,
+) -> dict[str, Any]:
+    from model_selector.runstate import resolve_settings
+
+    cfg = resolve_settings(config_path=config_path, out_dir=out_dir, offline=offline, budget=budget)
+    cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    tasks, cases_by_task = load_eval_files(evals_dir)
+    from model_selector.runstate import prepare_tasks
+
+    cases_by_task = prepare_tasks(tasks, cases_by_task, cfg)
+    by_task = None
+    why = None
+    skipped_tasks: list[str] = []
+    if test_plan_path:
+        plan_doc = load_test_plan(test_plan_path)
+        by_task, why = _candidates_and_why(plan_doc)
+        tasks, skipped_tasks = _keep_planned_tasks(tasks, plan_doc)
+    run = run_eval(
+        tasks,
+        cases_by_task,
+        cfg,
+        offline=offline,
+        candidates_by_task=by_task,
+        suggestion_why=why,
+        confirm_yes=confirm_yes,
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    decisions_path = out_dir / "model-decisions.yaml"
+    write_decisions(decisions_path, run["decision_objects"], weights=cfg.get("weights"), quality_bar=cfg.get("quality_bar"))
+    run["skipped_tasks"] = skipped_tasks
+    reports = write_report(out_dir, run, title="Eval run report")
+    save_run(out_dir, run)
+    return {"status": "ok", "decisions": str(decisions_path), "report": reports, "skipped_tasks": skipped_tasks}
+
+
+def apply(
+    decisions_path: Path,
+    *,
+    out_dir: Path,
+    repo: Path | None = None,
+    adapters: list[str] | None = None,
+    open_pr: bool = False,
+    mapping_path: Path | None = None,
+) -> dict[str, str]:
+    from model_selector.gates import bind_plan, finish_dry_run, require
+    from model_selector.planhash import hash_file, plan_hash
+
+    from model_selector.runstate import steps_match
+
+    decisions_path = Path(decisions_path).expanduser().resolve()
+    out_dir = Path(out_dir).expanduser().resolve()
+    if repo:
+        repo = Path(repo).expanduser().resolve()
+    bind_plan(plan_hash({"cmd": "apply", "decisions": hash_file(decisions_path), "repo": str(repo) if repo else None, "open_pr": open_pr}))
+    doc = read_decisions(decisions_path)
+    mapping = load_mapping(mapping_path) if mapping_path else None
+    if mapping:
+        for task in doc.get("tasks") or []:
+            task_id = str(task.get("task_id") or "")
+            matched_key = next((key for key in mapping if steps_match(key, task_id)), None)
+            if matched_key and matched_key != task_id:
+                mapping[task_id] = mapping[matched_key]
+    if repo:
+        doc = attach_call_sites(doc, Path(repo), mapping)
+    preview = apply_adapters(doc, out_dir, names=adapters or ["code"], repo=repo)
+    diff_path = Path(preview.get("code") or out_dir / "model-selector.patch")
+    diff_lines = 0
+    diff_preview = ""
+    if diff_path.exists():
+        diff_text = diff_path.read_text(encoding="utf-8")
+        diff_lines = diff_text.count("\n")
+        diff_preview = _print_write_diff(diff_text, diff_path)
+    require(
+        "write",
+        {
+            "tasks": len(doc.get("tasks") or []),
+            "repo": str(repo) if repo else None,
+            "open_pr": open_pr,
+            "diff_lines": diff_lines,
+            "diff_path": str(diff_path),
+            "diff_preview": diff_preview,
+            "review": preview.get("review"),
+        },
+    )
+    finish_dry_run()
+    written = apply_adapters(doc, out_dir, names=adapters, repo=repo)
+    if open_pr:
+        require("pr", {"repo": str(repo) if repo else None, "merge": False})
+        written["pull_request"] = _open_review_pr(repo, out_dir, written)
+        written["merged"] = False
+    return written
+
+
+def _print_write_diff(diff_text: str, diff_path: Path, *, limit: int = 80) -> str:
+    import sys
+
+    lines = diff_text.splitlines()
+    print(f"Write gate diff ({len(lines)} lines) at {diff_path}:", file=sys.stderr)
+    shown = lines[:limit]
+    for line in shown:
+        print(line, file=sys.stderr)
+    if len(lines) > limit:
+        print(f"... {len(lines) - limit} more lines; full diff at {diff_path}", file=sys.stderr)
+    preview = "\n".join(shown)
+    if len(preview) > 280:
+        preview = preview[:280] + "…"
+    return preview
+
+
+def _open_review_pr(repo: Path | None, out_dir: Path, written: dict[str, str]) -> str:
+    """Open a reviewable PR. Never merge it."""
+    if not repo:
+        raise RuntimeError("apply --open-pr needs --repo")
+    from model_selector.pathsafety import inside
+    from model_selector.privacy import restrict_dir, safe_write_text
+    from model_selector.safesubprocess import assert_safe_ref, assert_safe_relpath, run_gh, run_git
+
+    repo = Path(repo).resolve()
+    out_dir = Path(out_dir).resolve()
+    review = Path(written.get("review") or out_dir / "apply-review.md")
+    body = review.read_text(encoding="utf-8") if review.exists() else "Model decision update."
+    branch = assert_safe_ref("model-selector/apply-decisions")
+    identity = run_git(["config", "user.name"], cwd=repo, check=False)
+    email = run_git(["config", "user.email"], cwd=repo, check=False)
+    can_commit = bool((identity.stdout or "").strip() and (email.stdout or "").strip())
+    if not can_commit:
+        print(
+            "git user.name or user.email is not set. The review branch was not committed. "
+            "Changes are staged only. Set git user.name and user.email, then commit on model-selector/apply-decisions.",
+            file=__import__("sys").stderr,
+        )
+    remote = run_git(["remote", "get-url", "origin"], cwd=repo, check=False)
+    remote_url = (remote.stdout or "").strip()
+    worktree = (Path(out_dir) / "review-worktree").resolve()
+    worktree.parent.mkdir(parents=True, exist_ok=True)
+    added = run_git(["worktree", "add", "-B", branch, str(worktree)], cwd=repo, check=False)
+    if added.returncode != 0 and "already used by worktree" in ((added.stderr or "") + (added.stdout or "")):
+        removed = run_git(["worktree", "remove", "--force", str(worktree)], cwd=repo, check=False)
+        if removed.returncode != 0:
+            detail = (removed.stderr or removed.stdout or "git worktree remove failed").strip()
+            raise RuntimeError(
+                f"Could not replace the review worktree at {worktree}. {detail} "
+                "Other checkouts were left in place."
+            )
+        added = run_git(["worktree", "add", "-B", branch, str(worktree)], cwd=repo, check=False)
+    if added.returncode != 0 or not worktree.exists():
+        detail = (added.stderr or added.stdout or "git worktree add failed").strip()
+        raise RuntimeError(
+            f"Could not create the review worktree at {worktree}. {detail} "
+            "Pass an absolute --out directory and a git repo in --repo."
+        )
+    print(f"Review branch {branch} is in {worktree}. The original checkout was not switched.", file=__import__("sys").stderr)
+    repo = worktree
+    patch = Path(written.get("code") or out_dir / "model-selector.patch")
+    touched: list[str] = []
+    if patch.exists() and ("--- a/" in patch.read_text(encoding="utf-8")):
+        for line in patch.read_text(encoding="utf-8").splitlines():
+            if line.startswith("+++ b/") or line.startswith("--- a/"):
+                rel = assert_safe_relpath(line[6:])
+                target = inside(repo, repo / rel)
+                if target.is_symlink() or (repo / rel).is_symlink():
+                    raise RuntimeError(f"refusing to patch a symlink: {rel}")
+                if line.startswith("+++ b/"):
+                    touched.append(rel)
+        run_git(["apply", "--", str(patch.resolve())], cwd=repo, check=False)
+    if touched:
+        run_git(["add", "--", *touched], cwd=repo, check=False)
+    if not can_commit:
+        raise RuntimeError(
+            f"Branch {branch} has the patch staged only. "
+            "Set git user.name and user.email, then commit on that branch. Nothing was pushed or merged."
+        )
+    committed_run = run_git(["commit", "-m", "Apply model-selector decisions"], cwd=repo, check=False)
+    if committed_run.returncode != 0:
+        detail = (committed_run.stderr or committed_run.stdout or "git commit failed").strip()
+        raise RuntimeError(f"Branch {branch} was not committed. {detail}")
+    if "github.com" not in remote_url:
+        return (
+            f"Remote is not GitHub ({remote_url or 'none'}). "
+            f"Branch {branch} has the patch committed. Open a pull request on that host yourself. Nothing was pushed or merged."
+        )
+    body_dir = restrict_dir(Path(out_dir) / "pr")
+    body_file = safe_write_text(body_dir / "pr-body.md", body, scrubbed=True)
+    result = run_gh(
+        ["pr", "create", "--title", "Apply model-selector decisions", "--body-file", str(body_file)],
+        cwd=repo,
+    )
+    if result.returncode != 0:
+        return "PR was not opened. Review the diff and apply-review.md, then open a PR yourself. Nothing was merged."
+    return (result.stdout or "").strip()
+
+
+def watch(
+    evals_dir: Path,
+    decisions_path: Path,
+    *,
+    out_dir: Path,
+    config_path: Path | None = None,
+    offline: bool = False,
+    budget: float | None = None,
+    confirm_yes: bool = False,
+) -> dict[str, Any]:
+    """Re-run saved evals. Discover new provider models, then report only if a better candidate clears the bar."""
+    from model_selector.gates import bind_plan, finish_dry_run, require
+    from model_selector.planhash import hash_file, hash_tree, plan_hash
+
+    bind_plan(
+        plan_hash(
+            {
+                "cmd": "watch",
+                "evals": hash_tree(evals_dir),
+                "decisions": hash_file(decisions_path),
+                "config": hash_file(config_path),
+                "budget": budget,
+                "offline": offline,
+            }
+        )
+    )
+    previous = read_decisions(decisions_path) if decisions_path.exists() else {"tasks": []}
+    require("watch", {"evals": str(evals_dir), "offline": offline, "action": "discover models and re-run evals"})
+    finish_dry_run()
+    discovered = _discover_for_watch(evals_dir, out_dir, offline=offline)
+    result = rerun(
+        evals_dir,
+        out_dir=out_dir,
+        config_path=config_path,
+        offline=offline,
+        budget=budget,
+        confirm_yes=confirm_yes,
+    )
+    current = read_decisions(Path(result["decisions"]))
+    changes = _better_changes(previous, current)
+    summary = {
+        "status": "changed" if changes else "unchanged",
+        "changes": changes,
+        "report": result["report"],
+        "decisions": result["decisions"],
+        "discovered": discovered,
+    }
+    (out_dir / "watch.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+def _estimate_local_records(logs: list[Path] | None) -> str | int:
+    total = 0
+    saw = False
+    for path in logs or []:
+        path = Path(path)
+        if not path.exists() or path.suffix.lower() not in {".jsonl", ".csv"}:
+            continue
+        saw = True
+        with path.open(encoding="utf-8") as fh:
+            lines = sum(1 for line in fh if line.strip())
+        if path.suffix.lower() == ".csv" and lines:
+            lines -= 1
+        total += lines
+    return total if saw else "unknown until pulled; scrubbed locally before use"
+
+
+def _better_changes(previous: dict[str, Any], current: dict[str, Any]) -> list[dict[str, Any]]:
+    prev_map = {t.get("task_id"): t for t in previous.get("tasks") or []}
+    changes = []
+    for task in current.get("tasks") or []:
+        old = prev_map.get(task.get("task_id")) or {}
+        old_pick = (old.get("pick") or {}).get("model")
+        new_pick = (task.get("pick") or {}).get("model")
+        new_quality = (task.get("evidence") or {}).get("pick_quality")
+        old_quality = (old.get("evidence") or {}).get("pick_quality")
+        bar = (task.get("evidence") or {}).get("quality_bar") or 0
+        if new_pick and new_pick != old_pick and (new_quality or 0) >= bar:
+            if old_quality is None or (new_quality or 0) >= (old_quality or 0):
+                changes.append(
+                    {
+                        "task_id": task.get("task_id"),
+                        "from": old_pick,
+                        "to": new_pick,
+                        "quality": new_quality,
+                    }
+                )
+    return changes
+
+
+def _tasks_from_sites(sites) -> list[TaskSpec]:
+    grouped: dict[str, TaskSpec] = {}
+    for site in sites:
+        blob = " ".join(filter(None, [site.prompt, site.function, site.snippet, site.file]))
+        hint = blob.replace("_", " ").replace("-", " ")
+        task_type = infer_task_type(hint)
+        task_id = slugify(site.step or Path(site.file).stem)
+        if task_id not in grouped:
+            grouped[task_id] = TaskSpec(
+                id=task_id,
+                name=task_id,
+                task_type=task_type,
+                description=site.prompt or site.snippet,
+                prompt=site.prompt or "",
+                grader=suggested_grader(task_type),
+                code_eligible=task_type in {"code", "yes_no", "pick_one", "extraction"},
+                call_sites=[],
+            )
+        grouped[task_id].call_sites.append(site.to_dict())
+        if site.prompt and not grouped[task_id].prompt:
+            grouped[task_id].prompt = site.prompt
+    return list(grouped.values())
+
+
+def _examples_from_unlabelled(task: TaskSpec, cases: list[EvalCase]) -> list[dict[str, Any]]:
+    examples = []
+    for case in cases[:3]:
+        examples.append({"input": case.input, "expected": _guess_expected(task, case.input)})
+    return examples
+
+
+def _guess_expected(task: TaskSpec, case_input: Any) -> Any:
+    # Last-resort placeholder so a run can proceed; flagged via source=synthetic later.
+    if task.task_type == "yes_no":
+        return "yes"
+    if task.task_type == "pick_one":
+        return (task.choices or ["unknown"])[0]
+    if task.task_type == "extraction":
+        return {f: "" for f in (task.fields or ["value"])}
+    return ""
+
+
+def _discover_for_watch(evals_dir: Path, out_dir: Path, *, offline: bool) -> list[dict[str, Any]]:
+    from model_selector.discover import load_snapshot, new_candidates, save_snapshot, snapshot_path
+    from model_selector.providers.registry import discover_models
+    from model_selector.workspace import load_eval_files
+
+    if offline:
+        return []
+    tasks, _cases = load_eval_files(evals_dir)
+    live = discover_models()
+    snap = snapshot_path(out_dir)
+    known = load_snapshot(snap)
+    added = new_candidates(live, tasks, known=known)
+    ids = [f"{row.get('provider')}:{row.get('id')}" for row in live if row.get("id")]
+    save_snapshot(snap, list(known) + ids)
+    (out_dir / "discovered-models.json").write_text(json.dumps(added, indent=2), encoding="utf-8")
+    return added
+
+
+def _prepare_test_plan(
+    tasks: list[TaskSpec],
+    out_dir: Path,
+    *,
+    offline: bool,
+    test_plan_path: Path | None,
+) -> dict[str, Any]:
+    if test_plan_path:
+        plan_doc = load_test_plan(test_plan_path)
+    else:
+        plan_doc = suggest_for_tasks(tasks, offline=offline, live=not offline)
+    paths = write_test_plan(out_dir, plan_doc)
+    plan_doc["_paths"] = paths
+    return plan_doc
+
+
+def _keep_planned_tasks(
+    tasks: list[TaskSpec],
+    plan_doc: dict[str, Any],
+) -> tuple[list[TaskSpec], list[str]]:
+    """Keep only steps still listed in the test plan. Removed steps are skipped."""
+    planned_ids = [row.get("task_id") for row in plan_doc.get("tasks") or [] if row.get("task_id")]
+    planned = set(planned_ids)
+    by_id = {task.id: task for task in tasks}
+    kept = [by_id[task_id] for task_id in planned_ids if task_id in by_id]
+    skipped = [task.id for task in tasks if task.id not in planned]
+    return kept, skipped
+
+
+def _candidates_and_why(plan_doc: dict[str, Any]) -> tuple[dict[str, list], dict[str, list[str]]]:
+    by_task = {}
+    why: dict[str, list[str]] = {}
+    for task in plan_doc.get("tasks") or []:
+        task_id = task.get("task_id")
+        by_task[task_id] = candidates_from_test_plan(plan_doc, task_id=task_id)
+        why[task_id] = [
+            f"{(s.get('candidate') or {}).get('model')}: {s.get('why')}"
+            for s in task.get("suggestions") or []
+        ]
+    return by_task, why
+
+
+def _tasks_from_design_input(
+    design_path: Path,
+    *,
+    out_dir: Path,
+    cfg: dict[str, Any],
+    offline: bool,
+    vision: bool,
+    confirm_steps: bool,
+) -> list[TaskSpec] | dict[str, Any]:
+    from model_selector.design import image_needs_vision, parse_design
+
+    design_path = Path(design_path)
+    if design_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"} and image_needs_vision(design_path):
+        if not vision:
+            raise SystemExit(
+                f"{design_path.name} has no local text. Re-run with --vision after approving the send gate, "
+                "or provide an SVG or a PNG with embedded text."
+            )
+        from model_selector.vision import extract_design_with_vision
+
+        text = extract_design_with_vision(design_path, cfg, offline=offline)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        derived = out_dir / "derived-steps.md"
+        derived.write_text(text, encoding="utf-8")
+        tasks = parse_design(text)
+        if not confirm_steps:
+            print("Vision extracted these steps. Confirm them before the plan continues:")
+            for task in tasks:
+                print(f"- {task.id}: {task.name} ({task.task_type})")
+            print(f"Wrote {derived}. Re-run with --confirm-steps after you review it.")
+            return {
+                "status": "awaiting_step_confirmation",
+                "derived_steps": str(derived),
+                "tasks": [t.id for t in tasks],
+            }
+        return tasks
+    return parse_design_file(design_path)
+
+
+def _heading_titles(design_path: Path) -> list[str]:
+    path = Path(design_path)
+    if not path.exists() or path.suffix.lower() not in {".md", ".txt", ""}:
+        return []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    titles = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            title = line[3:].strip()
+            if title.lower() not in {"tasks", "overview", "examples", "notes"}:
+                titles.append(title)
+    return titles
+
+
+def _attach_scenario_tables(
+    run: dict[str, Any],
+    design_path: Path,
+    out_dir: Path | None = None,
+    *,
+    logs_approved: bool = False,
+) -> None:
+    from model_selector.runtime.plugin import example_has_runtime, load_plugin
+    from model_selector.step_wording import build_scenario_tables
+
+    design_path = Path(design_path)
+    root = design_path.parent if design_path.suffix else design_path
+    if not example_has_runtime(root):
+        return
+    cases_path = None
+    if logs_approved and out_dir and (Path(out_dir) / "log-cases.jsonl").exists():
+        cases_path = Path(out_dir) / "log-cases.jsonl"
+    plugin = load_plugin(root, cases_path=cases_path)
+    if not hasattr(plugin, "scenario_types"):
+        return
+    groups = plugin.scenario_types()
+    request = _request_from_run_outputs(out_dir, logs_approved=logs_approved)
+    if request:
+        for group in groups:
+            group["request"] = request
+    run["scenario_tables"] = build_scenario_tables(groups, run.get("decisions") or [])
+    # Keep the ranking object already stored on the run. Decision evidence may
+    # only carry the priority name.
+
+
+def _request_from_run_outputs(out_dir: Path | None, *, logs_approved: bool = False) -> str:
+    """Read a request label from this run's scrubbed cases. Never open repository logs."""
+    if not out_dir:
+        return ""
+    from model_selector.runtime.pipeline import _request_from_value
+
+    root = Path(out_dir)
+    paths = []
+    cases_path = root / "log-cases.jsonl"
+    if logs_approved and cases_path.exists():
+        paths.append(cases_path)
+    eval_dir = root / "evals"
+    if eval_dir.is_dir():
+        paths.extend(sorted(eval_dir.glob("*.jsonl")))
+    for path in paths:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            found = _request_from_value(row.get("input"))
+            if found:
+                return found
+    return ""
+
+
+def _load_jsonl_cases(path: Path) -> list[EvalCase]:
+    cases = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get("approved") is True:
+            cases.append(EvalCase.from_dict(row))
+    return cases

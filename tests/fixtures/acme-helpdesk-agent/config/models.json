@@ -1,0 +1,117 @@
+{
+  "gateway": {
+    "base_url": "https://openrouter.ai/api/v1",
+    "api_key_env": "LLM_API_KEY",
+    "timeout_seconds": 45,
+    "extra_headers": {
+      "HTTP-Referer": "https://helpdesk.acme.example",
+      "X-Title": "Acme IT Helpdesk"
+    }
+  },
+  "pricing_usd_per_million": {
+    "openai/gpt-4o": { "input": 2.5, "output": 10.0 },
+    "openai/gpt-4o-mini": { "input": 0.15, "output": 0.6 },
+    "anthropic/claude-3.5-sonnet": { "input": 3.0, "output": 15.0 },
+    "anthropic/claude-3-haiku": { "input": 0.25, "output": 1.25 },
+    "google/gemini-flash-1.5": { "input": 0.075, "output": 0.3 },
+    "meta-llama/llama-3.1-70b-instruct": { "input": 0.52, "output": 0.75 }
+  },
+  "steps": {
+    "classify": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.0,
+      "max_tokens": 200,
+      "notes": "Binary service-request vs incident. Currently on a large model."
+    },
+    "extract_anchors": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.0,
+      "max_tokens": 400,
+      "notes": "Slot extraction from free text."
+    },
+    "pick_match": {
+      "model": "openai/gpt-4o-mini",
+      "temperature": 0.0,
+      "max_tokens": 200,
+      "notes": "Disambiguate when the context graph returns several records."
+    },
+    "rank_playbooks": {
+      "model": "anthropic/claude-3.5-sonnet",
+      "temperature": 0.1,
+      "max_tokens": 500,
+      "notes": "Rank candidate playbooks for the request."
+    },
+    "knowledge_answer": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.2,
+      "max_tokens": 500,
+      "notes": "Decide if a knowledge article answers the request and draft the reply."
+    },
+    "decide_route": {
+      "model": "openai/gpt-4o-mini",
+      "temperature": 0.0,
+      "max_tokens": 250,
+      "notes": "Choose run, clarify, or handover."
+    },
+    "fuzzy_policy": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.0,
+      "max_tokens": 250,
+      "notes": "Judgement call when compiled rules do not fire."
+    },
+    "policy_reason": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.2,
+      "max_tokens": 250,
+      "notes": "Write the employee-facing policy reason. Large model for a short paragraph."
+    },
+    "pick_group": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.0,
+      "max_tokens": 200,
+      "notes": "Identity sub-agent picks the directory group. Rules could do this."
+    },
+    "root_cause": {
+      "model": "anthropic/claude-3.5-sonnet",
+      "temperature": 0.2,
+      "max_tokens": 500,
+      "notes": "Incident sub-agent reasons over collected facts."
+    },
+    "match_error": {
+      "model": "google/gemini-flash-1.5",
+      "temperature": 0.0,
+      "max_tokens": 200,
+      "notes": "Map a messy vendor error string onto a known category."
+    },
+    "diagnose_error": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.2,
+      "max_tokens": 400,
+      "notes": "Diagnose an error that did not match the catalog."
+    },
+    "explain_dod": {
+      "model": "anthropic/claude-3-haiku",
+      "temperature": 0.2,
+      "max_tokens": 300,
+      "notes": "Explain why the definition of done failed."
+    },
+    "rerank_playbooks": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.1,
+      "max_tokens": 400,
+      "notes": "Re-rank remaining playbooks after a failed close."
+    },
+    "check_evidence": {
+      "model": "meta-llama/llama-3.1-70b-instruct",
+      "temperature": 0.0,
+      "max_tokens": 250,
+      "notes": "Check that the evidence supports the diagnosis before handover."
+    },
+    "handover_summary": {
+      "model": "openai/gpt-4o",
+      "temperature": 0.3,
+      "max_tokens": 450,
+      "notes": "Write the handover note for the human queue."
+    }
+  }
+}

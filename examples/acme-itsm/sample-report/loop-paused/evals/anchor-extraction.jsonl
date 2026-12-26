@@ -1,0 +1,2 @@
+{"id": "anchor-extraction-ex-1", "task_id": "anchor-extraction", "input": "[NAME] needs admin access to Figma", "expected": {"person": "[NAME]", "app": "Figma", "intent": "request_access", "goal": "obtain admin access"}, "source": "example", "approved": true, "metadata": {}}
+{"id": "anchor-extraction-ex-2", "task_id": "anchor-extraction", "input": "[NAME] says the laptop is slow", "expected": {"person": "[NAME]", "app": "unknown-app", "intent": "report_incident", "goal": "restore performance"}, "source": "example", "approved": true, "metadata": {}}

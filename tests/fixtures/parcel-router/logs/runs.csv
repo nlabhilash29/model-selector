@@ -1,0 +1,7 @@
+event,stage,utterance,label
+p-1,choose-lane,overnight documents to the downtown office,air
+p-2,choose-lane,replacement bolts for the loading dock,ground
+p-3,needs-review,damaged seal on a cold-chain box,yes
+p-4,needs-review,standard carton with a printed label,no
+p-5,extract-parcel,ship 2 kg to dock 4,"{""destination"": ""dock 4"", ""weight_kg"": ""2""}"
+p-6,choose-lane,hold this crate until the inspector arrives,hold

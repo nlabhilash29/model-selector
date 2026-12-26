@@ -1,0 +1,20 @@
+version: 1
+budget_usd: 2.0
+targets:
+  default:
+    accuracy: 0.80
+    latency_ms: 2000
+repeats: 1
+synthetic_per_example: 0
+judge_family: anthropic
+judge_model: anthropic/claude-haiku-4.5
+provider: litellm
+max_rounds: 2
+generator_model: openai/gpt-4o-mini
+# Sample-run setting only.
+ranking:
+  priority: accuracy
+  limits:
+    accuracy: hard
+    cost: hard
+    latency: soft

@@ -1,0 +1,71 @@
+--- a/anchor_extraction.ts
++++ b/anchor_extraction.ts
+@@ -5,7 +5,7 @@
+     method: "POST",
+     headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({
+-      model: "openai/gpt-4o",
++      model: "mock-small",
+       messages: [
+         {
+           role: "user",
+
+--- a/gateway_classify.py
++++ b/gateway_classify.py
+@@ -7,7 +7,7 @@
+ 
+ def classify_request(text: str) -> str:
+     response = client.chat.completions.create(
+-        model="anthropic/claude-sonnet-4",
++        model="mock-decision",
+         messages=[
+             {
+                 "role": "user",
+
+--- a/handover_summary.py
++++ b/handover_summary.py
+@@ -2,7 +2,7 @@
+ 
+ from langchain_openai import ChatOpenAI
+ 
+-llm = ChatOpenAI(model="openai/gpt-4o")
++llm = ChatOpenAI(model="mock-small")
+ 
+ 
+ def write_handover(notes: str) -> str:
+
+--- a/playbook_rank.py
++++ b/playbook_rank.py
+@@ -5,7 +5,7 @@
+ 
+ def rank_playbooks(query: str, options: list[str]) -> str:
+     response = litellm.completion(
+-        model="openai/gpt-4o",
++        model="mock-decision",
+         messages=[
+             {
+                 "role": "user",
+
+--- a/policy_check.py
++++ b/policy_check.py
+@@ -7,7 +7,7 @@
+ 
+ def is_allowed(text: str) -> str:
+     message = client.messages.create(
+-        model="anthropic/claude-sonnet-4",
++        model="mock-decision",
+         max_tokens=64,
+         messages=[
+             {
+
+--- a/root_cause.py
++++ b/root_cause.py
+@@ -7,7 +7,7 @@
+ 
+ def diagnose(signals: str) -> str:
+     response = client.chat.completions.create(
+-        model="openai/gpt-4o",
++        model="mock-frontier",
+         messages=[
+             {
+                 "role": "user",

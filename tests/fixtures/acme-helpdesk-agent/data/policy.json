@@ -1,0 +1,31 @@
+{
+  "risk_levels": {
+    "R0": { "label": "routine", "approval": "none" },
+    "R1": { "label": "standard", "approval": "none" },
+    "R2": { "label": "elevated", "approval": "manager" },
+    "R3": { "label": "restricted", "approval": "security" }
+  },
+  "compiled_rules": [
+    { "id": "contractor-admin-block", "when": { "role": ["Contractor"], "access_level": ["admin"] }, "risk": "R3", "verdict": "block", "reason": "Contractors cannot receive admin access." },
+    { "id": "no-seats-block", "when": { "playbook": ["grant_app_access"], "seats_available": [0] }, "risk": "R2", "verdict": "block", "reason": "No seats remain on this named license." },
+    { "id": "noncompliant-install-block", "when": { "playbook": ["install_app"], "device_compliant": [false] }, "risk": "R1", "verdict": "block", "reason": "Apps install only on compliant devices." },
+    { "id": "admin-access-r2", "when": { "access_level": ["admin"] }, "risk": "R2", "verdict": "needs_approval", "reason": "Admin access is R2 and needs manager approval." },
+    { "id": "offboarding-r3", "when": { "playbook": ["offboarding"] }, "risk": "R3", "verdict": "needs_approval", "reason": "Offboarding is R3 and needs IT manager plus security sign-off." },
+    { "id": "mfa-reset-r2", "when": { "playbook": ["reset_mfa"] }, "risk": "R2", "verdict": "needs_approval", "reason": "MFA reset is R2 and needs manager approval." },
+    { "id": "new-joiner-r2", "when": { "playbook": ["new_joiner_setup"] }, "risk": "R2", "verdict": "needs_approval", "reason": "New joiner setup is R2 and needs the hiring manager to confirm." },
+    { "id": "license-r2", "when": { "playbook": ["license_request"] }, "risk": "R2", "verdict": "needs_approval", "reason": "Paid licenses are R2 and need manager approval." },
+    { "id": "password-self-r0", "when": { "playbook": ["password_reset"] }, "risk": "R0", "verdict": "yes", "reason": "Self-service password reset is R0." },
+    { "id": "mailbox-r0", "when": { "playbook": ["mailbox_full"] }, "risk": "R0", "verdict": "yes", "reason": "Mailbox quota cleanup is R0." },
+    { "id": "laptop-slow-r0", "when": { "playbook": ["laptop_slow"] }, "risk": "R0", "verdict": "yes", "reason": "Laptop performance triage is R0." },
+    { "id": "printer-r0", "when": { "playbook": ["printer"] }, "risk": "R0", "verdict": "yes", "reason": "Printer triage is R0." },
+    { "id": "vpn-r1", "when": { "playbook": ["vpn_failing"] }, "risk": "R1", "verdict": "yes", "reason": "VPN incident response is R1." },
+    { "id": "wifi-r1", "when": { "playbook": ["wifi_drops"] }, "risk": "R1", "verdict": "yes", "reason": "Wi-Fi incident response is R1." },
+    { "id": "install-r1", "when": { "playbook": ["install_app"], "device_compliant": [true] }, "risk": "R1", "verdict": "yes", "reason": "Installing an approved app on a compliant device is R1." }
+  ],
+  "fuzzy_hints": [
+    "Contractor asking for production system access",
+    "After-hours request that looks urgent but is not an incident",
+    "Employee asking for access on behalf of someone else",
+    "Repeated password resets in the same week"
+  ]
+}

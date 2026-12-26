@@ -1,0 +1,36 @@
+kind: pipeline
+id: support-ticket-bot
+title: Support ticket bot
+units:
+  - id: support-ticket-bot
+    title: Support ticket bot
+    type: support
+    version: "1"
+    steps:
+      - id: classify-ticket
+        text: Classify the ticket as billing, bug, or how-to
+        handling: decision
+        task_type: pick_one
+        choices: [billing, bug, how_to]
+        quality_bar: 0.80
+      - id: lookup-account
+        text: Look up the account id in the local table
+        handling: code
+      - id: draft-reply
+        text: Write a short reply from the ticket and the lookup result
+        handling: small
+        task_type: writing
+        quality_bar: 0.70
+cases:
+  - id: c1
+    task_id: classify-ticket
+    input: I was charged twice on my invoice
+    expected: billing
+  - id: c2
+    task_id: classify-ticket
+    input: The export button crashes the page
+    expected: bug
+  - id: c3
+    task_id: draft-reply
+    input: {"ticket": "How do I reset my password?", "account": "A-100"}
+    expected: {"text": "Use the reset link on the sign-in page for account A-100."}

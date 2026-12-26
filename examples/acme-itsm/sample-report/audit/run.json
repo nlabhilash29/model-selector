@@ -1,0 +1,4169 @@
+{
+  "budget": {
+    "estimated_usd": 0.310311,
+    "raw_estimated_usd": 0.206874,
+    "safety_margin": 1.5,
+    "margin_usd": 0.103437,
+    "cap_usd": 2.0,
+    "n_calls": 294,
+    "spent_usd": 0.160245
+  },
+  "results": [
+    {
+      "candidate_id": "anchor-extraction:code-rule",
+      "task_id": "anchor-extraction",
+      "quality": 0.0,
+      "pass_hat_k": 0.0,
+      "cost_usd": 0.0,
+      "latency_p50_ms": 1.0,
+      "latency_p95_ms": 1.0,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "running_quality": 0.0,
+        "n_errors": 0,
+        "error_rate": 0.0
+      },
+      "pruned": true,
+      "prune_reason": "quality 0.00 after 2 cases is well below bar 0.80",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "anchor-extraction:small-a",
+      "task_id": "anchor-extraction",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0012,
+      "latency_p50_ms": 742.9,
+      "latency_p95_ms": 786.5,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_f1": 1.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "anchor-extraction:small-b",
+      "task_id": "anchor-extraction",
+      "quality": 0.875,
+      "pass_hat_k": 0.5,
+      "cost_usd": 0.0003,
+      "latency_p50_ms": 426.4,
+      "latency_p95_ms": 440.6,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.875,
+        "pass_hat_k": 0.5,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_f1": 0.875
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "anchor-extraction:mid-a",
+      "task_id": "anchor-extraction",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0048,
+      "latency_p50_ms": 742.9,
+      "latency_p95_ms": 786.5,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_f1": 1.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "anchor-extraction:frontier-a",
+      "task_id": "anchor-extraction",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.012,
+      "latency_p50_ms": 1572.4,
+      "latency_p95_ms": 1610.6,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_f1": 1.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "gateway-classify:code-rule",
+      "task_id": "gateway-classify",
+      "quality": 0.8,
+      "pass_hat_k": 0.8,
+      "cost_usd": 0.0,
+      "latency_p50_ms": 1.0,
+      "latency_p95_ms": 1.0,
+      "n_cases": 5,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.8,
+        "pass_hat_k": 0.8,
+        "n_errors": 0,
+        "n_scored": 15,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 0.4,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 0.4,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 0.4,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 0.0,
+            "accuracy_when_kept": 0.0,
+            "fallback_rate": 1.0
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 0.0,
+            "accuracy_when_kept": 0.0,
+            "fallback_rate": 1.0
+          }
+        ]
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 15,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "gateway-classify:decision-a",
+      "task_id": "gateway-classify",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.000247,
+      "latency_p50_ms": 327.0,
+      "latency_p95_ms": 341.2,
+      "n_cases": 5,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 15,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          }
+        ]
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 15,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "gateway-classify:decision-b",
+      "task_id": "gateway-classify",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0003,
+      "latency_p50_ms": 327.0,
+      "latency_p95_ms": 341.2,
+      "n_cases": 5,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 15,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 0.6,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.4
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 0.6,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.4
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 0.6,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.4
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 0.6,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.4
+          }
+        ]
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 15,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "gateway-classify:small-a",
+      "task_id": "gateway-classify",
+      "quality": 0.5,
+      "pass_hat_k": 0.0,
+      "cost_usd": 0.0012,
+      "latency_p50_ms": 772.2,
+      "latency_p95_ms": 846.1,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "running_quality": 0.5,
+        "n_errors": 0,
+        "error_rate": 0.0
+      },
+      "pruned": true,
+      "prune_reason": "quality 0.50 after 2 cases is well below bar 0.80",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "gateway-classify:small-b",
+      "task_id": "gateway-classify",
+      "quality": 0.6,
+      "pass_hat_k": 0.6,
+      "cost_usd": 0.00075,
+      "latency_p50_ms": 389.5,
+      "latency_p95_ms": 472.6,
+      "n_cases": 5,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.6,
+        "pass_hat_k": 0.6,
+        "n_errors": 0,
+        "n_scored": 15,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 0.6,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 0.6,
+            "accuracy_when_kept": 0.6667,
+            "fallback_rate": 0.4
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 0.4,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 0.4,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 0.4,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6
+          }
+        ]
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 15,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "gateway-classify:mid-a",
+      "task_id": "gateway-classify",
+      "quality": 0.5,
+      "pass_hat_k": 0.0,
+      "cost_usd": 0.0048,
+      "latency_p50_ms": 772.2,
+      "latency_p95_ms": 846.1,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "running_quality": 0.5,
+        "n_errors": 0,
+        "error_rate": 0.0
+      },
+      "pruned": true,
+      "prune_reason": "quality 0.50 after 2 cases is well below bar 0.80",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "gateway-classify:frontier-a:low",
+      "task_id": "gateway-classify",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.03,
+      "latency_p50_ms": 1418.5,
+      "latency_p95_ms": 1572.5,
+      "n_cases": 5,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 15,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 0.6,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.4
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 0.6,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.4
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 0.6,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.4
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 0.6,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.4
+          }
+        ]
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 15,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "handover-summary:small-a",
+      "task_id": "handover-summary",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0012,
+      "latency_p50_ms": 820.1,
+      "latency_p95_ms": 838.5,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "handover-summary:small-b",
+      "task_id": "handover-summary",
+      "quality": 0.05,
+      "pass_hat_k": 0.0,
+      "cost_usd": 0.0003,
+      "latency_p50_ms": 434.1,
+      "latency_p95_ms": 460.4,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "running_quality": 0.05000000000000001,
+        "n_errors": 0,
+        "error_rate": 0.0
+      },
+      "pruned": true,
+      "prune_reason": "quality 0.05 after 2 cases is well below bar 0.80",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "handover-summary:mid-a",
+      "task_id": "handover-summary",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0048,
+      "latency_p50_ms": 820.1,
+      "latency_p95_ms": 838.5,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "handover-summary:frontier-a",
+      "task_id": "handover-summary",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.012,
+      "latency_p50_ms": 1451.5,
+      "latency_p95_ms": 1480.4,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "playbook-rank:decision-a",
+      "task_id": "playbook-rank",
+      "quality": 0.9861,
+      "pass_hat_k": 1.0,
+      "cost_usd": 9.9e-05,
+      "latency_p50_ms": 380.2,
+      "latency_p95_ms": 406.8,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.9860606099064656,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_ndcg": 0.9860606099064656,
+        "top1": 0.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "playbook-rank:decision-b",
+      "task_id": "playbook-rank",
+      "quality": 0.9861,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.00012,
+      "latency_p50_ms": 380.2,
+      "latency_p95_ms": 406.8,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.9860606099064656,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_ndcg": 0.9860606099064656,
+        "top1": 0.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "playbook-rank:small-a",
+      "task_id": "playbook-rank",
+      "quality": 0.9861,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0012,
+      "latency_p50_ms": 944.5,
+      "latency_p95_ms": 976.9,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.9860606099064656,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_ndcg": 0.9860606099064656,
+        "top1": 0.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "playbook-rank:small-b",
+      "task_id": "playbook-rank",
+      "quality": 0.9861,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0003,
+      "latency_p50_ms": 552.2,
+      "latency_p95_ms": 569.0,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.9860606099064656,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_ndcg": 0.9860606099064656,
+        "top1": 0.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "playbook-rank:mid-a",
+      "task_id": "playbook-rank",
+      "quality": 0.9861,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0048,
+      "latency_p50_ms": 944.5,
+      "latency_p95_ms": 976.9,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.9860606099064656,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_ndcg": 0.9860606099064656,
+        "top1": 0.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "playbook-rank:frontier-a:low",
+      "task_id": "playbook-rank",
+      "quality": 0.9861,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.012,
+      "latency_p50_ms": 1829.4,
+      "latency_p95_ms": 1854.5,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 0.9860606099064656,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 6,
+        "error_rate": 0.0,
+        "invalid": false,
+        "mean_ndcg": 0.9860606099064656,
+        "top1": 0.0
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "policy-check:code-rule",
+      "task_id": "policy-check",
+      "quality": 0.5,
+      "pass_hat_k": 0.0,
+      "cost_usd": 0.0,
+      "latency_p50_ms": 1.0,
+      "latency_p95_ms": 1.0,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "running_quality": 0.5,
+        "n_errors": 0,
+        "error_rate": 0.0
+      },
+      "pruned": true,
+      "prune_reason": "quality 0.50 after 2 cases is well below bar 0.80",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "policy-check:decision-a",
+      "task_id": "policy-check",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.000148,
+      "latency_p50_ms": 290.0,
+      "latency_p95_ms": 316.7,
+      "n_cases": 3,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 9,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          }
+        ],
+        "brier": 0.0083,
+        "ece": 0.09
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 9,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "policy-check:decision-b",
+      "task_id": "policy-check",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.00018,
+      "latency_p50_ms": 290.0,
+      "latency_p95_ms": 316.7,
+      "n_cases": 3,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 9,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          }
+        ],
+        "brier": 0.0083,
+        "ece": 0.09
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 9,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "policy-check:small-a",
+      "task_id": "policy-check",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0018,
+      "latency_p50_ms": 734.4,
+      "latency_p95_ms": 762.1,
+      "n_cases": 3,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 9,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          }
+        ],
+        "brier": 0.0083,
+        "ece": 0.09
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 9,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "policy-check:small-b",
+      "task_id": "policy-check",
+      "quality": 0.5,
+      "pass_hat_k": 0.0,
+      "cost_usd": 0.0003,
+      "latency_p50_ms": 440.4,
+      "latency_p95_ms": 479.5,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "running_quality": 0.5,
+        "n_errors": 0,
+        "error_rate": 0.0
+      },
+      "pruned": true,
+      "prune_reason": "quality 0.50 after 2 cases is well below bar 0.80",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "policy-check:mid-a",
+      "task_id": "policy-check",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0072,
+      "latency_p50_ms": 734.4,
+      "latency_p95_ms": 762.1,
+      "n_cases": 3,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 9,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 0.3333,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6667
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 0.3333,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6667
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 0.3333,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6667
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 0.3333,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.6667
+          }
+        ],
+        "brier": 0.1552,
+        "ece": 0.3433
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 9,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "policy-check:frontier-a:low",
+      "task_id": "policy-check",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.018,
+      "latency_p50_ms": 1372.6,
+      "latency_p95_ms": 1708.9,
+      "n_cases": 3,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 9,
+        "error_rate": 0.0,
+        "invalid": false,
+        "threshold_sweep": [
+          {
+            "threshold": 0.5,
+            "coverage": 1.0,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.0
+          },
+          {
+            "threshold": 0.6,
+            "coverage": 0.6667,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.3333
+          },
+          {
+            "threshold": 0.7,
+            "coverage": 0.6667,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.3333
+          },
+          {
+            "threshold": 0.8,
+            "coverage": 0.6667,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.3333
+          },
+          {
+            "threshold": 0.9,
+            "coverage": 0.6667,
+            "accuracy_when_kept": 1.0,
+            "fallback_rate": 0.3333
+          }
+        ],
+        "brier": 0.0835,
+        "ece": 0.2267
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 9,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "root-cause:small-a",
+      "task_id": "root-cause",
+      "quality": 0.55,
+      "pass_hat_k": 0.0,
+      "cost_usd": 0.0012,
+      "latency_p50_ms": 832.0,
+      "latency_p95_ms": 900.4,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "running_quality": 0.5499999999999999,
+        "n_errors": 0,
+        "error_rate": 0.0
+      },
+      "pruned": true,
+      "prune_reason": "quality 0.55 after 2 cases is well below bar 0.80",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "root-cause:mid-a:medium",
+      "task_id": "root-cause",
+      "quality": 0.55,
+      "pass_hat_k": 0.0,
+      "cost_usd": 0.0048,
+      "latency_p50_ms": 832.0,
+      "latency_p95_ms": 900.4,
+      "n_cases": 2,
+      "n_repeats": 3,
+      "metrics": {
+        "running_quality": 0.5499999999999999,
+        "n_errors": 0,
+        "error_rate": 0.0
+      },
+      "pruned": true,
+      "prune_reason": "quality 0.55 after 2 cases is well below bar 0.80",
+      "synthetic_only": false,
+      "clears_bar": false,
+      "n_errors": 0,
+      "n_scored": 6,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "root-cause:frontier-a:medium",
+      "task_id": "root-cause",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.018,
+      "latency_p50_ms": 1506.2,
+      "latency_p95_ms": 1666.8,
+      "n_cases": 3,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 9,
+        "error_rate": 0.0,
+        "invalid": false
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 9,
+      "error_rate": 0.0,
+      "invalid": false
+    },
+    {
+      "candidate_id": "root-cause:frontier-b:high",
+      "task_id": "root-cause",
+      "quality": 1.0,
+      "pass_hat_k": 1.0,
+      "cost_usd": 0.0162,
+      "latency_p50_ms": 1506.2,
+      "latency_p95_ms": 1666.8,
+      "n_cases": 3,
+      "n_repeats": 3,
+      "metrics": {
+        "mean_score": 1.0,
+        "pass_hat_k": 1.0,
+        "n_errors": 0,
+        "n_scored": 9,
+        "error_rate": 0.0,
+        "invalid": false
+      },
+      "pruned": false,
+      "prune_reason": "",
+      "synthetic_only": false,
+      "clears_bar": true,
+      "n_errors": 0,
+      "n_scored": 9,
+      "error_rate": 0.0,
+      "invalid": false
+    }
+  ],
+  "decisions": [
+    {
+      "task_id": "anchor-extraction",
+      "task_type": "extraction",
+      "pick": {
+        "candidate_id": "anchor-extraction:small-a",
+        "tier": "small",
+        "model": "mock-small",
+        "provider": "mock",
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "reasoning_effort": null,
+        "output_mode": "json",
+        "prompt_variant": "default",
+        "provider_pin": null
+      },
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "anchor-extraction:frontier-a",
+        "when": {
+          "on_fail": true
+        },
+        "confidence_threshold": 0.6
+      },
+      "why": "anchor-extraction:small-a scored quality 1.00 against bar 0.80; cost $0.0012; latency p50 743 ms / p95 786 ms; pass^k 1.00; clears the quality bar; fallback candidate anchor-extraction:mid-a quality 1.00.",
+      "evidence": {
+        "quality_bar": 0.8,
+        "weights": {
+          "quality": 0.55,
+          "cost": 0.25,
+          "latency": 0.2
+        },
+        "candidates": [
+          {
+            "candidate_id": "anchor-extraction:code-rule",
+            "task_id": "anchor-extraction",
+            "quality": 0.0,
+            "pass_hat_k": 0.0,
+            "cost_usd": 0.0,
+            "latency_p50_ms": 1.0,
+            "latency_p95_ms": 1.0,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "running_quality": 0.0,
+              "n_errors": 0,
+              "error_rate": 0.0
+            },
+            "pruned": true,
+            "prune_reason": "quality 0.00 after 2 cases is well below bar 0.80",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "anchor-extraction:small-a",
+            "task_id": "anchor-extraction",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0012,
+            "latency_p50_ms": 742.9,
+            "latency_p95_ms": 786.5,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_f1": 1.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "anchor-extraction:small-b",
+            "task_id": "anchor-extraction",
+            "quality": 0.875,
+            "pass_hat_k": 0.5,
+            "cost_usd": 0.0003,
+            "latency_p50_ms": 426.4,
+            "latency_p95_ms": 440.6,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.875,
+              "pass_hat_k": 0.5,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_f1": 0.875
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "anchor-extraction:mid-a",
+            "task_id": "anchor-extraction",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0048,
+            "latency_p50_ms": 742.9,
+            "latency_p95_ms": 786.5,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_f1": 1.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "anchor-extraction:frontier-a",
+            "task_id": "anchor-extraction",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.012,
+            "latency_p50_ms": 1572.4,
+            "latency_p95_ms": 1610.6,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_f1": 1.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          }
+        ],
+        "pick_quality": 1.0,
+        "pick_cost_usd": 0.0012,
+        "pick_latency_p50_ms": 742.9,
+        "pick_latency_p95_ms": 786.5,
+        "call_sites": [
+          {
+            "file": "anchor_extraction.ts",
+            "line": 4,
+            "language": "javascript",
+            "sdk": "openrouter",
+            "model": "openai/gpt-4o",
+            "function": null,
+            "enclosing": null
+          }
+        ],
+        "metrics": {
+          "mean_score": 1.0,
+          "pass_hat_k": 1.0,
+          "n_errors": 0,
+          "n_scored": 6,
+          "error_rate": 0.0,
+          "invalid": false,
+          "mean_f1": 1.0
+        },
+        "below_bar": false,
+        "pick_error_rate": 0.0,
+        "pick_invalid": false,
+        "suggestion_why": [
+          "mock-small: extraction is narrow writing or extraction. Start with two small models and JSON/schema output."
+        ]
+      },
+      "config_snippet": "# task: anchor-extraction\nmodel: mock-small\ntier: small\ntemperature: 0.0\nmax_tokens: 512\noutput_mode: json\nfallback: mock-frontier\nconfidence_threshold: 0.6\n",
+      "synthetic_only": false,
+      "code_recommended": false,
+      "suggestion_why": [
+        "mock-small: extraction is narrow writing or extraction. Start with two small models and JSON/schema output."
+      ]
+    },
+    {
+      "task_id": "gateway-classify",
+      "task_type": "pick_one",
+      "pick": {
+        "candidate_id": "gateway-classify:decision-a",
+        "tier": "decision",
+        "model": "mock-decision",
+        "provider": "mock",
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "reasoning_effort": null,
+        "output_mode": "json",
+        "prompt_variant": "default",
+        "provider_pin": null
+      },
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "gateway-classify:frontier-a:low",
+        "when": {
+          "confidence_below": 0.6
+        },
+        "confidence_threshold": 0.6
+      },
+      "why": "gateway-classify:decision-a scored quality 1.00 against bar 0.80; cost $0.0002; latency p50 327 ms / p95 341 ms; pass^k 1.00; clears the quality bar; fallback candidate gateway-classify:decision-b quality 1.00; route to fallback when confidence < 0.6.",
+      "evidence": {
+        "quality_bar": 0.8,
+        "weights": {
+          "quality": 0.55,
+          "cost": 0.25,
+          "latency": 0.2
+        },
+        "candidates": [
+          {
+            "candidate_id": "gateway-classify:code-rule",
+            "task_id": "gateway-classify",
+            "quality": 0.8,
+            "pass_hat_k": 0.8,
+            "cost_usd": 0.0,
+            "latency_p50_ms": 1.0,
+            "latency_p95_ms": 1.0,
+            "n_cases": 5,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.8,
+              "pass_hat_k": 0.8,
+              "n_errors": 0,
+              "n_scored": 15,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 0.4,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 0.4,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 0.4,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 0.0,
+                  "accuracy_when_kept": 0.0,
+                  "fallback_rate": 1.0
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 0.0,
+                  "accuracy_when_kept": 0.0,
+                  "fallback_rate": 1.0
+                }
+              ]
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 15,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "gateway-classify:decision-a",
+            "task_id": "gateway-classify",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.000247,
+            "latency_p50_ms": 327.0,
+            "latency_p95_ms": 341.2,
+            "n_cases": 5,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 15,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                }
+              ]
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 15,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "gateway-classify:decision-b",
+            "task_id": "gateway-classify",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0003,
+            "latency_p50_ms": 327.0,
+            "latency_p95_ms": 341.2,
+            "n_cases": 5,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 15,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.4
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.4
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.4
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.4
+                }
+              ]
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 15,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "gateway-classify:small-a",
+            "task_id": "gateway-classify",
+            "quality": 0.5,
+            "pass_hat_k": 0.0,
+            "cost_usd": 0.0012,
+            "latency_p50_ms": 772.2,
+            "latency_p95_ms": 846.1,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "running_quality": 0.5,
+              "n_errors": 0,
+              "error_rate": 0.0
+            },
+            "pruned": true,
+            "prune_reason": "quality 0.50 after 2 cases is well below bar 0.80",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "gateway-classify:small-b",
+            "task_id": "gateway-classify",
+            "quality": 0.6,
+            "pass_hat_k": 0.6,
+            "cost_usd": 0.00075,
+            "latency_p50_ms": 389.5,
+            "latency_p95_ms": 472.6,
+            "n_cases": 5,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.6,
+              "pass_hat_k": 0.6,
+              "n_errors": 0,
+              "n_scored": 15,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 0.6,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 0.6667,
+                  "fallback_rate": 0.4
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 0.4,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 0.4,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 0.4,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6
+                }
+              ]
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 15,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "gateway-classify:mid-a",
+            "task_id": "gateway-classify",
+            "quality": 0.5,
+            "pass_hat_k": 0.0,
+            "cost_usd": 0.0048,
+            "latency_p50_ms": 772.2,
+            "latency_p95_ms": 846.1,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "running_quality": 0.5,
+              "n_errors": 0,
+              "error_rate": 0.0
+            },
+            "pruned": true,
+            "prune_reason": "quality 0.50 after 2 cases is well below bar 0.80",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "gateway-classify:frontier-a:low",
+            "task_id": "gateway-classify",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.03,
+            "latency_p50_ms": 1418.5,
+            "latency_p95_ms": 1572.5,
+            "n_cases": 5,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 15,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.4
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.4
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.4
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 0.6,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.4
+                }
+              ]
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 15,
+            "error_rate": 0.0,
+            "invalid": false
+          }
+        ],
+        "pick_quality": 1.0,
+        "pick_cost_usd": 0.000247,
+        "pick_latency_p50_ms": 327.0,
+        "pick_latency_p95_ms": 341.2,
+        "call_sites": [
+          {
+            "file": "gateway_classify.py",
+            "line": 9,
+            "language": "python",
+            "sdk": "openai",
+            "model": "anthropic/claude-sonnet-4",
+            "function": "openai.OpenAI.chat.completions.create",
+            "enclosing": "classify_request"
+          }
+        ],
+        "metrics": {
+          "mean_score": 1.0,
+          "pass_hat_k": 1.0,
+          "n_errors": 0,
+          "n_scored": 15,
+          "error_rate": 0.0,
+          "invalid": false,
+          "threshold_sweep": [
+            {
+              "threshold": 0.5,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            },
+            {
+              "threshold": 0.7,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            },
+            {
+              "threshold": 0.9,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            }
+          ]
+        },
+        "below_bar": false,
+        "pick_error_rate": 0.0,
+        "pick_invalid": false,
+        "suggestion_why": [
+          "mock-decision: pick_one returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases."
+        ]
+      },
+      "config_snippet": "# task: gateway-classify\nmodel: mock-decision\ntier: decision\ntemperature: 0.0\nmax_tokens: 512\noutput_mode: json\nfallback: mock-frontier\nconfidence_threshold: 0.6\n",
+      "synthetic_only": false,
+      "code_recommended": false,
+      "suggestion_why": [
+        "mock-decision: pick_one returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases."
+      ]
+    },
+    {
+      "task_id": "handover-summary",
+      "task_type": "summarization",
+      "pick": {
+        "candidate_id": "handover-summary:small-a",
+        "tier": "small",
+        "model": "mock-small",
+        "provider": "mock",
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "reasoning_effort": null,
+        "output_mode": "text",
+        "prompt_variant": "default",
+        "provider_pin": null
+      },
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "handover-summary:frontier-a",
+        "when": {
+          "on_fail": true
+        },
+        "confidence_threshold": 0.6
+      },
+      "why": "handover-summary:small-a scored quality 1.00 against bar 0.80; cost $0.0012; latency p50 820 ms / p95 838 ms; pass^k 1.00; clears the quality bar; fallback candidate handover-summary:mid-a quality 1.00.",
+      "evidence": {
+        "quality_bar": 0.8,
+        "weights": {
+          "quality": 0.55,
+          "cost": 0.25,
+          "latency": 0.2
+        },
+        "candidates": [
+          {
+            "candidate_id": "handover-summary:small-a",
+            "task_id": "handover-summary",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0012,
+            "latency_p50_ms": 820.1,
+            "latency_p95_ms": 838.5,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "handover-summary:small-b",
+            "task_id": "handover-summary",
+            "quality": 0.05,
+            "pass_hat_k": 0.0,
+            "cost_usd": 0.0003,
+            "latency_p50_ms": 434.1,
+            "latency_p95_ms": 460.4,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "running_quality": 0.05000000000000001,
+              "n_errors": 0,
+              "error_rate": 0.0
+            },
+            "pruned": true,
+            "prune_reason": "quality 0.05 after 2 cases is well below bar 0.80",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "handover-summary:mid-a",
+            "task_id": "handover-summary",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0048,
+            "latency_p50_ms": 820.1,
+            "latency_p95_ms": 838.5,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "handover-summary:frontier-a",
+            "task_id": "handover-summary",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.012,
+            "latency_p50_ms": 1451.5,
+            "latency_p95_ms": 1480.4,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          }
+        ],
+        "pick_quality": 1.0,
+        "pick_cost_usd": 0.0012,
+        "pick_latency_p50_ms": 820.1,
+        "pick_latency_p95_ms": 838.5,
+        "call_sites": [
+          {
+            "file": "handover_summary.py",
+            "line": 9,
+            "language": "python",
+            "sdk": "langchain",
+            "model": "openai/gpt-4o",
+            "function": "langchain_openai.ChatOpenAI.invoke",
+            "enclosing": "write_handover"
+          }
+        ],
+        "metrics": {
+          "mean_score": 1.0,
+          "pass_hat_k": 1.0,
+          "n_errors": 0,
+          "n_scored": 6,
+          "error_rate": 0.0,
+          "invalid": false
+        },
+        "below_bar": false,
+        "pick_error_rate": 0.0,
+        "pick_invalid": false,
+        "suggestion_why": [
+          "mock-small: summarization is narrow writing or extraction. Start with two small models."
+        ]
+      },
+      "config_snippet": "# task: handover-summary\nmodel: mock-small\ntier: small\ntemperature: 0.0\nmax_tokens: 512\noutput_mode: text\nfallback: mock-frontier\nconfidence_threshold: 0.6\n",
+      "synthetic_only": false,
+      "code_recommended": false,
+      "suggestion_why": [
+        "mock-small: summarization is narrow writing or extraction. Start with two small models."
+      ]
+    },
+    {
+      "task_id": "playbook-rank",
+      "task_type": "rank",
+      "pick": {
+        "candidate_id": "playbook-rank:decision-a",
+        "tier": "decision",
+        "model": "mock-decision",
+        "provider": "mock",
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "reasoning_effort": null,
+        "output_mode": "json",
+        "prompt_variant": "default",
+        "provider_pin": null
+      },
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "playbook-rank:frontier-a:low",
+        "when": {
+          "on_fail": true
+        },
+        "confidence_threshold": 0.6
+      },
+      "why": "playbook-rank:decision-a scored quality 0.99 against bar 0.80; cost $0.0001; latency p50 380 ms / p95 407 ms; pass^k 1.00; clears the quality bar; fallback candidate playbook-rank:decision-b quality 0.99.",
+      "evidence": {
+        "quality_bar": 0.8,
+        "weights": {
+          "quality": 0.55,
+          "cost": 0.25,
+          "latency": 0.2
+        },
+        "candidates": [
+          {
+            "candidate_id": "playbook-rank:decision-a",
+            "task_id": "playbook-rank",
+            "quality": 0.9861,
+            "pass_hat_k": 1.0,
+            "cost_usd": 9.9e-05,
+            "latency_p50_ms": 380.2,
+            "latency_p95_ms": 406.8,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.9860606099064656,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_ndcg": 0.9860606099064656,
+              "top1": 0.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "playbook-rank:decision-b",
+            "task_id": "playbook-rank",
+            "quality": 0.9861,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.00012,
+            "latency_p50_ms": 380.2,
+            "latency_p95_ms": 406.8,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.9860606099064656,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_ndcg": 0.9860606099064656,
+              "top1": 0.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "playbook-rank:small-a",
+            "task_id": "playbook-rank",
+            "quality": 0.9861,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0012,
+            "latency_p50_ms": 944.5,
+            "latency_p95_ms": 976.9,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.9860606099064656,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_ndcg": 0.9860606099064656,
+              "top1": 0.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "playbook-rank:small-b",
+            "task_id": "playbook-rank",
+            "quality": 0.9861,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0003,
+            "latency_p50_ms": 552.2,
+            "latency_p95_ms": 569.0,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.9860606099064656,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_ndcg": 0.9860606099064656,
+              "top1": 0.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "playbook-rank:mid-a",
+            "task_id": "playbook-rank",
+            "quality": 0.9861,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0048,
+            "latency_p50_ms": 944.5,
+            "latency_p95_ms": 976.9,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.9860606099064656,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_ndcg": 0.9860606099064656,
+              "top1": 0.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "playbook-rank:frontier-a:low",
+            "task_id": "playbook-rank",
+            "quality": 0.9861,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.012,
+            "latency_p50_ms": 1829.4,
+            "latency_p95_ms": 1854.5,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 0.9860606099064656,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 6,
+              "error_rate": 0.0,
+              "invalid": false,
+              "mean_ndcg": 0.9860606099064656,
+              "top1": 0.0
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          }
+        ],
+        "pick_quality": 0.9861,
+        "pick_cost_usd": 9.9e-05,
+        "pick_latency_p50_ms": 380.2,
+        "pick_latency_p95_ms": 406.8,
+        "call_sites": [
+          {
+            "file": "playbook_rank.py",
+            "line": 7,
+            "language": "python",
+            "sdk": "litellm",
+            "model": "openai/gpt-4o",
+            "function": "litellm.completion",
+            "enclosing": "rank_playbooks"
+          }
+        ],
+        "metrics": {
+          "mean_score": 0.9860606099064656,
+          "pass_hat_k": 1.0,
+          "n_errors": 0,
+          "n_scored": 6,
+          "error_rate": 0.0,
+          "invalid": false,
+          "mean_ndcg": 0.9860606099064656,
+          "top1": 0.0
+        },
+        "below_bar": false,
+        "pick_error_rate": 0.0,
+        "pick_invalid": false,
+        "suggestion_why": [
+          "mock-decision: rank returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases."
+        ]
+      },
+      "config_snippet": "# task: playbook-rank\nmodel: mock-decision\ntier: decision\ntemperature: 0.0\nmax_tokens: 512\noutput_mode: json\nfallback: mock-frontier\nconfidence_threshold: 0.6\n",
+      "synthetic_only": false,
+      "code_recommended": false,
+      "suggestion_why": [
+        "mock-decision: rank returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases."
+      ]
+    },
+    {
+      "task_id": "policy-check",
+      "task_type": "yes_no",
+      "pick": {
+        "candidate_id": "policy-check:decision-a",
+        "tier": "decision",
+        "model": "mock-decision",
+        "provider": "mock",
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "reasoning_effort": null,
+        "output_mode": "json",
+        "prompt_variant": "default",
+        "provider_pin": null
+      },
+      "fallback": {
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "candidate_id": "policy-check:frontier-a:low",
+        "when": {
+          "confidence_below": 0.6
+        },
+        "confidence_threshold": 0.6
+      },
+      "why": "policy-check:decision-a scored quality 1.00 against bar 0.80; cost $0.0001; latency p50 290 ms / p95 317 ms; pass^k 1.00; clears the quality bar; fallback candidate policy-check:decision-b quality 1.00; route to fallback when confidence < 0.6.",
+      "evidence": {
+        "quality_bar": 0.8,
+        "weights": {
+          "quality": 0.55,
+          "cost": 0.25,
+          "latency": 0.2
+        },
+        "candidates": [
+          {
+            "candidate_id": "policy-check:code-rule",
+            "task_id": "policy-check",
+            "quality": 0.5,
+            "pass_hat_k": 0.0,
+            "cost_usd": 0.0,
+            "latency_p50_ms": 1.0,
+            "latency_p95_ms": 1.0,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "running_quality": 0.5,
+              "n_errors": 0,
+              "error_rate": 0.0
+            },
+            "pruned": true,
+            "prune_reason": "quality 0.50 after 2 cases is well below bar 0.80",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "policy-check:decision-a",
+            "task_id": "policy-check",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.000148,
+            "latency_p50_ms": 290.0,
+            "latency_p95_ms": 316.7,
+            "n_cases": 3,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 9,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                }
+              ],
+              "brier": 0.0083,
+              "ece": 0.09
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 9,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "policy-check:decision-b",
+            "task_id": "policy-check",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.00018,
+            "latency_p50_ms": 290.0,
+            "latency_p95_ms": 316.7,
+            "n_cases": 3,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 9,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                }
+              ],
+              "brier": 0.0083,
+              "ece": 0.09
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 9,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "policy-check:small-a",
+            "task_id": "policy-check",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0018,
+            "latency_p50_ms": 734.4,
+            "latency_p95_ms": 762.1,
+            "n_cases": 3,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 9,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                }
+              ],
+              "brier": 0.0083,
+              "ece": 0.09
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 9,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "policy-check:small-b",
+            "task_id": "policy-check",
+            "quality": 0.5,
+            "pass_hat_k": 0.0,
+            "cost_usd": 0.0003,
+            "latency_p50_ms": 440.4,
+            "latency_p95_ms": 479.5,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "running_quality": 0.5,
+              "n_errors": 0,
+              "error_rate": 0.0
+            },
+            "pruned": true,
+            "prune_reason": "quality 0.50 after 2 cases is well below bar 0.80",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "policy-check:mid-a",
+            "task_id": "policy-check",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0072,
+            "latency_p50_ms": 734.4,
+            "latency_p95_ms": 762.1,
+            "n_cases": 3,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 9,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 0.3333,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6667
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 0.3333,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6667
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 0.3333,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6667
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 0.3333,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.6667
+                }
+              ],
+              "brier": 0.1552,
+              "ece": 0.3433
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 9,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "policy-check:frontier-a:low",
+            "task_id": "policy-check",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.018,
+            "latency_p50_ms": 1372.6,
+            "latency_p95_ms": 1708.9,
+            "n_cases": 3,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 9,
+              "error_rate": 0.0,
+              "invalid": false,
+              "threshold_sweep": [
+                {
+                  "threshold": 0.5,
+                  "coverage": 1.0,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.0
+                },
+                {
+                  "threshold": 0.6,
+                  "coverage": 0.6667,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.3333
+                },
+                {
+                  "threshold": 0.7,
+                  "coverage": 0.6667,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.3333
+                },
+                {
+                  "threshold": 0.8,
+                  "coverage": 0.6667,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.3333
+                },
+                {
+                  "threshold": 0.9,
+                  "coverage": 0.6667,
+                  "accuracy_when_kept": 1.0,
+                  "fallback_rate": 0.3333
+                }
+              ],
+              "brier": 0.0835,
+              "ece": 0.2267
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 9,
+            "error_rate": 0.0,
+            "invalid": false
+          }
+        ],
+        "pick_quality": 1.0,
+        "pick_cost_usd": 0.000148,
+        "pick_latency_p50_ms": 290.0,
+        "pick_latency_p95_ms": 316.7,
+        "call_sites": [
+          {
+            "file": "policy_check.py",
+            "line": 9,
+            "language": "python",
+            "sdk": "anthropic",
+            "model": "anthropic/claude-sonnet-4",
+            "function": "anthropic.Anthropic.messages.create",
+            "enclosing": "is_allowed"
+          }
+        ],
+        "metrics": {
+          "mean_score": 1.0,
+          "pass_hat_k": 1.0,
+          "n_errors": 0,
+          "n_scored": 9,
+          "error_rate": 0.0,
+          "invalid": false,
+          "threshold_sweep": [
+            {
+              "threshold": 0.5,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            },
+            {
+              "threshold": 0.7,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            },
+            {
+              "threshold": 0.9,
+              "coverage": 1.0,
+              "accuracy_when_kept": 1.0,
+              "fallback_rate": 0.0
+            }
+          ],
+          "brier": 0.0083,
+          "ece": 0.09
+        },
+        "below_bar": false,
+        "pick_error_rate": 0.0,
+        "pick_invalid": false,
+        "suggestion_why": [
+          "mock-decision: yes_no returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases."
+        ]
+      },
+      "config_snippet": "# task: policy-check\nmodel: mock-decision\ntier: decision\ntemperature: 0.0\nmax_tokens: 512\noutput_mode: json\nfallback: mock-frontier\nconfidence_threshold: 0.6\n",
+      "synthetic_only": false,
+      "code_recommended": false,
+      "suggestion_why": [
+        "mock-decision: yes_no returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases."
+      ]
+    },
+    {
+      "task_id": "root-cause",
+      "task_type": "diagnosis",
+      "pick": {
+        "candidate_id": "root-cause:frontier-b:high",
+        "tier": "frontier",
+        "model": "mock-frontier",
+        "provider": "mock",
+        "temperature": 0.0,
+        "max_tokens": 1024,
+        "reasoning_effort": "high",
+        "output_mode": "text",
+        "prompt_variant": "default",
+        "provider_pin": null
+      },
+      "fallback": {
+        "tier": "human",
+        "model": null,
+        "candidate_id": null,
+        "when": {
+          "on_fail": true
+        },
+        "confidence_threshold": 0.6
+      },
+      "why": "root-cause:frontier-b:high scored quality 1.00 against bar 0.80; cost $0.0162; latency p50 1506 ms / p95 1667 ms; pass^k 1.00; clears the quality bar; fallback candidate root-cause:frontier-a:medium quality 1.00.",
+      "evidence": {
+        "quality_bar": 0.8,
+        "weights": {
+          "quality": 0.55,
+          "cost": 0.25,
+          "latency": 0.2
+        },
+        "candidates": [
+          {
+            "candidate_id": "root-cause:small-a",
+            "task_id": "root-cause",
+            "quality": 0.55,
+            "pass_hat_k": 0.0,
+            "cost_usd": 0.0012,
+            "latency_p50_ms": 832.0,
+            "latency_p95_ms": 900.4,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "running_quality": 0.5499999999999999,
+              "n_errors": 0,
+              "error_rate": 0.0
+            },
+            "pruned": true,
+            "prune_reason": "quality 0.55 after 2 cases is well below bar 0.80",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "root-cause:mid-a:medium",
+            "task_id": "root-cause",
+            "quality": 0.55,
+            "pass_hat_k": 0.0,
+            "cost_usd": 0.0048,
+            "latency_p50_ms": 832.0,
+            "latency_p95_ms": 900.4,
+            "n_cases": 2,
+            "n_repeats": 3,
+            "metrics": {
+              "running_quality": 0.5499999999999999,
+              "n_errors": 0,
+              "error_rate": 0.0
+            },
+            "pruned": true,
+            "prune_reason": "quality 0.55 after 2 cases is well below bar 0.80",
+            "synthetic_only": false,
+            "clears_bar": false,
+            "n_errors": 0,
+            "n_scored": 6,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "root-cause:frontier-a:medium",
+            "task_id": "root-cause",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.018,
+            "latency_p50_ms": 1506.2,
+            "latency_p95_ms": 1666.8,
+            "n_cases": 3,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 9,
+              "error_rate": 0.0,
+              "invalid": false
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 9,
+            "error_rate": 0.0,
+            "invalid": false
+          },
+          {
+            "candidate_id": "root-cause:frontier-b:high",
+            "task_id": "root-cause",
+            "quality": 1.0,
+            "pass_hat_k": 1.0,
+            "cost_usd": 0.0162,
+            "latency_p50_ms": 1506.2,
+            "latency_p95_ms": 1666.8,
+            "n_cases": 3,
+            "n_repeats": 3,
+            "metrics": {
+              "mean_score": 1.0,
+              "pass_hat_k": 1.0,
+              "n_errors": 0,
+              "n_scored": 9,
+              "error_rate": 0.0,
+              "invalid": false
+            },
+            "pruned": false,
+            "prune_reason": "",
+            "synthetic_only": false,
+            "clears_bar": true,
+            "n_errors": 0,
+            "n_scored": 9,
+            "error_rate": 0.0,
+            "invalid": false
+          }
+        ],
+        "pick_quality": 1.0,
+        "pick_cost_usd": 0.0162,
+        "pick_latency_p50_ms": 1506.2,
+        "pick_latency_p95_ms": 1666.8,
+        "call_sites": [
+          {
+            "file": "root_cause.py",
+            "line": 9,
+            "language": "python",
+            "sdk": "openai",
+            "model": "openai/gpt-4o",
+            "function": "openai.OpenAI.chat.completions.create",
+            "enclosing": "diagnose"
+          }
+        ],
+        "metrics": {
+          "mean_score": 1.0,
+          "pass_hat_k": 1.0,
+          "n_errors": 0,
+          "n_scored": 9,
+          "error_rate": 0.0,
+          "invalid": false
+        },
+        "below_bar": false,
+        "pick_error_rate": 0.0,
+        "pick_invalid": false,
+        "suggestion_why": [
+          "mock-frontier: Frontier reasoning models with effort medium and high. This step needs depth more than raw speed; measure whether the extra effort clears the bar."
+        ]
+      },
+      "config_snippet": "# task: root-cause\nmodel: mock-frontier\ntier: frontier\ntemperature: 0.0\nmax_tokens: 1024\noutput_mode: text\nfallback: human\nconfidence_threshold: 0.6\n",
+      "synthetic_only": false,
+      "code_recommended": false,
+      "suggestion_why": [
+        "mock-frontier: Frontier reasoning models with effort medium and high. This step needs depth more than raw speed; measure whether the extra effort clears the bar."
+      ]
+    }
+  ],
+  "reproducibility": {
+    "seed": 0,
+    "dataset_sha256": "3a845c4b32e69fb68efae704848eee4851a90233812e3ddef7b4ac59b28f40aa",
+    "judge_model": "mock-judge",
+    "generator_model": "mock-generator"
+  },
+  "test_plan": {
+    "version": 1,
+    "catalog_version": 1,
+    "catalog_updated": "offline-mock",
+    "priors_notice": "Catalog cost and latency are priors to be tested, not measurements. Re-run evals before treating a suggestion as a decision.",
+    "live_overlay": {
+      "attempted": false,
+      "updated": 0,
+      "source": null,
+      "error": "offline"
+    },
+    "warnings": [],
+    "tasks": [
+      {
+        "task_id": "anchor-extraction",
+        "task_type": "extraction",
+        "constraints": {
+          "volume": "medium",
+          "latency_budget_ms": null,
+          "cost_sensitivity": "medium",
+          "structured_output": true,
+          "reasoning_depth": "medium",
+          "quality_bar": 0.8
+        },
+        "suggestions": [
+          {
+            "role": "baseline",
+            "why": "The step looks like a structured rule or can be checked as one. Test code first: if it clears the bar, no model call is needed.",
+            "priors": {
+              "latency_ms": 2,
+              "cost_per_request": 0.0,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "anchor-extraction:code-rule",
+              "catalog_id": "code-rule",
+              "class": "code",
+              "tier": "code",
+              "model": "mock-code",
+              "provider": "mock",
+              "family": "code",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 2,
+              "prior_cost_per_request": 0.0,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "extraction is narrow writing or extraction. Start with two small models and JSON/schema output.",
+            "priors": {
+              "latency_ms": 700,
+              "cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "anchor-extraction:small-a",
+              "catalog_id": "small-a",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 700,
+              "prior_cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "extraction is narrow writing or extraction. Start with two small models and JSON/schema output.",
+            "priors": {
+              "latency_ms": 420,
+              "cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "anchor-extraction:small-b",
+              "catalog_id": "small-b",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small-weak",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 420,
+              "prior_cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 5e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "challenger",
+            "why": "One mid model checks whether the small models are leaving quality on the table.",
+            "priors": {
+              "latency_ms": 1000,
+              "cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "anchor-extraction:mid-a",
+              "catalog_id": "mid-a",
+              "class": "mid",
+              "tier": "mid",
+              "model": "mock-mid",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 1000,
+              "prior_cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0008,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "ceiling",
+            "why": "Frontier model as a ceiling check. Adopt it only if small and mid candidates miss the quality bar.",
+            "priors": {
+              "latency_ms": 1500,
+              "cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "anchor-extraction:frontier-a",
+              "catalog_id": "frontier-a",
+              "class": "frontier",
+              "tier": "frontier",
+              "model": "mock-frontier",
+              "provider": "mock",
+              "family": "anthropic",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 1024,
+              "prior_latency_ms": 1500,
+              "prior_cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          }
+        ],
+        "priors_notice": "Catalog cost and latency are priors to be tested, not measurements. Re-run evals before treating a suggestion as a decision."
+      },
+      {
+        "task_id": "gateway-classify",
+        "task_type": "pick_one",
+        "constraints": {
+          "volume": "medium",
+          "latency_budget_ms": null,
+          "cost_sensitivity": "medium",
+          "structured_output": true,
+          "reasoning_depth": "medium",
+          "quality_bar": 0.8
+        },
+        "suggestions": [
+          {
+            "role": "baseline",
+            "why": "The step looks like a structured rule or can be checked as one. Test code first: if it clears the bar, no model call is needed.",
+            "priors": {
+              "latency_ms": 2,
+              "cost_per_request": 0.0,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "gateway-classify:code-rule",
+              "catalog_id": "code-rule",
+              "class": "code",
+              "tier": "code",
+              "model": "mock-code",
+              "provider": "mock",
+              "family": "code",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 2,
+              "prior_cost_per_request": 0.0,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "pick_one returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases.",
+            "priors": {
+              "latency_ms": 296,
+              "cost_per_request": 1.65e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "gateway-classify:decision-a",
+              "catalog_id": "decision-a",
+              "class": "decision",
+              "tier": "decision",
+              "model": "mock-decision",
+              "provider": "mock",
+              "family": "decision",
+              "supports_decisions": true,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 296,
+              "prior_cost_per_request": 1.65e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 1.65e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "pick_one returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases.",
+            "priors": {
+              "latency_ms": 310,
+              "cost_per_request": 2e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "gateway-classify:decision-b",
+              "catalog_id": "decision-b",
+              "class": "decision",
+              "tier": "decision",
+              "model": "mock-decision",
+              "provider": "mock",
+              "family": "decision",
+              "supports_decisions": true,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 310,
+              "prior_cost_per_request": 2e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 2e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Two small generative models with JSON mode check whether a cheap chat model matches decision-model quality on this step.",
+            "priors": {
+              "latency_ms": 700,
+              "cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "gateway-classify:small-a",
+              "catalog_id": "small-a",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 700,
+              "prior_cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Two small generative models with JSON mode check whether a cheap chat model matches decision-model quality on this step.",
+            "priors": {
+              "latency_ms": 420,
+              "cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "gateway-classify:small-b",
+              "catalog_id": "small-b",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small-weak",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 420,
+              "prior_cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 5e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "challenger",
+            "why": "One mid model with JSON mode tests whether extra capacity buys accuracy the small models miss.",
+            "priors": {
+              "latency_ms": 1000,
+              "cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "gateway-classify:mid-a",
+              "catalog_id": "mid-a",
+              "class": "mid",
+              "tier": "mid",
+              "model": "mock-mid",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 1000,
+              "prior_cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0008,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "ceiling",
+            "why": "A frontier model is a ceiling check for this classification step, not the default pick. Use it to see how much quality is left on the table; do not adopt it unless cheaper candidates miss the bar.",
+            "priors": {
+              "latency_ms": 1500,
+              "cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "gateway-classify:frontier-a:low",
+              "catalog_id": "frontier-a",
+              "class": "frontier",
+              "tier": "frontier",
+              "model": "mock-frontier",
+              "provider": "mock",
+              "family": "anthropic",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": "low",
+              "temperature": 0.0,
+              "max_tokens": 1024,
+              "prior_latency_ms": 1500,
+              "prior_cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          }
+        ],
+        "priors_notice": "Catalog cost and latency are priors to be tested, not measurements. Re-run evals before treating a suggestion as a decision."
+      },
+      {
+        "task_id": "handover-summary",
+        "task_type": "summarization",
+        "constraints": {
+          "volume": "medium",
+          "latency_budget_ms": null,
+          "cost_sensitivity": "medium",
+          "structured_output": false,
+          "reasoning_depth": "medium",
+          "quality_bar": 0.8
+        },
+        "suggestions": [
+          {
+            "role": "primary",
+            "why": "summarization is narrow writing or extraction. Start with two small models.",
+            "priors": {
+              "latency_ms": 700,
+              "cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "handover-summary:small-a",
+              "catalog_id": "small-a",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 700,
+              "prior_cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "summarization is narrow writing or extraction. Start with two small models.",
+            "priors": {
+              "latency_ms": 420,
+              "cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "handover-summary:small-b",
+              "catalog_id": "small-b",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small-weak",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 420,
+              "prior_cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 5e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "challenger",
+            "why": "One mid model checks whether the small models are leaving quality on the table.",
+            "priors": {
+              "latency_ms": 1000,
+              "cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "handover-summary:mid-a",
+              "catalog_id": "mid-a",
+              "class": "mid",
+              "tier": "mid",
+              "model": "mock-mid",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 1000,
+              "prior_cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0008,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "ceiling",
+            "why": "Frontier model as a ceiling check. Adopt it only if small and mid candidates miss the quality bar.",
+            "priors": {
+              "latency_ms": 1500,
+              "cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "handover-summary:frontier-a",
+              "catalog_id": "frontier-a",
+              "class": "frontier",
+              "tier": "frontier",
+              "model": "mock-frontier",
+              "provider": "mock",
+              "family": "anthropic",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 1024,
+              "prior_latency_ms": 1500,
+              "prior_cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          }
+        ],
+        "priors_notice": "Catalog cost and latency are priors to be tested, not measurements. Re-run evals before treating a suggestion as a decision."
+      },
+      {
+        "task_id": "playbook-rank",
+        "task_type": "rank",
+        "constraints": {
+          "volume": "medium",
+          "latency_budget_ms": null,
+          "cost_sensitivity": "medium",
+          "structured_output": true,
+          "reasoning_depth": "medium",
+          "quality_bar": 0.8
+        },
+        "suggestions": [
+          {
+            "role": "primary",
+            "why": "rank returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases.",
+            "priors": {
+              "latency_ms": 296,
+              "cost_per_request": 1.65e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "playbook-rank:decision-a",
+              "catalog_id": "decision-a",
+              "class": "decision",
+              "tier": "decision",
+              "model": "mock-decision",
+              "provider": "mock",
+              "family": "decision",
+              "supports_decisions": true,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 296,
+              "prior_cost_per_request": 1.65e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 1.65e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "rank returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases.",
+            "priors": {
+              "latency_ms": 310,
+              "cost_per_request": 2e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "playbook-rank:decision-b",
+              "catalog_id": "decision-b",
+              "class": "decision",
+              "tier": "decision",
+              "model": "mock-decision",
+              "provider": "mock",
+              "family": "decision",
+              "supports_decisions": true,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 310,
+              "prior_cost_per_request": 2e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 2e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Two small generative models with JSON mode check whether a cheap chat model matches decision-model quality on this step.",
+            "priors": {
+              "latency_ms": 700,
+              "cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "playbook-rank:small-a",
+              "catalog_id": "small-a",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 700,
+              "prior_cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Two small generative models with JSON mode check whether a cheap chat model matches decision-model quality on this step.",
+            "priors": {
+              "latency_ms": 420,
+              "cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "playbook-rank:small-b",
+              "catalog_id": "small-b",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small-weak",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 420,
+              "prior_cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 5e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "challenger",
+            "why": "One mid model with JSON mode tests whether extra capacity buys accuracy the small models miss.",
+            "priors": {
+              "latency_ms": 1000,
+              "cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "playbook-rank:mid-a",
+              "catalog_id": "mid-a",
+              "class": "mid",
+              "tier": "mid",
+              "model": "mock-mid",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 1000,
+              "prior_cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0008,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "ceiling",
+            "why": "A frontier model is a ceiling check for this classification step, not the default pick. Use it to see how much quality is left on the table; do not adopt it unless cheaper candidates miss the bar.",
+            "priors": {
+              "latency_ms": 1500,
+              "cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "playbook-rank:frontier-a:low",
+              "catalog_id": "frontier-a",
+              "class": "frontier",
+              "tier": "frontier",
+              "model": "mock-frontier",
+              "provider": "mock",
+              "family": "anthropic",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": "low",
+              "temperature": 0.0,
+              "max_tokens": 1024,
+              "prior_latency_ms": 1500,
+              "prior_cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          }
+        ],
+        "priors_notice": "Catalog cost and latency are priors to be tested, not measurements. Re-run evals before treating a suggestion as a decision."
+      },
+      {
+        "task_id": "policy-check",
+        "task_type": "yes_no",
+        "constraints": {
+          "volume": "medium",
+          "latency_budget_ms": null,
+          "cost_sensitivity": "medium",
+          "structured_output": false,
+          "reasoning_depth": "medium",
+          "quality_bar": 0.8
+        },
+        "suggestions": [
+          {
+            "role": "baseline",
+            "why": "The step looks like a structured rule or can be checked as one. Test code first: if it clears the bar, no model call is needed.",
+            "priors": {
+              "latency_ms": 2,
+              "cost_per_request": 0.0,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "policy-check:code-rule",
+              "catalog_id": "code-rule",
+              "class": "code",
+              "tier": "code",
+              "model": "mock-code",
+              "provider": "mock",
+              "family": "code",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 2,
+              "prior_cost_per_request": 0.0,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "yes_no returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases.",
+            "priors": {
+              "latency_ms": 296,
+              "cost_per_request": 1.65e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "policy-check:decision-a",
+              "catalog_id": "decision-a",
+              "class": "decision",
+              "tier": "decision",
+              "model": "mock-decision",
+              "provider": "mock",
+              "family": "decision",
+              "supports_decisions": true,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 296,
+              "prior_cost_per_request": 1.65e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 1.65e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "yes_no returns a label, rank, or probability. A decision model is worth testing because it answers that shape directly and is usually the low-latency option. Confirm calibration on your cases.",
+            "priors": {
+              "latency_ms": 310,
+              "cost_per_request": 2e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "policy-check:decision-b",
+              "catalog_id": "decision-b",
+              "class": "decision",
+              "tier": "decision",
+              "model": "mock-decision",
+              "provider": "mock",
+              "family": "decision",
+              "supports_decisions": true,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 310,
+              "prior_cost_per_request": 2e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 2e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Two small generative models with JSON mode check whether a cheap chat model matches decision-model quality on this step.",
+            "priors": {
+              "latency_ms": 700,
+              "cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "policy-check:small-a",
+              "catalog_id": "small-a",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 700,
+              "prior_cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Two small generative models with JSON mode check whether a cheap chat model matches decision-model quality on this step.",
+            "priors": {
+              "latency_ms": 420,
+              "cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "policy-check:small-b",
+              "catalog_id": "small-b",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small-weak",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 420,
+              "prior_cost_per_request": 5e-05,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 5e-05,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "challenger",
+            "why": "One mid model with JSON mode tests whether extra capacity buys accuracy the small models miss.",
+            "priors": {
+              "latency_ms": 1000,
+              "cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "policy-check:mid-a",
+              "catalog_id": "mid-a",
+              "class": "mid",
+              "tier": "mid",
+              "model": "mock-mid",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "json",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 1000,
+              "prior_cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0008,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "ceiling",
+            "why": "A frontier model is a ceiling check for this classification step, not the default pick. Use it to see how much quality is left on the table; do not adopt it unless cheaper candidates miss the bar.",
+            "priors": {
+              "latency_ms": 1500,
+              "cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "policy-check:frontier-a:low",
+              "catalog_id": "frontier-a",
+              "class": "frontier",
+              "tier": "frontier",
+              "model": "mock-frontier",
+              "provider": "mock",
+              "family": "anthropic",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": "low",
+              "temperature": 0.0,
+              "max_tokens": 1024,
+              "prior_latency_ms": 1500,
+              "prior_cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          }
+        ],
+        "priors_notice": "Catalog cost and latency are priors to be tested, not measurements. Re-run evals before treating a suggestion as a decision."
+      },
+      {
+        "task_id": "root-cause",
+        "task_type": "diagnosis",
+        "constraints": {
+          "volume": "medium",
+          "latency_budget_ms": null,
+          "cost_sensitivity": "medium",
+          "structured_output": false,
+          "reasoning_depth": "high",
+          "quality_bar": 0.8
+        },
+        "suggestions": [
+          {
+            "role": "baseline",
+            "why": "A small model is a cheap baseline. Hard mixed-signal reasoning often misses the bar here; that result is useful.",
+            "priors": {
+              "latency_ms": 700,
+              "cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "root-cause:small-a",
+              "catalog_id": "small-a",
+              "class": "small",
+              "tier": "small",
+              "model": "mock-small",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": null,
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 700,
+              "prior_cost_per_request": 0.0002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Mid reasoning model with effort=medium: first serious candidate for root-cause or multi-signal diagnosis.",
+            "priors": {
+              "latency_ms": 1000,
+              "cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "root-cause:mid-a:medium",
+              "catalog_id": "mid-a",
+              "class": "mid",
+              "tier": "mid",
+              "model": "mock-mid",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": "medium",
+              "temperature": 0.0,
+              "max_tokens": 512,
+              "prior_latency_ms": 1000,
+              "prior_cost_per_request": 0.0008,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0008,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Frontier reasoning models with effort medium and high. This step needs depth more than raw speed; measure whether the extra effort clears the bar.",
+            "priors": {
+              "latency_ms": 1500,
+              "cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "root-cause:frontier-a:medium",
+              "catalog_id": "frontier-a",
+              "class": "frontier",
+              "tier": "frontier",
+              "model": "mock-frontier",
+              "provider": "mock",
+              "family": "anthropic",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": "medium",
+              "temperature": 0.0,
+              "max_tokens": 1024,
+              "prior_latency_ms": 1500,
+              "prior_cost_per_request": 0.002,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.002,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          },
+          {
+            "role": "primary",
+            "why": "Frontier reasoning models with effort medium and high. This step needs depth more than raw speed; measure whether the extra effort clears the bar.",
+            "priors": {
+              "latency_ms": 1450,
+              "cost_per_request": 0.0018,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "label": "prior-not-measured",
+              "price_source": "catalog-prior"
+            },
+            "candidate": {
+              "id": "root-cause:frontier-b:high",
+              "catalog_id": "frontier-b",
+              "class": "frontier",
+              "tier": "frontier",
+              "model": "mock-frontier",
+              "provider": "mock",
+              "family": "openai",
+              "supports_decisions": false,
+              "decision_adapter": null,
+              "output_mode": "text",
+              "reasoning_effort": "high",
+              "temperature": 0.0,
+              "max_tokens": 1024,
+              "prior_latency_ms": 1450,
+              "prior_cost_per_request": 0.0018,
+              "input_cost_per_mtok": null,
+              "output_cost_per_mtok": null,
+              "cost_per_request": 0.0018,
+              "price_source": "catalog-prior",
+              "available": null
+            }
+          }
+        ],
+        "priors_notice": "Catalog cost and latency are priors to be tested, not measurements. Re-run evals before treating a suggestion as a decision."
+      }
+    ]
+  }
+}

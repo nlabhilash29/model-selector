@@ -1,0 +1,28 @@
+version: 1
+budget_usd: 5.0
+targets:
+  default:
+    accuracy: 0.80
+    latency_ms: 2000
+weights:
+  quality: 0.55
+  cost: 0.25
+  latency: 0.20
+repeats: 1
+early_prune: false
+confidence_threshold: 0.6
+synthetic_per_example: 0
+generator_family: openai
+judge_family: anthropic
+judge_model: anthropic/claude-haiku-4.5
+provider: mock
+reasoning_model: mock-frontier
+reasoning_provider: mock
+max_rounds: 3
+# Sample-run setting for this example only: accuracy first, latency soft and flagged.
+ranking:
+  priority: accuracy
+  limits:
+    accuracy: hard
+    cost: hard
+    latency: soft

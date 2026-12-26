@@ -1,0 +1,486 @@
+"""Markdown + static HTML reports."""
+
+from __future__ import annotations
+
+import html
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+def write_report(out_dir: Path, run: dict[str, Any], *, title: str = "model-selector report") -> dict[str, str]:
+    from model_selector.privacy import restrict_dir, restrict_file
+
+    restrict_dir(out_dir)
+    md = render_markdown(run, title=title)
+    page = render_html(run, title=title)
+    md_path = out_dir / "report.md"
+    html_path = out_dir / "report.html"
+    md_path.write_text(md, encoding="utf-8")
+    html_path.write_text(page, encoding="utf-8")
+    run_path = out_dir / "run.json"
+    run_path.write_text(json.dumps(_public_run(run), indent=2, default=str), encoding="utf-8")
+    restrict_file(md_path)
+    restrict_file(html_path)
+    restrict_file(run_path)
+    return {"markdown": str(md_path), "html": str(html_path)}
+
+
+def _target_header_md(run: dict[str, Any]) -> list[str]:
+    targets = run.get("targets") or {}
+    default = targets.get("default") or {}
+    steps = targets.get("steps") or {}
+    budget = run.get("test_budget_usd")
+    if budget is None:
+        budget = (run.get("budget") or {}).get("cap_usd")
+    per_run = run.get("per_run_cost_limit_usd")
+    lines = [
+        "## Targets and cost",
+        "",
+        f"- Test budget: ${float(budget):.4f}" if budget is not None else "- Test budget: not set",
+        (
+            f"- Production cost limit per agent run: ${float(per_run):.4f}"
+            if per_run is not None
+            else "- Production cost limit per agent run: none"
+        ),
+        (
+            f"- Global targets: accuracy {default.get('accuracy', 'not set')}, "
+            f"speed {default.get('latency_ms', 'not set')} ms"
+        ),
+    ]
+    if steps:
+        lines.append("- Per-step overrides:")
+        for step_id, row in steps.items():
+            lines.append(
+                f"  - {step_id}: accuracy {row.get('accuracy', default.get('accuracy'))}, "
+                f"speed {row.get('latency_ms', default.get('latency_ms'))} ms"
+            )
+    else:
+        lines.append("- Per-step overrides: none")
+    run_cost = run.get("run_cost") or {}
+    if run_cost.get("message"):
+        lines.append(f"- Agent-run cost: {run_cost.get('message')}")
+        if run_cost.get("fits") is False:
+            for option in run_cost.get("closest") or []:
+                lines.append(f"  - Closest combination: ${float(option.get('estimated_usd') or 0):.6f}")
+    lines.append("")
+    return lines
+
+
+def render_markdown(run: dict[str, Any], *, title: str) -> str:
+    lines = [
+        f"# {title}",
+        "",
+        f"Generated: {datetime.now(timezone.utc).isoformat()}",
+        "",
+    ]
+    lines += _target_header_md(run)
+    budget = run.get("budget") or {}
+    if budget:
+        lines += [
+            "## Budget",
+            "",
+            f"- Estimated: ${budget.get('estimated_usd', 0):.4f}",
+            f"- Raw estimate: ${budget.get('raw_estimated_usd', budget.get('estimated_usd', 0)):.4f}",
+            f"- Safety margin: {budget.get('safety_margin', 1):.2f} (${budget.get('margin_usd', 0):.4f})",
+            f"- Cap: ${budget.get('cap_usd', 0):.4f}",
+            f"- Spent: ${budget.get('spent_usd', 0):.4f}"
+            + (f" ({budget.get('cost_source')})" if budget.get("cost_source") else ""),
+            f"- Planned calls: {budget.get('n_calls', 0)}",
+            "",
+        ]
+    skipped = run.get("skipped_tasks") or []
+    if skipped:
+        lines += ["## Skipped steps", "", "These steps were removed from the test plan and were not run:", ""]
+        for task_id in skipped:
+            lines.append(f"- `{task_id}`")
+        lines.append("")
+    lines += ["## Results", ""]
+    ranking = run.get("ranking") or {}
+    if ranking:
+        lines.append(f"Chosen priority: {ranking.get('priority')}. Limits: {ranking.get('limits')}.")
+        lines.append("")
+    for task in run.get("decisions") or []:
+        evidence = task.get("evidence") or {}
+        lines.append(
+            f"- {task.get('task_id')}: accuracy target {evidence.get('quality_bar', task.get('accuracy_target', 'not set'))}, "
+            f"speed target {evidence.get('latency_budget_ms', task.get('max_latency_ms', 'not set'))} ms"
+        )
+    lines.append("")
+    if run.get("scenario_tables"):
+        lines += _scenario_tables(run.get("scenario_tables") or [])
+    else:
+        lines += _results_table(run.get("decisions") or [])
+    lines += ["## Decisions", ""]
+    for task in run.get("decisions") or []:
+        pick = task.get("pick") or {}
+        fallback = task.get("fallback") or {}
+        evidence = task.get("evidence") or {}
+        lines += [
+            f"### {task.get('task_id')} ({task.get('task_type')})",
+            "",
+        ]
+        evidence_targets = task.get("evidence") or {}
+        lines += [
+            f"- Accuracy target: {evidence_targets.get('quality_bar', task.get('accuracy_target', 'not set'))}",
+            f"- Speed target: {evidence_targets.get('latency_budget_ms', task.get('max_latency_ms', 'not set'))} ms",
+            "",
+        ]
+        if task.get("message") == "No model meets the target yet" or not pick.get("model"):
+            closest = task.get("closest") or (task.get("evidence") or {}).get("closest") or {}
+            lines += [
+                "- **Pick:** No model meets the target yet",
+                f"- **Closest option:** `{closest.get('model')}` "
+                f"(quality {closest.get('quality')}, cost ${closest.get('cost_usd')}, "
+                f"p95 {closest.get('latency_p95_ms')} ms)",
+                "- **Human review:** this step is flagged. The accuracy target and the cost limit were not relaxed. A slower model can still be recommended, and the report says when it is over the speed limit.",
+            ]
+        else:
+            lines += [
+                f"- **Pick:** `{pick.get('model')}` (tier `{pick.get('tier')}`, candidate `{pick.get('candidate_id')}`)",
+                f"- **Fallback:** `{fallback.get('model')}` when `{json.dumps(fallback.get('when'))}`",
+                f"- **Handover to human:** {'yes' if task.get('handover_to_human') else 'no'}",
+            ]
+        lines += [
+            f"- **Why:** {task.get('why')}",
+        ]
+        pick_reasons = _pick_reasons(task, pick)
+        for reason in pick_reasons:
+            lines.append(f"- **Suggested because:** {reason}")
+        lines += [
+            f"- **Quality:** {evidence.get('pick_quality')}",
+            f"- **Cost:** ${evidence.get('pick_cost_usd')}",
+            f"- **Latency:** p50 {evidence.get('pick_latency_p50_ms')} ms, p95 {evidence.get('pick_latency_p95_ms')} ms",
+        ]
+        if evidence.get("below_bar") and not task.get("needs_human"):
+            lines.append("- **Below bar:** no candidate cleared the quality bar; this is the best measured quality.")
+        if evidence.get("pick_error_rate") is not None:
+            lines.append(f"- **Pick error rate:** {evidence.get('pick_error_rate')}")
+        if task.get("synthetic_only"):
+            lines.append("- **Honesty:** scores rest only on synthetic or example data.")
+        if evidence.get("constant_expected"):
+            lines.append("- **Honesty:** " + str(evidence.get("score_note") or "Every case has the same expected answer. The score may not reflect model quality."))
+        if task.get("code_recommended"):
+            lines.append("- **Code:** this step is a candidate for a deterministic rule.")
+        lines += ["", "```yaml", (task.get("config_snippet") or "").rstrip(), "```", ""]
+        metrics = evidence.get("metrics") or {}
+        if metrics.get("threshold_sweep"):
+            lines += ["Threshold sweep:", "", "| threshold | coverage | accuracy when kept | fallback rate |", "| --- | --- | --- | --- |"]
+            for row in metrics["threshold_sweep"]:
+                lines.append(
+                    f"| {row['threshold']} | {row['coverage']} | {row['accuracy_when_kept']} | {row['fallback_rate']} |"
+                )
+            lines.append("")
+        if metrics.get("brier") is not None:
+            lines.append(f"Calibration: Brier {metrics.get('brier')}, ECE {metrics.get('ece')}")
+            lines.append("")
+        cands = evidence.get("candidates") or []
+        if cands:
+            lines += [
+                "| candidate | quality | pass^k | error rate | errors | cost | p50 ms | p95 ms | clears bar | pruned |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
+            for c in cands:
+                lines.append(
+                    f"| {c.get('candidate_id')} | {c.get('quality')} | {c.get('pass_hat_k')} | "
+                    f"{c.get('error_rate', (c.get('metrics') or {}).get('error_rate', 0))} | "
+                    f"{c.get('n_errors', (c.get('metrics') or {}).get('n_errors', 0))} | "
+                    f"{c.get('cost_usd')} | {c.get('latency_p50_ms')} | {c.get('latency_p95_ms')} | "
+                    f"{c.get('clears_bar')} | {c.get('pruned')} |"
+                )
+            lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+_PLAIN_NAMES = {
+    "openai/gpt-4o-mini": "GPT-4o mini",
+    "openai/gpt-4o": "GPT-4o",
+    "openai/gpt-4.1": "GPT-4.1",
+    "anthropic/claude-haiku-4.5": "Claude Haiku 4.5",
+    "anthropic/claude-sonnet-4.6": "Claude Sonnet 4.6",
+    "liquid/d1.3": "Liquid D1.3",
+    "mock-code": "Simple rules (no AI)",
+    "code": "Simple rules (no AI)",
+    "mock-small": "Mock small model",
+    "mock-decision": "Mock decision model",
+    "mock-frontier": "Mock frontier model",
+}
+
+
+def plain_model_name(model: Any, tier: Any = None) -> str:
+    if tier == "code" or str(model or "") in {"code", "mock-code"}:
+        return "Simple rules (no AI)"
+    text = str(model or "").strip()
+    if not text:
+        return "None"
+    return _PLAIN_NAMES.get(text, text.split("/")[-1].replace("-", " "))
+
+
+def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
+    lines: list[str] = []
+    for table in tables:
+        lines += [
+            f"### {table.get('scenario_type')}",
+            "",
+            f"Request under test: \"{table.get('request')}\"",
+            "",
+            "| Step | Models suggested and tested | Primary model | Reason | Secondary model | Reason |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for row in table.get("steps") or []:
+            decision = dict(row.get("decision") or {})
+            if row.get("handling") == "code":
+                decision = {
+                    "task_id": row.get("step"),
+                    "pick": {"tier": "code", "model": "code"},
+                    "code_recommended": True,
+                    "evidence": {},
+                    "why": "This step follows a fixed rule, so no model is needed.",
+                }
+            elif not decision:
+                decision = {
+                    "task_id": row.get("task_id") or row.get("step"),
+                    "pick": {},
+                    "evidence": {},
+                    "why": "No measured decision was recorded for this step.",
+                }
+            else:
+                decision["task_id"] = row.get("step")
+            rendered = _results_table([decision])
+            lines.append(rendered[2])
+        lines.append("")
+    return lines
+
+
+def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "| Step | Models suggested and tested | Primary model | Reason | Secondary model | Reason |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for task in decisions:
+        pick = task.get("pick") or {}
+        fallback = task.get("fallback") or {}
+        evidence = task.get("evidence") or {}
+        tested = []
+        for row in evidence.get("candidates") or []:
+            model = row.get("model") or row.get("candidate_id")
+            score = row.get("quality")
+            label = plain_model_name(model, row.get("tier"))
+            tested.append(f"{label} ({score})" if score is not None else label)
+        code_step = pick.get("tier") == "code" or task.get("code_recommended")
+        if code_step:
+            primary = "Simple rules (no AI)"
+            reason = "This step follows a fixed rule, so no model is needed."
+            secondary = "None"
+            secondary_reason = "There is no model decision at this step."
+        elif not pick.get("model"):
+            closest = evidence.get("closest") or task.get("closest") or {}
+            closest_name = plain_model_name(closest.get("model") or closest.get("candidate_id"))
+            primary = "No model meets the target yet"
+            reason = f"Closest is {closest_name}" + (
+                f" ({closest.get('quality')})." if closest.get("quality") is not None else "."
+            )
+            secondary = closest_name
+            secondary_reason = "This is the closest result, and it is below the accuracy target."
+        else:
+            primary = plain_model_name(pick.get("model"), pick.get("tier"))
+            reason = str(task.get("why") or "It met the accuracy target.")
+            if evidence.get("slower_than_limit") and "slower than" not in reason:
+                limit = evidence.get("latency_budget_ms") or task.get("max_latency_ms")
+                reason += f" It is slower than the {limit} ms limit."
+            secondary = plain_model_name(fallback.get("model"), fallback.get("tier")) if fallback.get("model") else "None"
+            secondary_reason = "Use this model if the primary model is unavailable." if fallback.get("model") else "No secondary model was measured."
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    str(task.get("task_id") or ""),
+                    ", ".join(tested) or "None",
+                    primary,
+                    reason.replace("|", "/"),
+                    secondary,
+                    secondary_reason.replace("|", "/"),
+                ]
+            )
+            + " |"
+        )
+    lines.append("")
+    return lines
+
+
+def _html_results(decisions: list[dict[str, Any]]) -> str:
+    targets = []
+    for task in decisions:
+        evidence = task.get("evidence") or {}
+        targets.append(
+            "<li>"
+            + html.escape(str(task.get("task_id")))
+            + ": accuracy target "
+            + html.escape(str(evidence.get("quality_bar", task.get("accuracy_target", "not set"))))
+            + ", speed target "
+            + html.escape(str(evidence.get("latency_budget_ms", task.get("max_latency_ms", "not set"))))
+            + " ms</li>"
+        )
+    rows = []
+    for line in _results_table(decisions)[2:-1]:
+        cells = [html.escape(cell.strip()) for cell in line.strip("|").split("|")]
+        rows.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
+    return (
+        "<h2>Results</h2><ul>"
+        + "".join(targets)
+        + "</ul><table><thead><tr>"
+        + "<th>Step</th><th>Models suggested and tested</th><th>Primary model</th><th>Reason</th>"
+        + "<th>Secondary model</th><th>Reason</th></tr></thead><tbody>"
+        + "".join(rows)
+        + "</tbody></table>"
+    )
+
+
+def render_html(run: dict[str, Any], *, title: str) -> str:
+    header = "".join(f"<p>{html.escape(line)}</p>" for line in _target_header_md(run) if line and not line.startswith("#"))
+    cards = []
+    for task in run.get("decisions") or []:
+        pick = task.get("pick") or {}
+        fallback = task.get("fallback") or {}
+        evidence = task.get("evidence") or {}
+        flags = []
+        if task.get("synthetic_only"):
+            flags.append('<span class="flag">synthetic-only scores</span>')
+        if task.get("code_recommended"):
+            flags.append('<span class="flag code">consider code</span>')
+        rows = []
+        for c in evidence.get("candidates") or []:
+            cls = "win" if c.get("candidate_id") == pick.get("candidate_id") else ""
+            rows.append(
+                "<tr class='{cls}'><td>{cid}</td><td>{q}</td><td>{pk}</td><td>{er}</td><td>{cost}</td>"
+                "<td>{p50}</td><td>{p95}</td><td>{bar}</td><td>{pr}</td></tr>".format(
+                    cls=cls,
+                    cid=html.escape(str(c.get("candidate_id"))),
+                    q=c.get("quality"),
+                    pk=c.get("pass_hat_k"),
+                    er=c.get("error_rate", (c.get("metrics") or {}).get("error_rate", 0)),
+                    cost=c.get("cost_usd"),
+                    p50=c.get("latency_p50_ms"),
+                    p95=c.get("latency_p95_ms"),
+                    bar=c.get("clears_bar"),
+                    pr=c.get("pruned"),
+                )
+            )
+        sweep = ""
+        metrics = evidence.get("metrics") or {}
+        if metrics.get("threshold_sweep"):
+            sweep_rows = "".join(
+                f"<tr><td>{r['threshold']}</td><td>{r['coverage']}</td>"
+                f"<td>{r['accuracy_when_kept']}</td><td>{r['fallback_rate']}</td></tr>"
+                for r in metrics["threshold_sweep"]
+            )
+            sweep = (
+                "<h4>Confidence fallback sweep</h4>"
+                "<table><thead><tr><th>threshold</th><th>coverage</th>"
+                "<th>accuracy when kept</th><th>fallback rate</th></tr></thead>"
+                f"<tbody>{sweep_rows}</tbody></table>"
+            )
+        cards.append(
+            f"""
+<section class="card">
+  <h2>{html.escape(str(task.get('task_id')))} <small>{html.escape(str(task.get('task_type')))}</small></h2>
+  <p class="pick">{(
+      "No model meets the target yet"
+      if task.get("needs_human") and not pick.get("model")
+      else f"Pick <code>{html.escape(str(pick.get('model')))}</code> <span class='tier'>{html.escape(str(pick.get('tier')))}</span>"
+  )}</p>
+  {("<p>Closest option: <code>" + html.escape(str((task.get("closest") or {}).get("model"))) + "</code>. Flagged for a human. Targets were not relaxed.</p>") if task.get("needs_human") and not pick.get("model") else ""}
+  <p>Fallback: <code>{html.escape(str(fallback.get('model') or ''))}</code></p>
+  <p>Handover to human: {'yes' if task.get('handover_to_human') else 'no'}</p>
+  <p class="why">{html.escape(str(task.get('why') or ''))}</p>
+  {''.join(f"<p class='why'>Suggested because: {html.escape(str(reason))}</p>" for reason in _pick_reasons(task, pick))}
+  <p>Quality {evidence.get('pick_quality')} · cost ${evidence.get('pick_cost_usd')} ·
+     p50 {evidence.get('pick_latency_p50_ms')} ms · p95 {evidence.get('pick_latency_p95_ms')} ms</p>
+  <p>{' '.join(flags)}</p>
+  <table>
+    <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
+    <tbody>{''.join(rows)}</tbody>
+  </table>
+  {sweep}
+  <pre>{html.escape(task.get('config_snippet') or '')}</pre>
+</section>
+"""
+        )
+    budget = run.get("budget") or {}
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>{html.escape(title)}</title>
+  <style>
+    :root {{ font-family: "IBM Plex Sans", "Segoe UI", sans-serif; color: #1b1f24; background: #f4f1ea; }}
+    body {{ margin: 0 auto; max-width: 980px; padding: 32px 20px 64px; }}
+    h1 {{ font-weight: 650; letter-spacing: -0.02em; }}
+    .meta {{ color: #5c6570; }}
+    .card {{ background: #fff; border: 1px solid #e2ddd2; border-radius: 12px; padding: 20px 22px; margin: 18px 0; }}
+    .pick {{ font-size: 1.15rem; }}
+    .tier {{ background: #1f4d3a; color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 0.8rem; }}
+    .flag {{ background: #f3e0b5; border-radius: 6px; padding: 2px 8px; margin-right: 6px; font-size: 0.85rem; }}
+    .flag.code {{ background: #d7e6f5; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 0.92rem; }}
+    th, td {{ text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }}
+    tr.win {{ background: #eef6f0; font-weight: 600; }}
+    pre {{ background: #1b1f24; color: #f4f1ea; padding: 12px; border-radius: 8px; overflow: auto; }}
+    code {{ font-family: "IBM Plex Mono", ui-monospace, monospace; }}
+  </style>
+</head>
+<body>
+  <h1>{html.escape(title)}</h1>
+  <p class="meta">Budget estimate ${budget.get('estimated_usd', 0)} (raw ${budget.get('raw_estimated_usd', budget.get('estimated_usd', 0))}, margin {budget.get('safety_margin', 1)}) · cap ${budget.get('cap_usd', 0)} · spent ${budget.get('spent_usd', 0)}</p>
+  {header}
+  {_html_results(run.get("decisions") or [])}
+  {''.join(cards)}
+</body>
+</html>
+"""
+
+
+def _pick_reasons(task: dict[str, Any], pick: dict[str, Any]) -> list[str]:
+    reasons = list(task.get("suggestion_why") or (task.get("evidence") or {}).get("suggestion_why") or [])
+    model = str(pick.get("model") or "")
+    cand_id = str(pick.get("candidate_id") or "")
+    matched = []
+    for reason in reasons:
+        head = str(reason).split(":", 1)[0].strip()
+        if head in {model, cand_id} or (model and model in str(reason)) or (cand_id and cand_id in str(reason)):
+            matched.append(reason)
+    if matched:
+        return matched[:1]
+    return reasons[:1] if len(reasons) == 1 else []
+
+
+def _clean(run: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in run.items() if k not in {"decision_objects", "result_objects"}}
+
+
+def _public_run(run: dict[str, Any]) -> dict[str, Any]:
+    """Reports keep aggregate metrics only. Case text is not written."""
+    cleaned = _clean(run)
+    results = []
+    for row in cleaned.get("results") or []:
+        results.append({k: v for k, v in row.items() if k != "outputs"})
+    cleaned["results"] = results
+    decisions = []
+    for task in cleaned.get("decisions") or []:
+        evidence = dict(task.get("evidence") or {})
+        cands = []
+        for cand in evidence.get("candidates") or []:
+            cands.append({k: v for k, v in cand.items() if k != "outputs"})
+        evidence["candidates"] = cands
+        sites = []
+        for site in evidence.get("call_sites") or []:
+            if isinstance(site, dict):
+                sites.append({k: v for k, v in site.items() if k not in {"prompt", "snippet"}})
+        if sites:
+            evidence["call_sites"] = sites
+        task = dict(task)
+        task["evidence"] = evidence
+        decisions.append(task)
+    cleaned["decisions"] = decisions
+    return cleaned

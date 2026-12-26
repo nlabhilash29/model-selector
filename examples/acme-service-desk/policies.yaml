@@ -1,0 +1,100 @@
+compiled:
+  - id: figma-admin-employee-design
+    version: "4"
+    scope: workspace
+    when: {app_name: Figma, employment: employee, department: Design, text_any: [admin]}
+    outcome: allow
+    why: Design employees may receive Figma admin when a seat is free.
+  - id: figma-admin-contractor-block
+    version: "4"
+    scope: workspace
+    when: {app_name: Figma, employment: contractor, text_any: [admin]}
+    outcome: block
+    alternative: Offer Figma editor access instead
+    why: Contractors cannot receive Figma admin.
+  - id: tableau-finance-account
+    version: "2"
+    scope: account
+    when: {app_name: Tableau Creator, account: acct-finance}
+    outcome: allow
+    why: Finance account rules allow Tableau Creator for Finance staff.
+  - id: tableau-contractor-block
+    version: "2"
+    scope: workspace
+    when: {app_name: Tableau Creator, employment: contractor}
+    outcome: block
+    alternative: Tableau viewer
+    why: Contractors cannot receive Tableau Creator.
+  - id: claude-no-seat
+    version: "1"
+    scope: workspace
+    when: {app_name: Claude Premium, seats_free: 0}
+    outcome: limit
+    alternative: Join the wait list
+    why: No Claude Premium seats remain.
+  - id: shared-mailbox-r3
+    version: "1"
+    scope: workspace
+    when: {text_any: [shared mailbox]}
+    outcome: needs_approval
+    why: Shared mailbox access is privileged and waits for a person.
+  - id: figma-viewer-employee
+    version: "1"
+    scope: workspace
+    when: {app_name: Figma, employment: employee, text_any: [viewer, Figma access, Figma viewer]}
+    outcome: allow
+    why: Employees may receive Figma viewer access.
+  - id: figma-licence-employee
+    version: "1"
+    scope: workspace
+    when: {app_name: Figma, employment: employee, text_any: [licence, license]}
+    outcome: allow
+    why: Employees may receive a free Figma seat.
+  - id: visio-employee
+    version: "1"
+    scope: workspace
+    when: {app_name: Visio Plan, employment: employee}
+    outcome: allow
+    why: Employees may receive Visio Plan.
+  - id: secure-client-employee
+    version: "1"
+    scope: workspace
+    when: {app_name: Secure Client, employment: [employee, contractor]}
+    outcome: allow
+    why: Secure Client may be installed on a compliant device.
+  - id: password-reset-allow
+    version: "1"
+    scope: workspace
+    when: {text_any: [reset my password, password reset]}
+    outcome: allow
+    why: A verified employee may reset their own password.
+  - id: joiner-allow
+    version: "1"
+    scope: workspace
+    when: {text_any: [Joiner event, joiner]}
+    outcome: allow
+    why: A joiner event may provision baseline department access.
+  - id: incident-remediate
+    version: "1"
+    scope: workspace
+    when: {text_any: [slow, drops, wifi, wi-fi, vpn, boot, compliance, email, laptop, kiosk]}
+    outcome: allow
+    why: Read-only diagnosis and a reversible fix are allowed on the requester's own device.
+  - id: payroll-live
+    version: "1"
+    scope: workspace
+    when: {text_any: [Payroll is down, payroll down]}
+    outcome: needs_approval
+    why: Payroll is a live system. A person approves before any write.
+
+fuzzy:
+  - id: temporary-admin-cover
+    version: "1"
+    scope: workspace
+    when: {text_any: [while the usual owner is out, temporary admin, covering]}
+    question: Is temporary Figma admin allowed while the usual owner is out?
+  - id: confidential-tableau-design
+    version: "1"
+    scope: workspace
+    when: {app_name: Tableau Creator, department: Design}
+    question: May a Design employee receive Tableau Creator given confidential finance data?

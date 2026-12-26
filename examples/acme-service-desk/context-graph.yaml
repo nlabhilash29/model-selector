@@ -1,0 +1,58 @@
+# Synthetic Acme context graph. No real people or customer names.
+persons:
+  - {id: p-jordan-hale, name: Jordan Hale, aliases: [J. Hale], employment: employee, role: designer, department: Design, site: hq, account: acct-design, email: jordan.hale@examplecorp.com}
+  - {id: p-jordan-hall, name: Jordan Hall, aliases: [J. Hall], employment: employee, role: analyst, department: Finance, site: hq, account: acct-finance, email: jordan.hall@examplecorp.com}
+  - {id: p-riley-chen, name: Riley Chen, aliases: [R. Chen], employment: employee, role: engineer, department: Engineering, site: hq, account: acct-eng, email: riley.chen@examplecorp.com}
+  - {id: p-riley-cheng, name: Riley Cheng, aliases: [R. Cheng], employment: contractor, role: designer, department: Design, site: remote, account: acct-design, email: riley.cheng@examplecorp.com}
+  - {id: p-samira-patel, name: Samira Patel, aliases: [S. Patel], employment: employee, role: lead, department: Design, site: hq, account: acct-design, email: samira.patel@examplecorp.com}
+  - {id: p-alex-kim, name: Alex Kim, aliases: [A. Kim], employment: contractor, role: designer, department: Design, site: remote, account: acct-design, email: alex.kim@examplecorp.com}
+  - {id: p-morgan-blake, name: Morgan Blake, aliases: [M. Blake], employment: employee, role: admin, department: IT, site: hq, account: acct-it, email: morgan.blake@examplecorp.com}
+  - {id: p-casey-nguyen, name: Casey Nguyen, aliases: [C. Nguyen], employment: employee, role: partner, department: HR, site: hq, account: acct-hr, email: casey.nguyen@examplecorp.com}
+  - {id: p-new-joiner, name: Quinn Adler, aliases: [Q. Adler], employment: employee, role: designer, department: Design, site: hq, account: acct-design, email: quinn.adler@examplecorp.com}
+
+devices:
+  - {id: d-hale-laptop, name: Hale Laptop, hostname: ACME-HAL-01, owner: p-jordan-hale, intune_compliant: true, os: Windows}
+  - {id: d-hall-laptop, name: Hall Laptop, hostname: ACME-HAL-02, owner: p-jordan-hall, intune_compliant: true, os: Windows}
+  - {id: d-chen-laptop, name: Chen Laptop, hostname: ACME-CHE-01, owner: p-riley-chen, intune_compliant: true, os: macOS}
+  - {id: d-cheng-laptop, name: Cheng Laptop, hostname: ACME-CHG-01, owner: p-riley-cheng, intune_compliant: false, os: Windows}
+  - {id: d-patel-laptop, name: Patel Laptop, hostname: ACME-PAT-01, owner: p-samira-patel, intune_compliant: true, os: macOS}
+  - {id: d-kim-laptop, name: Kim Laptop, hostname: ACME-KIM-01, owner: p-alex-kim, intune_compliant: true, os: Windows}
+  - {id: d-kiosk, name: Lobby Kiosk, hostname: ACME-KIOSK-1, owner: p-morgan-blake, intune_compliant: true, os: Windows}
+
+applications:
+  - {id: app-figma, name: Figma, aliases: [design app], seats_free: 2, version: "124.4", groups: [g-figma-users, g-figma-editors, g-figma-admins, g-design-figma-admins], confidential: false}
+  - {id: app-tableau, name: Tableau Creator, aliases: [Tableau], seats_free: 1, version: "2024.3", groups: [g-tableau-creators, g-tableau-viewers], confidential: true}
+  - {id: app-visio, name: Visio Plan, aliases: [Visio], seats_free: 4, version: "2408", groups: [g-visio-users], confidential: false}
+  - {id: app-claude, name: Claude Premium, aliases: [Claude], seats_free: 0, version: "1.0", groups: [g-claude-premium], confidential: false}
+  - {id: app-secure, name: Secure Client, aliases: [AnyConnect VPN, VPN client], seats_free: 99, version: "5.1", groups: [g-vpn-users], confidential: false}
+  - {id: app-okta, name: Okta, aliases: [IdP], seats_free: 99, version: "prod", groups: [], confidential: false}
+
+groups:
+  - {id: g-figma-users, name: Figma Users, app: app-figma, grants: viewer}
+  - {id: g-figma-editors, name: Figma Editors, app: app-figma, grants: editor}
+  - {id: g-figma-admins, name: Figma Admins, app: app-figma, grants: admin}
+  - {id: g-design-figma-admins, name: Design Figma Admins, app: app-figma, grants: admin}
+  - {id: g-tableau-creators, name: Tableau Creators, app: app-tableau, grants: creator}
+  - {id: g-tableau-viewers, name: Tableau Viewers, app: app-tableau, grants: viewer}
+  - {id: g-visio-users, name: Visio Users, app: app-visio, grants: user}
+  - {id: g-claude-premium, name: Claude Premium Seats, app: app-claude, grants: premium}
+  - {id: g-vpn-users, name: VPN Users, app: app-secure, grants: vpn}
+  - {id: g-design, name: Design, app: null, grants: department}
+  - {id: g-finance, name: Finance, app: null, grants: department}
+
+sites:
+  - {id: hq, name: HQ Campus, network: corp-wifi}
+  - {id: remote, name: Remote, network: home-vpn}
+  - {id: lab, name: Design Lab, network: lab-wifi}
+
+services:
+  - {id: svc-payroll, name: Payroll, live: true}
+  - {id: svc-email, name: Email, live: true}
+  - {id: svc-vpn, name: VPN, live: true}
+
+accounts:
+  - {id: acct-design, name: Design workspace, owner: Software Asset Management}
+  - {id: acct-finance, name: Finance workspace, owner: Finance}
+  - {id: acct-eng, name: Engineering workspace, owner: Engineering}
+  - {id: acct-it, name: IT workspace, owner: IT}
+  - {id: acct-hr, name: HR workspace, owner: HR}

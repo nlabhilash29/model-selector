@@ -1,0 +1,13 @@
+{
+  "service_name": "acme-helpdesk",
+  "default_requester_id": "emp-1001",
+  "default_channel": "cli",
+  "trace_dir": "logs",
+  "graph_path": "data/context_graph.json",
+  "playbooks_path": "data/playbooks.json",
+  "policy_path": "data/policy.json",
+  "knowledge_path": "data/knowledge.json",
+  "error_catalog_path": "data/error_catalog.json",
+  "prompts_dir": "prompts",
+  "models_path": "config/models.json"
+}

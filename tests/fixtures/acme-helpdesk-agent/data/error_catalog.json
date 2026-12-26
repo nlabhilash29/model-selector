@@ -1,0 +1,13 @@
+{
+  "codes": {
+    "SEAT_EXHAUSTED": { "category": "capacity", "retryable": false, "action": "open_license_request" },
+    "USER_NOT_FOUND": { "category": "identity", "retryable": false, "action": "handover" },
+    "GROUP_NOT_FOUND": { "category": "identity", "retryable": false, "action": "handover" },
+    "DEVICE_NONCOMPLIANT": { "category": "endpoint", "retryable": false, "action": "block" },
+    "RATE_LIMITED": { "category": "transient", "retryable": true, "action": "retry" },
+    "UPSTREAM_TIMEOUT": { "category": "transient", "retryable": true, "action": "retry" },
+    "VPN_GATEWAY_DOWN": { "category": "network", "retryable": true, "action": "reroute" },
+    "MAILBOX_QUOTA": { "category": "collaboration", "retryable": false, "action": "archive" }
+  },
+  "categories": ["capacity", "identity", "endpoint", "transient", "network", "collaboration", "unknown"]
+}

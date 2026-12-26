@@ -1,0 +1,1504 @@
+version: 1
+kind: model-decisions
+generated_at: '2026-12-26T08:35:22.274390+00:00'
+weights:
+  quality: 0.55
+  cost: 0.25
+  latency: 0.2
+quality_bar: 0.8
+tasks:
+- task_id: gateway-classify
+  task_type: pick_one
+  pick:
+    candidate_id: gateway-classify:decision-a
+    tier: decision
+    model: mock-decision
+    provider: mock
+    temperature: 0.0
+    max_tokens: 512
+    reasoning_effort: null
+    output_mode: json
+    prompt_variant: default
+    provider_pin: null
+  fallback:
+    tier: frontier
+    model: mock-frontier
+    candidate_id: gateway-classify:frontier-a:low
+    when:
+      confidence_below: 0.6
+    confidence_threshold: 0.6
+  why: gateway-classify:decision-a scored quality 1.00 against bar 0.85; cost $0.0002;
+    latency p50 303 ms / p95 337 ms; pass^k 1.00; clears the quality bar; scores rest
+    only on synthetic or example data; fallback candidate gateway-classify:decision-b
+    quality 1.00; route to fallback when confidence < 0.6.
+  evidence:
+    quality_bar: 0.85
+    weights:
+      quality: 0.55
+      cost: 0.25
+      latency: 0.2
+    candidates:
+    - candidate_id: gateway-classify:code-rule
+      task_id: gateway-classify
+      quality: 0.5
+      pass_hat_k: 0.0
+      cost_usd: 0.0
+      latency_p50_ms: 1.0
+      latency_p95_ms: 1.0
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        running_quality: 0.5
+        n_errors: 0
+        error_rate: 0.0
+      pruned: true
+      prune_reason: quality 0.50 after 4 cases is well below bar 0.85
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: gateway-classify:decision-a
+      task_id: gateway-classify
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.000198
+      latency_p50_ms: 303.1
+      latency_p95_ms: 337.0
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.7
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.8
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.9
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: gateway-classify:decision-b
+      task_id: gateway-classify
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.00024
+      latency_p50_ms: 303.1
+      latency_p95_ms: 337.0
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.7
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.8
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.9
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: gateway-classify:small-a
+      task_id: gateway-classify
+      quality: 0.5
+      pass_hat_k: 0.0
+      cost_usd: 0.0012
+      latency_p50_ms: 772.2
+      latency_p95_ms: 846.1
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        running_quality: 0.5
+        n_errors: 0
+        error_rate: 0.0
+      pruned: true
+      prune_reason: quality 0.50 after 2 cases is well below bar 0.85
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: gateway-classify:small-b
+      task_id: gateway-classify
+      quality: 0.75
+      pass_hat_k: 0.75
+      cost_usd: 0.0006
+      latency_p50_ms: 417.1
+      latency_p95_ms: 472.6
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 0.75
+        pass_hat_k: 0.75
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 0.75
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.7
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.8
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.9
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: gateway-classify:mid-a
+      task_id: gateway-classify
+      quality: 0.5
+      pass_hat_k: 0.0
+      cost_usd: 0.0048
+      latency_p50_ms: 772.2
+      latency_p95_ms: 846.1
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        running_quality: 0.5
+        n_errors: 0
+        error_rate: 0.0
+      pruned: true
+      prune_reason: quality 0.50 after 2 cases is well below bar 0.85
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: gateway-classify:frontier-a:low
+      task_id: gateway-classify
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.024
+      latency_p50_ms: 1479.4
+      latency_p95_ms: 1621.0
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.7
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.8
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.9
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    pick_quality: 1.0
+    pick_cost_usd: 0.000198
+    pick_latency_p50_ms: 303.1
+    pick_latency_p95_ms: 337.0
+    call_sites: []
+    metrics:
+      mean_score: 1.0
+      pass_hat_k: 1.0
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+      threshold_sweep:
+      - threshold: 0.5
+        coverage: 1.0
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.0
+      - threshold: 0.6
+        coverage: 1.0
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.0
+      - threshold: 0.7
+        coverage: 1.0
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.0
+      - threshold: 0.8
+        coverage: 1.0
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.0
+      - threshold: 0.9
+        coverage: 1.0
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.0
+    below_bar: false
+    pick_error_rate: 0.0
+    pick_invalid: false
+    suggestion_why:
+    - 'mock-decision: pick_one returns a label, rank, or probability. A decision model
+      is worth testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.'
+  config_snippet: '# task: gateway-classify
+
+    model: mock-decision
+
+    tier: decision
+
+    temperature: 0.0
+
+    max_tokens: 512
+
+    output_mode: json
+
+    fallback: mock-frontier
+
+    confidence_threshold: 0.6
+
+    '
+  synthetic_only: true
+  code_recommended: false
+  suggestion_why:
+  - 'mock-decision: pick_one returns a label, rank, or probability. A decision model
+    is worth testing because it answers that shape directly and is usually the low-latency
+    option. Confirm calibration on your cases.'
+- task_id: policy-check
+  task_type: yes_no
+  pick:
+    candidate_id: policy-check:decision-a
+    tier: decision
+    model: mock-decision
+    provider: mock
+    temperature: 0.0
+    max_tokens: 512
+    reasoning_effort: null
+    output_mode: json
+    prompt_variant: default
+    provider_pin: null
+  fallback:
+    tier: frontier
+    model: mock-frontier
+    candidate_id: policy-check:frontier-a:low
+    when:
+      confidence_below: 0.6
+    confidence_threshold: 0.6
+  why: policy-check:decision-a scored quality 1.00 against bar 0.85; cost $0.0002;
+    latency p50 283 ms / p95 329 ms; pass^k 1.00; clears the quality bar; scores rest
+    only on synthetic or example data; fallback candidate policy-check:decision-b
+    quality 1.00; route to fallback when confidence < 0.6.
+  evidence:
+    quality_bar: 0.85
+    weights:
+      quality: 0.55
+      cost: 0.25
+      latency: 0.2
+    candidates:
+    - candidate_id: policy-check:code-rule
+      task_id: policy-check
+      quality: 0.75
+      pass_hat_k: 0.75
+      cost_usd: 0.0
+      latency_p50_ms: 1.0
+      latency_p95_ms: 1.0
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 0.75
+        pass_hat_k: 0.75
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 0.75
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.7
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.8
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.9
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        brier: 0.1188
+        ece: 0.255
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: policy-check:decision-a
+      task_id: policy-check
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.000198
+      latency_p50_ms: 283.1
+      latency_p95_ms: 329.1
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.7
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.8
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.9
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        brier: 0.1202
+        ece: 0.29
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: policy-check:decision-b
+      task_id: policy-check
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.00024
+      latency_p50_ms: 283.1
+      latency_p95_ms: 329.1
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.7
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.8
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.9
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        brier: 0.1202
+        ece: 0.29
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: policy-check:small-a
+      task_id: policy-check
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.0024
+      latency_p50_ms: 831.5
+      latency_p95_ms: 902.6
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.7
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.8
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.9
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        brier: 0.1189
+        ece: 0.2825
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: policy-check:small-b
+      task_id: policy-check
+      quality: 0.5
+      pass_hat_k: 0.0
+      cost_usd: 0.0003
+      latency_p50_ms: 444.4
+      latency_p95_ms: 453.0
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        running_quality: 0.5
+        n_errors: 0
+        error_rate: 0.0
+      pruned: true
+      prune_reason: quality 0.50 after 2 cases is well below bar 0.85
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: policy-check:mid-a
+      task_id: policy-check
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.0096
+      latency_p50_ms: 831.5
+      latency_p95_ms: 902.6
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.7
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.8
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        - threshold: 0.9
+          coverage: 0.5
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.5
+        brier: 0.1189
+        ece: 0.2825
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: policy-check:frontier-a:low
+      task_id: policy-check
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.024
+      latency_p50_ms: 1552.9
+      latency_p95_ms: 1708.9
+      n_cases: 4
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        threshold_sweep:
+        - threshold: 0.5
+          coverage: 1.0
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.0
+        - threshold: 0.6
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.7
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.8
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        - threshold: 0.9
+          coverage: 0.75
+          accuracy_when_kept: 1.0
+          fallback_rate: 0.25
+        brier: 0.0638
+        ece: 0.1875
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+    pick_quality: 1.0
+    pick_cost_usd: 0.000198
+    pick_latency_p50_ms: 283.1
+    pick_latency_p95_ms: 329.1
+    call_sites: []
+    metrics:
+      mean_score: 1.0
+      pass_hat_k: 1.0
+      n_errors: 0
+      n_scored: 12
+      error_rate: 0.0
+      invalid: false
+      threshold_sweep:
+      - threshold: 0.5
+        coverage: 1.0
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.0
+      - threshold: 0.6
+        coverage: 0.5
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.5
+      - threshold: 0.7
+        coverage: 0.5
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.5
+      - threshold: 0.8
+        coverage: 0.5
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.5
+      - threshold: 0.9
+        coverage: 0.5
+        accuracy_when_kept: 1.0
+        fallback_rate: 0.5
+      brier: 0.1202
+      ece: 0.29
+    below_bar: false
+    pick_error_rate: 0.0
+    pick_invalid: false
+    suggestion_why:
+    - 'mock-decision: yes_no returns a label, rank, or probability. A decision model
+      is worth testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.'
+  config_snippet: '# task: policy-check
+
+    model: mock-decision
+
+    tier: decision
+
+    temperature: 0.0
+
+    max_tokens: 512
+
+    output_mode: json
+
+    fallback: mock-frontier
+
+    confidence_threshold: 0.6
+
+    '
+  synthetic_only: true
+  code_recommended: false
+  suggestion_why:
+  - 'mock-decision: yes_no returns a label, rank, or probability. A decision model
+    is worth testing because it answers that shape directly and is usually the low-latency
+    option. Confirm calibration on your cases.'
+- task_id: playbook-rank
+  task_type: rank
+  pick:
+    candidate_id: playbook-rank:decision-a
+    tier: decision
+    model: mock-decision
+    provider: mock
+    temperature: 0.0
+    max_tokens: 512
+    reasoning_effort: null
+    output_mode: json
+    prompt_variant: default
+    provider_pin: null
+  fallback:
+    tier: frontier
+    model: mock-frontier
+    candidate_id: playbook-rank:frontier-a:low
+    when:
+      on_fail: true
+    confidence_threshold: 0.6
+  why: playbook-rank:decision-a scored quality 0.99 against bar 0.80; cost $0.0001;
+    latency p50 380 ms / p95 407 ms; pass^k 1.00; clears the quality bar; scores rest
+    only on synthetic or example data; fallback candidate playbook-rank:decision-b
+    quality 0.99.
+  evidence:
+    quality_bar: 0.8
+    weights:
+      quality: 0.55
+      cost: 0.25
+      latency: 0.2
+    candidates:
+    - candidate_id: playbook-rank:decision-a
+      task_id: playbook-rank
+      quality: 0.9861
+      pass_hat_k: 1.0
+      cost_usd: 9.9e-05
+      latency_p50_ms: 380.2
+      latency_p95_ms: 406.8
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 0.9860606099064656
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_ndcg: 0.9860606099064656
+        top1: 0.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: playbook-rank:decision-b
+      task_id: playbook-rank
+      quality: 0.9861
+      pass_hat_k: 1.0
+      cost_usd: 0.00012
+      latency_p50_ms: 380.2
+      latency_p95_ms: 406.8
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 0.9860606099064656
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_ndcg: 0.9860606099064656
+        top1: 0.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: playbook-rank:small-a
+      task_id: playbook-rank
+      quality: 0.9861
+      pass_hat_k: 1.0
+      cost_usd: 0.0012
+      latency_p50_ms: 944.5
+      latency_p95_ms: 976.9
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 0.9860606099064656
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_ndcg: 0.9860606099064656
+        top1: 0.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: playbook-rank:small-b
+      task_id: playbook-rank
+      quality: 0.9861
+      pass_hat_k: 1.0
+      cost_usd: 0.0003
+      latency_p50_ms: 552.2
+      latency_p95_ms: 569.0
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 0.9860606099064656
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_ndcg: 0.9860606099064656
+        top1: 0.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: playbook-rank:mid-a
+      task_id: playbook-rank
+      quality: 0.9861
+      pass_hat_k: 1.0
+      cost_usd: 0.0048
+      latency_p50_ms: 944.5
+      latency_p95_ms: 976.9
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 0.9860606099064656
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_ndcg: 0.9860606099064656
+        top1: 0.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: playbook-rank:frontier-a:low
+      task_id: playbook-rank
+      quality: 0.9861
+      pass_hat_k: 1.0
+      cost_usd: 0.012
+      latency_p50_ms: 1829.4
+      latency_p95_ms: 1854.5
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 0.9860606099064656
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_ndcg: 0.9860606099064656
+        top1: 0.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    pick_quality: 0.9861
+    pick_cost_usd: 9.9e-05
+    pick_latency_p50_ms: 380.2
+    pick_latency_p95_ms: 406.8
+    call_sites: []
+    metrics:
+      mean_score: 0.9860606099064656
+      pass_hat_k: 1.0
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+      mean_ndcg: 0.9860606099064656
+      top1: 0.0
+    below_bar: false
+    pick_error_rate: 0.0
+    pick_invalid: false
+    suggestion_why:
+    - 'mock-decision: rank returns a label, rank, or probability. A decision model
+      is worth testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.'
+  config_snippet: '# task: playbook-rank
+
+    model: mock-decision
+
+    tier: decision
+
+    temperature: 0.0
+
+    max_tokens: 512
+
+    output_mode: json
+
+    fallback: mock-frontier
+
+    confidence_threshold: 0.6
+
+    '
+  synthetic_only: true
+  code_recommended: false
+  suggestion_why:
+  - 'mock-decision: rank returns a label, rank, or probability. A decision model is
+    worth testing because it answers that shape directly and is usually the low-latency
+    option. Confirm calibration on your cases.'
+- task_id: anchor-extraction
+  task_type: extraction
+  pick:
+    candidate_id: anchor-extraction:small-a
+    tier: small
+    model: mock-small
+    provider: mock
+    temperature: 0.0
+    max_tokens: 512
+    reasoning_effort: null
+    output_mode: json
+    prompt_variant: default
+    provider_pin: null
+  fallback:
+    tier: frontier
+    model: mock-frontier
+    candidate_id: anchor-extraction:frontier-a
+    when:
+      on_fail: true
+    confidence_threshold: 0.6
+  why: anchor-extraction:small-a scored quality 1.00 against bar 0.80; cost $0.0012;
+    latency p50 743 ms / p95 786 ms; pass^k 1.00; clears the quality bar; scores rest
+    only on synthetic or example data; fallback candidate anchor-extraction:mid-a
+    quality 1.00.
+  evidence:
+    quality_bar: 0.8
+    weights:
+      quality: 0.55
+      cost: 0.25
+      latency: 0.2
+    candidates:
+    - candidate_id: anchor-extraction:code-rule
+      task_id: anchor-extraction
+      quality: 0.0
+      pass_hat_k: 0.0
+      cost_usd: 0.0
+      latency_p50_ms: 1.0
+      latency_p95_ms: 1.0
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        running_quality: 0.0
+        n_errors: 0
+        error_rate: 0.0
+      pruned: true
+      prune_reason: quality 0.00 after 2 cases is well below bar 0.80
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: anchor-extraction:small-a
+      task_id: anchor-extraction
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.0012
+      latency_p50_ms: 742.9
+      latency_p95_ms: 786.5
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_f1: 1.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: anchor-extraction:small-b
+      task_id: anchor-extraction
+      quality: 0.875
+      pass_hat_k: 0.5
+      cost_usd: 0.0003
+      latency_p50_ms: 426.4
+      latency_p95_ms: 440.6
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 0.875
+        pass_hat_k: 0.5
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_f1: 0.875
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: anchor-extraction:mid-a
+      task_id: anchor-extraction
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.0048
+      latency_p50_ms: 742.9
+      latency_p95_ms: 786.5
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_f1: 1.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: anchor-extraction:frontier-a
+      task_id: anchor-extraction
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.012
+      latency_p50_ms: 1572.4
+      latency_p95_ms: 1610.6
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        mean_f1: 1.0
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    pick_quality: 1.0
+    pick_cost_usd: 0.0012
+    pick_latency_p50_ms: 742.9
+    pick_latency_p95_ms: 786.5
+    call_sites: []
+    metrics:
+      mean_score: 1.0
+      pass_hat_k: 1.0
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+      mean_f1: 1.0
+    below_bar: false
+    pick_error_rate: 0.0
+    pick_invalid: false
+    suggestion_why:
+    - 'mock-small: extraction is narrow writing or extraction. Start with two small
+      models and JSON/schema output.'
+  config_snippet: '# task: anchor-extraction
+
+    model: mock-small
+
+    tier: small
+
+    temperature: 0.0
+
+    max_tokens: 512
+
+    output_mode: json
+
+    fallback: mock-frontier
+
+    confidence_threshold: 0.6
+
+    '
+  synthetic_only: true
+  code_recommended: false
+  suggestion_why:
+  - 'mock-small: extraction is narrow writing or extraction. Start with two small
+    models and JSON/schema output.'
+- task_id: handover-summary
+  task_type: summarization
+  pick:
+    candidate_id: handover-summary:small-a
+    tier: small
+    model: mock-small
+    provider: mock
+    temperature: 0.0
+    max_tokens: 512
+    reasoning_effort: null
+    output_mode: text
+    prompt_variant: default
+    provider_pin: null
+  fallback:
+    tier: frontier
+    model: mock-frontier
+    candidate_id: handover-summary:frontier-a
+    when:
+      on_fail: true
+    confidence_threshold: 0.6
+  why: handover-summary:small-a scored quality 1.00 against bar 0.70; cost $0.0012;
+    latency p50 768 ms / p95 835 ms; pass^k 1.00; clears the quality bar; scores rest
+    only on synthetic or example data; fallback candidate handover-summary:mid-a quality
+    1.00.
+  evidence:
+    quality_bar: 0.7
+    weights:
+      quality: 0.55
+      cost: 0.25
+      latency: 0.2
+    candidates:
+    - candidate_id: handover-summary:small-a
+      task_id: handover-summary
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.0012
+      latency_p50_ms: 768.1
+      latency_p95_ms: 834.8
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: handover-summary:small-b
+      task_id: handover-summary
+      quality: 0.525
+      pass_hat_k: 0.5
+      cost_usd: 0.0003
+      latency_p50_ms: 450.7
+      latency_p95_ms: 459.8
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 0.525
+        pass_hat_k: 0.5
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: handover-summary:mid-a
+      task_id: handover-summary
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.0048
+      latency_p50_ms: 768.1
+      latency_p95_ms: 834.8
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: handover-summary:frontier-a
+      task_id: handover-summary
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.012
+      latency_p50_ms: 1520.7
+      latency_p95_ms: 1630.5
+      n_cases: 2
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    pick_quality: 1.0
+    pick_cost_usd: 0.0012
+    pick_latency_p50_ms: 768.1
+    pick_latency_p95_ms: 834.8
+    call_sites: []
+    metrics:
+      mean_score: 1.0
+      pass_hat_k: 1.0
+      n_errors: 0
+      n_scored: 6
+      error_rate: 0.0
+      invalid: false
+    below_bar: false
+    pick_error_rate: 0.0
+    pick_invalid: false
+    suggestion_why:
+    - 'mock-small: summarization is narrow writing or extraction. Start with two small
+      models.'
+  config_snippet: '# task: handover-summary
+
+    model: mock-small
+
+    tier: small
+
+    temperature: 0.0
+
+    max_tokens: 512
+
+    output_mode: text
+
+    fallback: mock-frontier
+
+    confidence_threshold: 0.6
+
+    '
+  synthetic_only: true
+  code_recommended: false
+  suggestion_why:
+  - 'mock-small: summarization is narrow writing or extraction. Start with two small
+    models.'
+- task_id: root-cause
+  task_type: diagnosis
+  pick:
+    candidate_id: root-cause:frontier-b:high
+    tier: frontier
+    model: mock-frontier
+    provider: mock
+    temperature: 0.0
+    max_tokens: 1024
+    reasoning_effort: high
+    output_mode: text
+    prompt_variant: default
+    provider_pin: null
+  fallback:
+    tier: human
+    model: null
+    candidate_id: null
+    when:
+      on_fail: true
+    confidence_threshold: 0.6
+  why: root-cause:frontier-b:high scored quality 1.00 against bar 0.85; cost $0.0162;
+    latency p50 1506 ms / p95 1667 ms; pass^k 1.00; clears the quality bar; scores
+    rest only on synthetic or example data; fallback candidate root-cause:frontier-a:medium
+    quality 1.00.
+  evidence:
+    quality_bar: 0.85
+    weights:
+      quality: 0.55
+      cost: 0.25
+      latency: 0.2
+    candidates:
+    - candidate_id: root-cause:small-a
+      task_id: root-cause
+      quality: 0.7
+      pass_hat_k: 0.6667
+      cost_usd: 0.0018
+      latency_p50_ms: 817.1
+      latency_p95_ms: 900.4
+      n_cases: 3
+      n_repeats: 3
+      metrics:
+        mean_score: 0.7
+        pass_hat_k: 0.6666666666666666
+        n_errors: 0
+        n_scored: 9
+        error_rate: 0.0
+        invalid: false
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 9
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: root-cause:mid-a:medium
+      task_id: root-cause
+      quality: 0.7
+      pass_hat_k: 0.6667
+      cost_usd: 0.0072
+      latency_p50_ms: 817.1
+      latency_p95_ms: 900.4
+      n_cases: 3
+      n_repeats: 3
+      metrics:
+        mean_score: 0.7
+        pass_hat_k: 0.6666666666666666
+        n_errors: 0
+        n_scored: 9
+        error_rate: 0.0
+        invalid: false
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: false
+      n_errors: 0
+      n_scored: 9
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: root-cause:frontier-a:medium
+      task_id: root-cause
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.018
+      latency_p50_ms: 1506.2
+      latency_p95_ms: 1666.8
+      n_cases: 3
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 9
+        error_rate: 0.0
+        invalid: false
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 9
+      error_rate: 0.0
+      invalid: false
+    - candidate_id: root-cause:frontier-b:high
+      task_id: root-cause
+      quality: 1.0
+      pass_hat_k: 1.0
+      cost_usd: 0.0162
+      latency_p50_ms: 1506.2
+      latency_p95_ms: 1666.8
+      n_cases: 3
+      n_repeats: 3
+      metrics:
+        mean_score: 1.0
+        pass_hat_k: 1.0
+        n_errors: 0
+        n_scored: 9
+        error_rate: 0.0
+        invalid: false
+      pruned: false
+      prune_reason: ''
+      synthetic_only: true
+      clears_bar: true
+      n_errors: 0
+      n_scored: 9
+      error_rate: 0.0
+      invalid: false
+    pick_quality: 1.0
+    pick_cost_usd: 0.0162
+    pick_latency_p50_ms: 1506.2
+    pick_latency_p95_ms: 1666.8
+    call_sites: []
+    metrics:
+      mean_score: 1.0
+      pass_hat_k: 1.0
+      n_errors: 0
+      n_scored: 9
+      error_rate: 0.0
+      invalid: false
+    below_bar: false
+    pick_error_rate: 0.0
+    pick_invalid: false
+    suggestion_why:
+    - 'mock-frontier: Frontier reasoning models with effort medium and high. This
+      step needs depth more than raw speed; measure whether the extra effort clears
+      the bar.'
+  config_snippet: '# task: root-cause
+
+    model: mock-frontier
+
+    tier: frontier
+
+    temperature: 0.0
+
+    max_tokens: 1024
+
+    output_mode: text
+
+    fallback: human
+
+    confidence_threshold: 0.6
+
+    '
+  synthetic_only: true
+  code_recommended: false
+  suggestion_why:
+  - 'mock-frontier: Frontier reasoning models with effort medium and high. This step
+    needs depth more than raw speed; measure whether the extra effort clears the bar.'

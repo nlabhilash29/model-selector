@@ -1,0 +1,913 @@
+version: 1
+kind: selection-plan
+approved: true
+max_rounds: 3
+loop_budget_usd: 2.0
+offline: true
+reasoning:
+  model: mock-frontier
+  provider: mock
+  fallback: rule-based
+steps:
+- task_id: gateway-classify
+  task_type: pick_one
+  accuracy_target: 0.85
+  max_cost_usd_per_run: 0.044446
+  max_latency_ms: 1
+  candidates:
+  - candidate:
+      id: gateway-classify:code-rule
+      tier: code
+      model: mock-code
+      provider: mock
+      family: code
+      reasoning_effort: null
+      prompt_variant: default
+      temperature: 0.0
+      max_tokens: 512
+      output_mode: text
+      provider_pin: null
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0
+      supports_decisions: false
+    why: 'The step looks like a structured rule or can be checked as one. Test code
+      first: if it clears the bar, no model call is needed.'
+    role: baseline
+    source: rule-based-fallback
+    estimated_cost_usd: 0.0
+    estimated_latency_ms: 2
+    context_window: null
+  - candidate:
+      id: gateway-classify:decision-a
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      reasoning_effort: null
+      prompt_variant: default
+      temperature: 0.0
+      max_tokens: 512
+      output_mode: json
+      provider_pin: null
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 1.65e-05
+      supports_decisions: true
+    why: pick_one returns a label, rank, or probability. A decision model is worth
+      testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.
+    role: primary
+    source: rule-based-fallback
+    estimated_cost_usd: 0.000238
+    estimated_latency_ms: 296
+    context_window: null
+  - candidate:
+      id: gateway-classify:decision-b
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      reasoning_effort: null
+      prompt_variant: default
+      temperature: 0.0
+      max_tokens: 512
+      output_mode: json
+      provider_pin: null
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 2.0e-05
+      supports_decisions: true
+    why: pick_one returns a label, rank, or probability. A decision model is worth
+      testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.
+    role: primary
+    source: rule-based-fallback
+    estimated_cost_usd: 0.000288
+    estimated_latency_ms: 310
+    context_window: null
+  - candidate:
+      id: gateway-classify:small-a
+      tier: small
+      model: mock-small
+      provider: mock
+      family: openai
+      reasoning_effort: null
+      prompt_variant: default
+      temperature: 0.0
+      max_tokens: 512
+      output_mode: json
+      provider_pin: null
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0002
+      supports_decisions: false
+    why: Two small generative models with JSON mode check whether a cheap chat model
+      matches decision-model quality on this step at high volume.
+    role: primary
+    source: rule-based-fallback
+    estimated_cost_usd: 0.00288
+    estimated_latency_ms: 700
+    context_window: null
+  - candidate:
+      id: gateway-classify:small-b
+      tier: small
+      model: mock-small-weak
+      provider: mock
+      family: openai
+      reasoning_effort: null
+      prompt_variant: default
+      temperature: 0.0
+      max_tokens: 512
+      output_mode: json
+      provider_pin: null
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 5.0e-05
+      supports_decisions: false
+    why: Two small generative models with JSON mode check whether a cheap chat model
+      matches decision-model quality on this step at high volume.
+    role: primary
+    source: rule-based-fallback
+    estimated_cost_usd: 0.00072
+    estimated_latency_ms: 420
+    context_window: null
+  - candidate:
+      id: gateway-classify:mid-a
+      tier: mid
+      model: mock-mid
+      provider: mock
+      family: openai
+      reasoning_effort: null
+      prompt_variant: default
+      temperature: 0.0
+      max_tokens: 512
+      output_mode: json
+      provider_pin: null
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0008
+      supports_decisions: false
+    why: One mid model with JSON mode tests whether extra capacity buys accuracy the
+      small models miss.
+    role: challenger
+    source: rule-based-fallback
+    estimated_cost_usd: 0.01152
+    estimated_latency_ms: 1000
+    context_window: null
+  - candidate:
+      id: gateway-classify:frontier-a:low
+      tier: frontier
+      model: mock-frontier
+      provider: mock
+      family: anthropic
+      reasoning_effort: low
+      prompt_variant: default
+      temperature: 0.0
+      max_tokens: 1024
+      output_mode: text
+      provider_pin: null
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.002
+      supports_decisions: false
+    why: A frontier model is a ceiling check for this classification step, not the
+      default pick. Use it to see how much quality is left on the table; do not adopt
+      it unless cheaper candidates miss the bar. Latency budget is tight, so this
+      frontier run is especially a ceiling check.
+    role: ceiling
+    source: rule-based-fallback
+    estimated_cost_usd: 0.0288
+    estimated_latency_ms: 1500
+    context_window: null
+  status: missed
+  decision:
+    task_id: gateway-classify
+    task_type: pick_one
+    status: missed
+    needs_human: true
+    message: No model meets the target yet
+    pick:
+      candidate_id: null
+      model: null
+      tier: null
+      provider: null
+    closest:
+      candidate_id: gateway-classify:decision-a
+      model: mock-decision
+      quality: 1.0
+      cost_usd: 0.000198
+      latency_p95_ms: 337.0
+      meets_target: false
+    accuracy_target: 0.85
+    max_cost_usd_per_run: 0.044446
+    max_latency_ms: 1
+    why: 'No model meets the target yet. Closest option: mock-decision.'
+    evidence:
+      quality_bar: 0.85
+      candidates:
+      - candidate_id: gateway-classify:code-rule
+        task_id: gateway-classify
+        quality: 0.5
+        pass_hat_k: 0.0
+        cost_usd: 0.0
+        latency_p50_ms: 1.0
+        latency_p95_ms: 1.0
+        n_cases: 4
+        n_repeats: 3
+        metrics:
+          running_quality: 0.5
+          n_errors: 0
+          error_rate: 0.0
+        pruned: true
+        prune_reason: quality 0.50 after 4 cases is well below bar 0.85
+        synthetic_only: true
+        clears_bar: false
+        outputs:
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: false
+          score: 0.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: false
+          score: 0.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: false
+          score: 0.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: false
+          score: 0.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: false
+          score: 0.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: false
+          score: 0.0
+          latency_ms: 1.0
+          cost_usd: 0.0
+          error: null
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        meets_target: false
+        latency_ms: 1.0
+      - candidate_id: gateway-classify:decision-a
+        task_id: gateway-classify
+        quality: 1.0
+        pass_hat_k: 1.0
+        cost_usd: 0.000198
+        latency_p50_ms: 303.1
+        latency_p95_ms: 337.0
+        n_cases: 4
+        n_repeats: 3
+        metrics:
+          mean_score: 1.0
+          pass_hat_k: 1.0
+          n_errors: 0
+          n_scored: 12
+          error_rate: 0.0
+          invalid: false
+          threshold_sweep:
+          - threshold: 0.5
+            coverage: 1.0
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.0
+          - threshold: 0.6
+            coverage: 1.0
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.0
+          - threshold: 0.7
+            coverage: 1.0
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.0
+          - threshold: 0.8
+            coverage: 1.0
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.0
+          - threshold: 0.9
+            coverage: 1.0
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.0
+        pruned: false
+        prune_reason: ''
+        synthetic_only: true
+        clears_bar: true
+        outputs:
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 337.0
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 337.0
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 337.0
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 274.9
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 274.9
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 274.9
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 327.0
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 327.0
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 327.0
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 279.3
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 279.3
+          cost_usd: 1.65e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 279.3
+          cost_usd: 1.65e-05
+          error: null
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        meets_target: false
+        latency_ms: 337.0
+      - candidate_id: gateway-classify:decision-b
+        task_id: gateway-classify
+        quality: 1.0
+        pass_hat_k: 1.0
+        cost_usd: 0.00024
+        latency_p50_ms: 303.1
+        latency_p95_ms: 337.0
+        n_cases: 4
+        n_repeats: 3
+        metrics:
+          mean_score: 1.0
+          pass_hat_k: 1.0
+          n_errors: 0
+          n_scored: 12
+          error_rate: 0.0
+          invalid: false
+          threshold_sweep:
+          - threshold: 0.5
+            coverage: 1.0
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.0
+          - threshold: 0.6
+            coverage: 0.75
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.25
+          - threshold: 0.7
+            coverage: 0.75
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.25
+          - threshold: 0.8
+            coverage: 0.75
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.25
+          - threshold: 0.9
+            coverage: 0.75
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.25
+        pruned: false
+        prune_reason: ''
+        synthetic_only: true
+        clears_bar: true
+        outputs:
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 337.0
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 337.0
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 337.0
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 274.9
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 274.9
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 274.9
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 327.0
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 327.0
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 327.0
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 279.3
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 279.3
+          cost_usd: 2.0e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 279.3
+          cost_usd: 2.0e-05
+          error: null
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        meets_target: false
+        latency_ms: 337.0
+      - candidate_id: gateway-classify:small-a
+        task_id: gateway-classify
+        quality: 0.5
+        pass_hat_k: 0.0
+        cost_usd: 0.0012
+        latency_p50_ms: 772.2
+        latency_p95_ms: 846.1
+        n_cases: 2
+        n_repeats: 3
+        metrics:
+          running_quality: 0.5
+          n_errors: 0
+          error_rate: 0.0
+        pruned: true
+        prune_reason: quality 0.50 after 2 cases is well below bar 0.85
+        synthetic_only: true
+        clears_bar: false
+        outputs:
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 846.1
+          cost_usd: 0.0002
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 846.1
+          cost_usd: 0.0002
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 846.1
+          cost_usd: 0.0002
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: false
+          score: 0.0
+          latency_ms: 698.3
+          cost_usd: 0.0002
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: false
+          score: 0.0
+          latency_ms: 698.3
+          cost_usd: 0.0002
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: false
+          score: 0.0
+          latency_ms: 698.3
+          cost_usd: 0.0002
+          error: null
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        meets_target: false
+        latency_ms: 846.1
+      - candidate_id: gateway-classify:small-b
+        task_id: gateway-classify
+        quality: 0.75
+        pass_hat_k: 0.75
+        cost_usd: 0.0006
+        latency_p50_ms: 417.1
+        latency_p95_ms: 472.6
+        n_cases: 4
+        n_repeats: 3
+        metrics:
+          mean_score: 0.75
+          pass_hat_k: 0.75
+          n_errors: 0
+          n_scored: 12
+          error_rate: 0.0
+          invalid: false
+          threshold_sweep:
+          - threshold: 0.5
+            coverage: 1.0
+            accuracy_when_kept: 0.75
+            fallback_rate: 0.0
+          - threshold: 0.6
+            coverage: 0.5
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.5
+          - threshold: 0.7
+            coverage: 0.5
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.5
+          - threshold: 0.8
+            coverage: 0.5
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.5
+          - threshold: 0.9
+            coverage: 0.5
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.5
+        pruned: false
+        prune_reason: ''
+        synthetic_only: true
+        clears_bar: false
+        outputs:
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 374.0
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 374.0
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 374.0
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 376.0
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 376.0
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 376.0
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: false
+          score: 0.0
+          latency_ms: 472.6
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: false
+          score: 0.0
+          latency_ms: 472.6
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: false
+          score: 0.0
+          latency_ms: 472.6
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 458.1
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 458.1
+          cost_usd: 5.0e-05
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 458.1
+          cost_usd: 5.0e-05
+          error: null
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        meets_target: false
+        latency_ms: 472.6
+      - candidate_id: gateway-classify:mid-a
+        task_id: gateway-classify
+        quality: 0.5
+        pass_hat_k: 0.0
+        cost_usd: 0.0048
+        latency_p50_ms: 772.2
+        latency_p95_ms: 846.1
+        n_cases: 2
+        n_repeats: 3
+        metrics:
+          running_quality: 0.5
+          n_errors: 0
+          error_rate: 0.0
+        pruned: true
+        prune_reason: quality 0.50 after 2 cases is well below bar 0.85
+        synthetic_only: true
+        clears_bar: false
+        outputs:
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 846.1
+          cost_usd: 0.0008
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 846.1
+          cost_usd: 0.0008
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 846.1
+          cost_usd: 0.0008
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: false
+          score: 0.0
+          latency_ms: 698.3
+          cost_usd: 0.0008
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: false
+          score: 0.0
+          latency_ms: 698.3
+          cost_usd: 0.0008
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: false
+          score: 0.0
+          latency_ms: 698.3
+          cost_usd: 0.0008
+          error: null
+        n_errors: 0
+        n_scored: 6
+        error_rate: 0.0
+        invalid: false
+        meets_target: false
+        latency_ms: 846.1
+      - candidate_id: gateway-classify:frontier-a:low
+        task_id: gateway-classify
+        quality: 1.0
+        pass_hat_k: 1.0
+        cost_usd: 0.024
+        latency_p50_ms: 1479.4
+        latency_p95_ms: 1621.0
+        n_cases: 4
+        n_repeats: 3
+        metrics:
+          mean_score: 1.0
+          pass_hat_k: 1.0
+          n_errors: 0
+          n_scored: 12
+          error_rate: 0.0
+          invalid: false
+          threshold_sweep:
+          - threshold: 0.5
+            coverage: 1.0
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.0
+          - threshold: 0.6
+            coverage: 0.5
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.5
+          - threshold: 0.7
+            coverage: 0.5
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.5
+          - threshold: 0.8
+            coverage: 0.5
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.5
+          - threshold: 0.9
+            coverage: 0.5
+            accuracy_when_kept: 1.0
+            fallback_rate: 0.5
+        pruned: false
+        prune_reason: ''
+        synthetic_only: true
+        clears_bar: true
+        outputs:
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 1418.5
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 1418.5
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-1
+          passed: true
+          score: 1.0
+          latency_ms: 1418.5
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 1540.3
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 1540.3
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-2
+          passed: true
+          score: 1.0
+          latency_ms: 1540.3
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 1389.7
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 1389.7
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-3
+          passed: true
+          score: 1.0
+          latency_ms: 1389.7
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 1621.0
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 1621.0
+          cost_usd: 0.002
+          error: null
+        - case_id: gateway-classify-ex-4
+          passed: true
+          score: 1.0
+          latency_ms: 1621.0
+          cost_usd: 0.002
+          error: null
+        n_errors: 0
+        n_scored: 12
+        error_rate: 0.0
+        invalid: false
+        meets_target: false
+        latency_ms: 1621.0
+      below_bar: true
+      pick_quality: 1.0
+      pick_cost_usd: 0.000198
+      pick_latency_p50_ms: 303.1
+      pick_latency_p95_ms: 337.0
+priors_notice: Cost and latency on this screen are estimates. A candidate becomes
+  the pick only after measured results meet the accuracy target and stay inside the
+  cost and latency limits. Targets are never relaxed automatically.
+design: examples/acme-itsm/design.md

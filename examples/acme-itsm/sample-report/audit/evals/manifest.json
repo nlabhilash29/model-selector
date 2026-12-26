@@ -1,0 +1,343 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "anchor-extraction",
+      "name": "anchor-extraction",
+      "task_type": "extraction",
+      "description": "Extract person, app, intent, and goal as JSON. ",
+      "question": "",
+      "choices": [],
+      "rubric": [],
+      "fields": [
+        "person",
+        "app",
+        "intent",
+        "goal"
+      ],
+      "quality_bar": 0.8,
+      "confidence_threshold": 0.6,
+      "fallback": "frontier",
+      "code_eligible": true,
+      "suggested_tiers": [
+        "code",
+        "decision",
+        "small",
+        "mid",
+        "frontier"
+      ],
+      "volume": "medium",
+      "latency_budget_ms": null,
+      "cost_sensitivity": "medium",
+      "structured_output": true,
+      "reasoning_depth": "medium",
+      "grader": "extraction",
+      "prompt": "Extract person, app, intent, and goal as JSON. ",
+      "call_sites": [
+        {
+          "file": "anchor_extraction.ts",
+          "line": 4,
+          "language": "javascript",
+          "sdk": "openrouter",
+          "model": "openai/gpt-4o",
+          "prompt": "Extract person, app, intent, and goal as JSON. ",
+          "function": null,
+          "snippet": "const response = await fetch(\"https://openrouter.ai/api/v1/chat/completions\", {",
+          "enclosing": null
+        }
+      ],
+      "examples": [
+        {
+          "input": "[NAME] says the laptop is slow",
+          "expected": {
+            "person": "[NAME]",
+            "app": "unknown-app",
+            "intent": "report_incident",
+            "goal": "restore performance"
+          }
+        },
+        {
+          "input": "[NAME] needs admin access to Figma",
+          "expected": {
+            "person": "[NAME]",
+            "app": "Figma",
+            "intent": "request_access",
+            "goal": "obtain admin access"
+          }
+        }
+      ],
+      "custom": {}
+    },
+    {
+      "id": "gateway-classify",
+      "name": "gateway-classify",
+      "task_type": "pick_one",
+      "description": "Pick one: Service Request, Incident, Problem, or Change.",
+      "question": "",
+      "choices": [
+        "Service Request",
+        "Incident",
+        "Problem",
+        "Change"
+      ],
+      "rubric": [],
+      "fields": [],
+      "quality_bar": 0.8,
+      "confidence_threshold": 0.6,
+      "fallback": "frontier",
+      "code_eligible": true,
+      "suggested_tiers": [
+        "code",
+        "decision",
+        "small",
+        "mid",
+        "frontier"
+      ],
+      "volume": "medium",
+      "latency_budget_ms": null,
+      "cost_sensitivity": "medium",
+      "structured_output": true,
+      "reasoning_depth": "medium",
+      "grader": "pick_one",
+      "prompt": "Pick one: Service Request, Incident, Problem, or Change.",
+      "call_sites": [
+        {
+          "file": "gateway_classify.py",
+          "line": 9,
+          "language": "python",
+          "sdk": "openai",
+          "model": "anthropic/claude-sonnet-4",
+          "prompt": "Pick one: Service Request, Incident, Problem, or Change.",
+          "function": "openai.OpenAI.chat.completions.create",
+          "snippet": "response = client.chat.completions.create(",
+          "enclosing": "classify_request"
+        }
+      ],
+      "examples": [],
+      "custom": {}
+    },
+    {
+      "id": "handover-summary",
+      "name": "handover-summary",
+      "task_type": "summarization",
+      "description": "Write a short handover summary for the human owner.",
+      "question": "",
+      "choices": [],
+      "rubric": [],
+      "fields": [],
+      "quality_bar": 0.8,
+      "confidence_threshold": 0.6,
+      "fallback": "frontier",
+      "code_eligible": false,
+      "suggested_tiers": [
+        "small",
+        "mid",
+        "frontier"
+      ],
+      "volume": "medium",
+      "latency_budget_ms": null,
+      "cost_sensitivity": "medium",
+      "structured_output": false,
+      "reasoning_depth": "medium",
+      "grader": "llm_judge",
+      "prompt": "Write a short handover summary for the human owner.",
+      "call_sites": [
+        {
+          "file": "handover_summary.py",
+          "line": 9,
+          "language": "python",
+          "sdk": "langchain",
+          "model": "openai/gpt-4o",
+          "prompt": "Write a short handover summary for the human owner.",
+          "function": "langchain_openai.ChatOpenAI.invoke",
+          "snippet": "result = llm.invoke(\"Write a short handover summary for the human owner. \" + notes)",
+          "enclosing": "write_handover"
+        }
+      ],
+      "examples": [
+        {
+          "input": {
+            "person": "[NAME]",
+            "app": "laptop",
+            "status": "unresolved"
+          },
+          "expected": {
+            "text": "Handover for [NAME]: request involving laptop is unresolved. Steps tried are listed in the run record. Evidence is attached for the human owner."
+          }
+        },
+        {
+          "input": {
+            "person": "[NAME]",
+            "app": "Figma",
+            "status": "unresolved"
+          },
+          "expected": {
+            "text": "Handover for [NAME]: request involving Figma is unresolved. Steps tried are listed in the run record. Evidence is attached for the human owner."
+          }
+        }
+      ],
+      "custom": {}
+    },
+    {
+      "id": "playbook-rank",
+      "name": "playbook-rank",
+      "task_type": "rank",
+      "description": "Rank these playbooks by how well they answer the query.",
+      "question": "",
+      "choices": [],
+      "rubric": [],
+      "fields": [],
+      "quality_bar": 0.8,
+      "confidence_threshold": 0.6,
+      "fallback": "frontier",
+      "code_eligible": false,
+      "suggested_tiers": [
+        "decision",
+        "small",
+        "mid",
+        "frontier"
+      ],
+      "volume": "medium",
+      "latency_budget_ms": null,
+      "cost_sensitivity": "medium",
+      "structured_output": true,
+      "reasoning_depth": "medium",
+      "grader": "rank",
+      "prompt": "Rank these playbooks by how well they answer the query.",
+      "call_sites": [
+        {
+          "file": "playbook_rank.py",
+          "line": 7,
+          "language": "python",
+          "sdk": "litellm",
+          "model": "openai/gpt-4o",
+          "prompt": "Rank these playbooks by how well they answer the query.",
+          "function": "litellm.completion",
+          "snippet": "response = litellm.completion(",
+          "enclosing": "rank_playbooks"
+        }
+      ],
+      "examples": [
+        {
+          "input": {
+            "query": "Laptop is slow on the office network",
+            "options": [
+              "Network latency playbook",
+              "Figma access guide",
+              "Disk cache playbook"
+            ]
+          },
+          "expected": {
+            "ranking": [
+              "Network latency playbook",
+              "Disk cache playbook",
+              "Figma access guide"
+            ]
+          }
+        },
+        {
+          "input": {
+            "query": "How do I get Figma admin access?",
+            "options": [
+              "Figma access guide",
+              "Figma licence FAQ",
+              "Okta group guide"
+            ]
+          },
+          "expected": {
+            "ranking": [
+              "Figma access guide",
+              "Figma licence FAQ",
+              "Okta group guide"
+            ]
+          }
+        }
+      ],
+      "custom": {}
+    },
+    {
+      "id": "policy-check",
+      "name": "policy-check",
+      "task_type": "yes_no",
+      "description": "Yes/No: is this person allowed Figma admin under the access policy?",
+      "question": "",
+      "choices": [],
+      "rubric": [],
+      "fields": [],
+      "quality_bar": 0.8,
+      "confidence_threshold": 0.6,
+      "fallback": "frontier",
+      "code_eligible": true,
+      "suggested_tiers": [
+        "code",
+        "decision",
+        "small",
+        "mid",
+        "frontier"
+      ],
+      "volume": "medium",
+      "latency_budget_ms": null,
+      "cost_sensitivity": "medium",
+      "structured_output": false,
+      "reasoning_depth": "medium",
+      "grader": "yes_no",
+      "prompt": "Yes/No: is this person allowed Figma admin under the access policy?",
+      "call_sites": [
+        {
+          "file": "policy_check.py",
+          "line": 9,
+          "language": "python",
+          "sdk": "anthropic",
+          "model": "anthropic/claude-sonnet-4",
+          "prompt": "Yes/No: is this person allowed Figma admin under the access policy?",
+          "function": "anthropic.Anthropic.messages.create",
+          "snippet": "message = client.messages.create(",
+          "enclosing": "is_allowed"
+        }
+      ],
+      "examples": [],
+      "custom": {}
+    },
+    {
+      "id": "root-cause",
+      "name": "root-cause",
+      "task_type": "diagnosis",
+      "description": "Diagnose the root cause from these mixed signals.",
+      "question": "",
+      "choices": [],
+      "rubric": [],
+      "fields": [],
+      "quality_bar": 0.8,
+      "confidence_threshold": 0.6,
+      "fallback": "frontier",
+      "code_eligible": false,
+      "suggested_tiers": [
+        "small",
+        "mid",
+        "frontier"
+      ],
+      "volume": "medium",
+      "latency_budget_ms": null,
+      "cost_sensitivity": "medium",
+      "structured_output": false,
+      "reasoning_depth": "high",
+      "grader": "llm_judge",
+      "prompt": "Diagnose the root cause from these mixed signals.",
+      "call_sites": [
+        {
+          "file": "root_cause.py",
+          "line": 9,
+          "language": "python",
+          "sdk": "openai",
+          "model": "openai/gpt-4o",
+          "prompt": "Diagnose the root cause from these mixed signals.",
+          "function": "openai.OpenAI.chat.completions.create",
+          "snippet": "response = client.chat.completions.create(",
+          "enclosing": "diagnose"
+        }
+      ],
+      "examples": [],
+      "custom": {}
+    }
+  ]
+}

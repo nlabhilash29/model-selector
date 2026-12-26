@@ -1,0 +1,17 @@
+Extract help-desk anchors from the employee message.
+
+Return JSON only:
+{
+  "person": string,
+  "app_or_device": string,
+  "access_level": string,
+  "intent": string,
+  "goal": string
+}
+
+Use "me" when the speaker is the subject. access_level is one of viewer, editor, user, member, admin, or "".
+intent is a short verb phrase such as grant_access, install, reset, diagnose, request_license.
+
+Requester on file: $requester_name <$requester_email>
+Message:
+$message

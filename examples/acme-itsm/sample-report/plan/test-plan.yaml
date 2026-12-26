@@ -1,0 +1,1115 @@
+version: 1
+catalog_version: 1
+catalog_updated: offline-mock
+priors_notice: Catalog cost and latency are priors to be tested, not measurements.
+  Re-run evals before treating a suggestion as a decision.
+live_overlay:
+  attempted: false
+  updated: 0
+  source: null
+  error: offline
+warnings: []
+tasks:
+- task_id: gateway-classify
+  task_type: pick_one
+  constraints:
+    volume: high
+    latency_budget_ms: 400.0
+    cost_sensitivity: high
+    structured_output: true
+    reasoning_depth: low
+    quality_bar: 0.85
+  suggestions:
+  - role: baseline
+    why: 'The step looks like a structured rule or can be checked as one. Test code
+      first: if it clears the bar, no model call is needed.'
+    priors:
+      latency_ms: 2
+      cost_per_request: 0.0
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: gateway-classify:code-rule
+      catalog_id: code-rule
+      class: code
+      tier: code
+      model: mock-code
+      provider: mock
+      family: code
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 2
+      prior_cost_per_request: 0.0
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: pick_one returns a label, rank, or probability. A decision model is worth
+      testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.
+    priors:
+      latency_ms: 296
+      cost_per_request: 1.65e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: gateway-classify:decision-a
+      catalog_id: decision-a
+      class: decision
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      supports_decisions: true
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 296
+      prior_cost_per_request: 1.65e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 1.65e-05
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: pick_one returns a label, rank, or probability. A decision model is worth
+      testing because it answers that shape directly and is usually the low-latency
+      option. Confirm calibration on your cases.
+    priors:
+      latency_ms: 310
+      cost_per_request: 2.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: gateway-classify:decision-b
+      catalog_id: decision-b
+      class: decision
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      supports_decisions: true
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 310
+      prior_cost_per_request: 2.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 2.0e-05
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: Two small generative models with JSON mode check whether a cheap chat model
+      matches decision-model quality on this step at high volume.
+    priors:
+      latency_ms: 700
+      cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: gateway-classify:small-a
+      catalog_id: small-a
+      class: small
+      tier: small
+      model: mock-small
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 700
+      prior_cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0002
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: Two small generative models with JSON mode check whether a cheap chat model
+      matches decision-model quality on this step at high volume.
+    priors:
+      latency_ms: 420
+      cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: gateway-classify:small-b
+      catalog_id: small-b
+      class: small
+      tier: small
+      model: mock-small-weak
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 420
+      prior_cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 5.0e-05
+      price_source: catalog-prior
+      available: null
+  - role: challenger
+    why: One mid model with JSON mode tests whether extra capacity buys accuracy the
+      small models miss.
+    priors:
+      latency_ms: 1000
+      cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: gateway-classify:mid-a
+      catalog_id: mid-a
+      class: mid
+      tier: mid
+      model: mock-mid
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 1000
+      prior_cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0008
+      price_source: catalog-prior
+      available: null
+  - role: ceiling
+    why: A frontier model is a ceiling check for this classification step, not the
+      default pick. Use it to see how much quality is left on the table; do not adopt
+      it unless cheaper candidates miss the bar. Latency budget is tight, so this
+      frontier run is especially a ceiling check.
+    priors:
+      latency_ms: 1500
+      cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: gateway-classify:frontier-a:low
+      catalog_id: frontier-a
+      class: frontier
+      tier: frontier
+      model: mock-frontier
+      provider: mock
+      family: anthropic
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: low
+      temperature: 0.0
+      max_tokens: 1024
+      prior_latency_ms: 1500
+      prior_cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.002
+      price_source: catalog-prior
+      available: null
+  priors_notice: Catalog cost and latency are priors to be tested, not measurements.
+    Re-run evals before treating a suggestion as a decision.
+- task_id: policy-check
+  task_type: yes_no
+  constraints:
+    volume: high
+    latency_budget_ms: null
+    cost_sensitivity: medium
+    structured_output: true
+    reasoning_depth: low
+    quality_bar: 0.85
+  suggestions:
+  - role: baseline
+    why: 'The step looks like a structured rule or can be checked as one. Test code
+      first: if it clears the bar, no model call is needed.'
+    priors:
+      latency_ms: 2
+      cost_per_request: 0.0
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: policy-check:code-rule
+      catalog_id: code-rule
+      class: code
+      tier: code
+      model: mock-code
+      provider: mock
+      family: code
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 2
+      prior_cost_per_request: 0.0
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: yes_no returns a label, rank, or probability. A decision model is worth testing
+      because it answers that shape directly and is usually the low-latency option.
+      Confirm calibration on your cases.
+    priors:
+      latency_ms: 296
+      cost_per_request: 1.65e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: policy-check:decision-a
+      catalog_id: decision-a
+      class: decision
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      supports_decisions: true
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 296
+      prior_cost_per_request: 1.65e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 1.65e-05
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: yes_no returns a label, rank, or probability. A decision model is worth testing
+      because it answers that shape directly and is usually the low-latency option.
+      Confirm calibration on your cases.
+    priors:
+      latency_ms: 310
+      cost_per_request: 2.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: policy-check:decision-b
+      catalog_id: decision-b
+      class: decision
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      supports_decisions: true
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 310
+      prior_cost_per_request: 2.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 2.0e-05
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: Two small generative models with JSON mode check whether a cheap chat model
+      matches decision-model quality on this step at high volume.
+    priors:
+      latency_ms: 700
+      cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: policy-check:small-a
+      catalog_id: small-a
+      class: small
+      tier: small
+      model: mock-small
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 700
+      prior_cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0002
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: Two small generative models with JSON mode check whether a cheap chat model
+      matches decision-model quality on this step at high volume.
+    priors:
+      latency_ms: 420
+      cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: policy-check:small-b
+      catalog_id: small-b
+      class: small
+      tier: small
+      model: mock-small-weak
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 420
+      prior_cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 5.0e-05
+      price_source: catalog-prior
+      available: null
+  - role: challenger
+    why: One mid model with JSON mode tests whether extra capacity buys accuracy the
+      small models miss.
+    priors:
+      latency_ms: 1000
+      cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: policy-check:mid-a
+      catalog_id: mid-a
+      class: mid
+      tier: mid
+      model: mock-mid
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 1000
+      prior_cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0008
+      price_source: catalog-prior
+      available: null
+  - role: ceiling
+    why: A frontier model is a ceiling check for this classification step, not the
+      default pick. Use it to see how much quality is left on the table; do not adopt
+      it unless cheaper candidates miss the bar.
+    priors:
+      latency_ms: 1500
+      cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: policy-check:frontier-a:low
+      catalog_id: frontier-a
+      class: frontier
+      tier: frontier
+      model: mock-frontier
+      provider: mock
+      family: anthropic
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: low
+      temperature: 0.0
+      max_tokens: 1024
+      prior_latency_ms: 1500
+      prior_cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.002
+      price_source: catalog-prior
+      available: null
+  priors_notice: Catalog cost and latency are priors to be tested, not measurements.
+    Re-run evals before treating a suggestion as a decision.
+- task_id: playbook-rank
+  task_type: rank
+  constraints:
+    volume: high
+    latency_budget_ms: null
+    cost_sensitivity: medium
+    structured_output: true
+    reasoning_depth: low
+    quality_bar: 0.8
+  suggestions:
+  - role: primary
+    why: rank returns a label, rank, or probability. A decision model is worth testing
+      because it answers that shape directly and is usually the low-latency option.
+      Confirm calibration on your cases.
+    priors:
+      latency_ms: 296
+      cost_per_request: 1.65e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: playbook-rank:decision-a
+      catalog_id: decision-a
+      class: decision
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      supports_decisions: true
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 296
+      prior_cost_per_request: 1.65e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 1.65e-05
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: rank returns a label, rank, or probability. A decision model is worth testing
+      because it answers that shape directly and is usually the low-latency option.
+      Confirm calibration on your cases.
+    priors:
+      latency_ms: 310
+      cost_per_request: 2.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: playbook-rank:decision-b
+      catalog_id: decision-b
+      class: decision
+      tier: decision
+      model: mock-decision
+      provider: mock
+      family: decision
+      supports_decisions: true
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 310
+      prior_cost_per_request: 2.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 2.0e-05
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: Two small generative models with JSON mode check whether a cheap chat model
+      matches decision-model quality on this step at high volume.
+    priors:
+      latency_ms: 700
+      cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: playbook-rank:small-a
+      catalog_id: small-a
+      class: small
+      tier: small
+      model: mock-small
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 700
+      prior_cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0002
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: Two small generative models with JSON mode check whether a cheap chat model
+      matches decision-model quality on this step at high volume.
+    priors:
+      latency_ms: 420
+      cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: playbook-rank:small-b
+      catalog_id: small-b
+      class: small
+      tier: small
+      model: mock-small-weak
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 420
+      prior_cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 5.0e-05
+      price_source: catalog-prior
+      available: null
+  - role: challenger
+    why: One mid model with JSON mode tests whether extra capacity buys accuracy the
+      small models miss.
+    priors:
+      latency_ms: 1000
+      cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: playbook-rank:mid-a
+      catalog_id: mid-a
+      class: mid
+      tier: mid
+      model: mock-mid
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 1000
+      prior_cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0008
+      price_source: catalog-prior
+      available: null
+  - role: ceiling
+    why: A frontier model is a ceiling check for this classification step, not the
+      default pick. Use it to see how much quality is left on the table; do not adopt
+      it unless cheaper candidates miss the bar.
+    priors:
+      latency_ms: 1500
+      cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: playbook-rank:frontier-a:low
+      catalog_id: frontier-a
+      class: frontier
+      tier: frontier
+      model: mock-frontier
+      provider: mock
+      family: anthropic
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: low
+      temperature: 0.0
+      max_tokens: 1024
+      prior_latency_ms: 1500
+      prior_cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.002
+      price_source: catalog-prior
+      available: null
+  priors_notice: Catalog cost and latency are priors to be tested, not measurements.
+    Re-run evals before treating a suggestion as a decision.
+- task_id: anchor-extraction
+  task_type: extraction
+  constraints:
+    volume: high
+    latency_budget_ms: null
+    cost_sensitivity: medium
+    structured_output: true
+    reasoning_depth: medium
+    quality_bar: 0.8
+  suggestions:
+  - role: baseline
+    why: 'The step looks like a structured rule or can be checked as one. Test code
+      first: if it clears the bar, no model call is needed.'
+    priors:
+      latency_ms: 2
+      cost_per_request: 0.0
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: anchor-extraction:code-rule
+      catalog_id: code-rule
+      class: code
+      tier: code
+      model: mock-code
+      provider: mock
+      family: code
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 2
+      prior_cost_per_request: 0.0
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: extraction is narrow writing or extraction. Start with two small models and
+      JSON/schema output.
+    priors:
+      latency_ms: 700
+      cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: anchor-extraction:small-a
+      catalog_id: small-a
+      class: small
+      tier: small
+      model: mock-small
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 700
+      prior_cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0002
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: extraction is narrow writing or extraction. Start with two small models and
+      JSON/schema output.
+    priors:
+      latency_ms: 420
+      cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: anchor-extraction:small-b
+      catalog_id: small-b
+      class: small
+      tier: small
+      model: mock-small-weak
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 420
+      prior_cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 5.0e-05
+      price_source: catalog-prior
+      available: null
+  - role: challenger
+    why: One mid model checks whether the small models are leaving quality on the
+      table.
+    priors:
+      latency_ms: 1000
+      cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: anchor-extraction:mid-a
+      catalog_id: mid-a
+      class: mid
+      tier: mid
+      model: mock-mid
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: json
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 1000
+      prior_cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0008
+      price_source: catalog-prior
+      available: null
+  - role: ceiling
+    why: Frontier model as a ceiling check. Adopt it only if small and mid candidates
+      miss the quality bar.
+    priors:
+      latency_ms: 1500
+      cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: anchor-extraction:frontier-a
+      catalog_id: frontier-a
+      class: frontier
+      tier: frontier
+      model: mock-frontier
+      provider: mock
+      family: anthropic
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 1024
+      prior_latency_ms: 1500
+      prior_cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.002
+      price_source: catalog-prior
+      available: null
+  priors_notice: Catalog cost and latency are priors to be tested, not measurements.
+    Re-run evals before treating a suggestion as a decision.
+- task_id: handover-summary
+  task_type: summarization
+  constraints:
+    volume: medium
+    latency_budget_ms: null
+    cost_sensitivity: medium
+    structured_output: false
+    reasoning_depth: medium
+    quality_bar: 0.7
+  suggestions:
+  - role: primary
+    why: summarization is narrow writing or extraction. Start with two small models.
+    priors:
+      latency_ms: 700
+      cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: handover-summary:small-a
+      catalog_id: small-a
+      class: small
+      tier: small
+      model: mock-small
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 700
+      prior_cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0002
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: summarization is narrow writing or extraction. Start with two small models.
+    priors:
+      latency_ms: 420
+      cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: handover-summary:small-b
+      catalog_id: small-b
+      class: small
+      tier: small
+      model: mock-small-weak
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 420
+      prior_cost_per_request: 5.0e-05
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 5.0e-05
+      price_source: catalog-prior
+      available: null
+  - role: challenger
+    why: One mid model checks whether the small models are leaving quality on the
+      table.
+    priors:
+      latency_ms: 1000
+      cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: handover-summary:mid-a
+      catalog_id: mid-a
+      class: mid
+      tier: mid
+      model: mock-mid
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 1000
+      prior_cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0008
+      price_source: catalog-prior
+      available: null
+  - role: ceiling
+    why: Frontier model as a ceiling check. Adopt it only if small and mid candidates
+      miss the quality bar.
+    priors:
+      latency_ms: 1500
+      cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: handover-summary:frontier-a
+      catalog_id: frontier-a
+      class: frontier
+      tier: frontier
+      model: mock-frontier
+      provider: mock
+      family: anthropic
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 1024
+      prior_latency_ms: 1500
+      prior_cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.002
+      price_source: catalog-prior
+      available: null
+  priors_notice: Catalog cost and latency are priors to be tested, not measurements.
+    Re-run evals before treating a suggestion as a decision.
+- task_id: root-cause
+  task_type: diagnosis
+  constraints:
+    volume: low
+    latency_budget_ms: null
+    cost_sensitivity: medium
+    structured_output: false
+    reasoning_depth: high
+    quality_bar: 0.85
+  suggestions:
+  - role: baseline
+    why: A small model is a cheap baseline. Hard mixed-signal reasoning often misses
+      the bar here; that result is useful.
+    priors:
+      latency_ms: 700
+      cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: root-cause:small-a
+      catalog_id: small-a
+      class: small
+      tier: small
+      model: mock-small
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: null
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 700
+      prior_cost_per_request: 0.0002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0002
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: 'Mid reasoning model with effort=medium: first serious candidate for root-cause
+      or multi-signal diagnosis.'
+    priors:
+      latency_ms: 1000
+      cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: root-cause:mid-a:medium
+      catalog_id: mid-a
+      class: mid
+      tier: mid
+      model: mock-mid
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: medium
+      temperature: 0.0
+      max_tokens: 512
+      prior_latency_ms: 1000
+      prior_cost_per_request: 0.0008
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0008
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: Frontier reasoning models with effort medium and high. This step needs depth
+      more than raw speed; measure whether the extra effort clears the bar.
+    priors:
+      latency_ms: 1500
+      cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: root-cause:frontier-a:medium
+      catalog_id: frontier-a
+      class: frontier
+      tier: frontier
+      model: mock-frontier
+      provider: mock
+      family: anthropic
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: medium
+      temperature: 0.0
+      max_tokens: 1024
+      prior_latency_ms: 1500
+      prior_cost_per_request: 0.002
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.002
+      price_source: catalog-prior
+      available: null
+  - role: primary
+    why: Frontier reasoning models with effort medium and high. This step needs depth
+      more than raw speed; measure whether the extra effort clears the bar.
+    priors:
+      latency_ms: 1450
+      cost_per_request: 0.0018
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      label: prior-not-measured
+      price_source: catalog-prior
+    candidate:
+      id: root-cause:frontier-b:high
+      catalog_id: frontier-b
+      class: frontier
+      tier: frontier
+      model: mock-frontier
+      provider: mock
+      family: openai
+      supports_decisions: false
+      decision_adapter: null
+      output_mode: text
+      reasoning_effort: high
+      temperature: 0.0
+      max_tokens: 1024
+      prior_latency_ms: 1450
+      prior_cost_per_request: 0.0018
+      input_cost_per_mtok: null
+      output_cost_per_mtok: null
+      cost_per_request: 0.0018
+      price_source: catalog-prior
+      available: null
+  priors_notice: Catalog cost and latency are priors to be tested, not measurements.
+    Re-run evals before treating a suggestion as a decision.

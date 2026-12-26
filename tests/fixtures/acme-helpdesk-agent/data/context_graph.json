@@ -1,0 +1,180 @@
+{
+  "employees": [
+    {
+      "id": "emp-1001",
+      "name": "Maya Chen",
+      "email": "maya.chen@acme.example",
+      "phone": "+1-415-555-0142",
+      "department": "Engineering",
+      "role": "Software Engineer",
+      "manager_id": "emp-1002",
+      "location": "San Francisco",
+      "device_id": "dev-2201",
+      "groups": ["eng-all", "github-users", "figma-viewers"]
+    },
+    {
+      "id": "emp-1002",
+      "name": "Jordan Hale",
+      "email": "jordan.hale@acme.example",
+      "phone": "+1-415-555-0198",
+      "department": "Engineering",
+      "role": "Engineering Manager",
+      "manager_id": "emp-1010",
+      "location": "San Francisco",
+      "device_id": "dev-2202",
+      "groups": ["eng-all", "github-admins", "managers"]
+    },
+    {
+      "id": "emp-1003",
+      "name": "Priya Shah",
+      "email": "priya.shah@acme.example",
+      "phone": "+1-628-555-0114",
+      "department": "Design",
+      "role": "Product Designer",
+      "manager_id": "emp-1004",
+      "location": "San Francisco",
+      "device_id": "dev-2203",
+      "groups": ["design-all", "figma-editors"]
+    },
+    {
+      "id": "emp-1004",
+      "name": "Luis Ortega",
+      "email": "luis.ortega@acme.example",
+      "phone": "+1-628-555-0177",
+      "department": "Design",
+      "role": "Design Manager",
+      "manager_id": "emp-1010",
+      "location": "Austin",
+      "device_id": "dev-2204",
+      "groups": ["design-all", "figma-admins", "managers"]
+    },
+    {
+      "id": "emp-1005",
+      "name": "Alex Rivera",
+      "email": "alex.rivera@acme.example",
+      "phone": "+1-512-555-0133",
+      "department": "Sales",
+      "role": "Account Executive",
+      "manager_id": "emp-1008",
+      "location": "Austin",
+      "device_id": "dev-2205",
+      "groups": ["sales-all", "salesforce-users"]
+    },
+    {
+      "id": "emp-1006",
+      "name": "Alex Okonkwo",
+      "email": "alex.okonkwo@acme.example",
+      "phone": "+1-646-555-0160",
+      "department": "Finance",
+      "role": "Financial Analyst",
+      "manager_id": "emp-1009",
+      "location": "New York",
+      "device_id": "dev-2206",
+      "groups": ["finance-all", "netsuite-users"]
+    },
+    {
+      "id": "emp-1007",
+      "name": "Samira Patel",
+      "email": "samira.patel@acme.example",
+      "phone": "+1-206-555-0188",
+      "department": "IT",
+      "role": "IT Support Specialist",
+      "manager_id": "emp-1011",
+      "location": "Seattle",
+      "device_id": "dev-2207",
+      "groups": ["it-all", "helpdesk-agents"]
+    },
+    {
+      "id": "emp-1008",
+      "name": "Chris Nguyen",
+      "email": "chris.nguyen@acme.example",
+      "phone": "+1-512-555-0104",
+      "department": "Sales",
+      "role": "Sales Manager",
+      "manager_id": "emp-1010",
+      "location": "Austin",
+      "device_id": "dev-2208",
+      "groups": ["sales-all", "salesforce-admins", "managers"]
+    },
+    {
+      "id": "emp-1009",
+      "name": "Hannah Brooks",
+      "email": "hannah.brooks@acme.example",
+      "phone": "+1-646-555-0121",
+      "department": "Finance",
+      "role": "Finance Manager",
+      "manager_id": "emp-1010",
+      "location": "New York",
+      "device_id": "dev-2209",
+      "groups": ["finance-all", "netsuite-admins", "managers"]
+    },
+    {
+      "id": "emp-1010",
+      "name": "Elena Vasquez",
+      "email": "elena.vasquez@acme.example",
+      "phone": "+1-415-555-0101",
+      "department": "Operations",
+      "role": "VP Operations",
+      "manager_id": null,
+      "location": "San Francisco",
+      "device_id": "dev-2210",
+      "groups": ["exec-all", "managers"]
+    },
+    {
+      "id": "emp-1011",
+      "name": "Noah Kim",
+      "email": "noah.kim@acme.example",
+      "phone": "+1-206-555-0155",
+      "department": "IT",
+      "role": "IT Manager",
+      "manager_id": "emp-1010",
+      "location": "Seattle",
+      "device_id": "dev-2211",
+      "groups": ["it-all", "okta-admins", "managers"]
+    },
+    {
+      "id": "emp-1012",
+      "name": "Riley Thompson",
+      "email": "riley.thompson@acme.example",
+      "phone": "+1-303-555-0190",
+      "department": "Engineering",
+      "role": "Contractor",
+      "manager_id": "emp-1002",
+      "location": "Remote",
+      "device_id": "dev-2212",
+      "groups": ["contractors", "github-users"]
+    }
+  ],
+  "devices": [
+    { "id": "dev-2201", "hostname": "mba-maya-chen", "owner_id": "emp-1001", "os": "macOS 14.5", "compliant": true, "health": "ok", "disk_free_gb": 82, "last_seen": "2026-12-25T18:12:00Z" },
+    { "id": "dev-2202", "hostname": "mbp-jordan-hale", "owner_id": "emp-1002", "os": "macOS 14.5", "compliant": true, "health": "ok", "disk_free_gb": 140, "last_seen": "2026-12-25T19:01:00Z" },
+    { "id": "dev-2203", "hostname": "mba-priya-shah", "owner_id": "emp-1003", "os": "macOS 14.4", "compliant": true, "health": "degraded", "disk_free_gb": 11, "last_seen": "2026-12-25T17:44:00Z" },
+    { "id": "dev-2204", "hostname": "win-luis-ortega", "owner_id": "emp-1004", "os": "Windows 11", "compliant": true, "health": "ok", "disk_free_gb": 64, "last_seen": "2026-12-26T02:10:00Z" },
+    { "id": "dev-2205", "hostname": "win-alex-rivera", "owner_id": "emp-1005", "os": "Windows 11", "compliant": false, "health": "ok", "disk_free_gb": 40, "last_seen": "2026-12-24T22:18:00Z" },
+    { "id": "dev-2206", "hostname": "mbp-alex-okonkwo", "owner_id": "emp-1006", "os": "macOS 14.5", "compliant": true, "health": "ok", "disk_free_gb": 55, "last_seen": "2026-12-25T21:33:00Z" },
+    { "id": "dev-2207", "hostname": "mbp-samira-patel", "owner_id": "emp-1007", "os": "macOS 15.1", "compliant": true, "health": "ok", "disk_free_gb": 200, "last_seen": "2026-12-26T08:02:00Z" },
+    { "id": "dev-2208", "hostname": "win-chris-nguyen", "owner_id": "emp-1008", "os": "Windows 11", "compliant": true, "health": "ok", "disk_free_gb": 90, "last_seen": "2026-12-25T16:20:00Z" },
+    { "id": "dev-2209", "hostname": "mba-hannah-brooks", "owner_id": "emp-1009", "os": "macOS 14.5", "compliant": true, "health": "ok", "disk_free_gb": 70, "last_seen": "2026-12-25T15:09:00Z" },
+    { "id": "dev-2210", "hostname": "mbp-elena-vasquez", "owner_id": "emp-1010", "os": "macOS 15.1", "compliant": true, "health": "ok", "disk_free_gb": 310, "last_seen": "2026-12-26T07:40:00Z" },
+    { "id": "dev-2211", "hostname": "mbp-noah-kim", "owner_id": "emp-1011", "os": "macOS 15.1", "compliant": true, "health": "ok", "disk_free_gb": 180, "last_seen": "2026-12-26T08:11:00Z" },
+    { "id": "dev-2212", "hostname": "win-riley-thompson", "owner_id": "emp-1012", "os": "Windows 11", "compliant": false, "health": "failing", "disk_free_gb": 4, "last_seen": "2026-12-20T11:00:00Z" }
+  ],
+  "apps": [
+    { "id": "app-figma", "name": "Figma", "aliases": ["figma"], "seats_total": 40, "seats_used": 37, "groups": { "viewer": "figma-viewers", "editor": "figma-editors", "admin": "figma-admins" }, "license": "named" },
+    { "id": "app-github", "name": "GitHub", "aliases": ["github", "gh"], "seats_total": 120, "seats_used": 98, "groups": { "read": "github-users", "write": "github-users", "admin": "github-admins" }, "license": "named" },
+    { "id": "app-salesforce", "name": "Salesforce", "aliases": ["salesforce", "sfdc"], "seats_total": 30, "seats_used": 30, "groups": { "user": "salesforce-users", "admin": "salesforce-admins" }, "license": "named" },
+    { "id": "app-slack", "name": "Slack", "aliases": ["slack"], "seats_total": 250, "seats_used": 188, "groups": { "member": "slack-members", "admin": "slack-admins" }, "license": "site" },
+    { "id": "app-okta", "name": "Okta", "aliases": ["okta", "sso"], "seats_total": 250, "seats_used": 201, "groups": { "user": "okta-users", "admin": "okta-admins" }, "license": "site" },
+    { "id": "app-vpn", "name": "Acme VPN", "aliases": ["vpn", "globalprotect", "acme vpn"], "seats_total": 250, "seats_used": 201, "groups": { "user": "vpn-users" }, "license": "site" },
+    { "id": "app-zoom", "name": "Zoom", "aliases": ["zoom"], "seats_total": 80, "seats_used": 61, "groups": { "user": "zoom-users", "admin": "zoom-admins" }, "license": "named" },
+    { "id": "app-netsuite", "name": "NetSuite", "aliases": ["netsuite"], "seats_total": 15, "seats_used": 12, "groups": { "user": "netsuite-users", "admin": "netsuite-admins" }, "license": "named" },
+    { "id": "app-notion", "name": "Notion", "aliases": ["notion"], "seats_total": 200, "seats_used": 154, "groups": { "member": "notion-members", "admin": "notion-admins" }, "license": "site" }
+  ],
+  "network": {
+    "sf-office": { "latency_ms": 18, "packet_loss": 0.0, "vpn_gateway": "healthy" },
+    "austin-office": { "latency_ms": 42, "packet_loss": 0.01, "vpn_gateway": "healthy" },
+    "nyc-office": { "latency_ms": 27, "packet_loss": 0.0, "vpn_gateway": "degraded" },
+    "seattle-office": { "latency_ms": 22, "packet_loss": 0.0, "vpn_gateway": "healthy" },
+    "remote": { "latency_ms": 95, "packet_loss": 0.04, "vpn_gateway": "degraded" }
+  }
+}

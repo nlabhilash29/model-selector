@@ -1,0 +1,924 @@
+"""Run candidates, prune losers, pick a model per task."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from model_selector.budget import BudgetExceeded, BudgetPlan, SpendTracker, enforce_budget, estimate_run
+from model_selector.pricing import billed_cost
+from model_selector.config import candidates_from_config, estimate_safety_margin, max_error_rate
+from model_selector.graders.metrics import (
+    brier_score,
+    expected_calibration_error,
+    percentile,
+    threshold_sweep,
+)
+from model_selector.graders.registry import grade, judge_prompt, parse_judge_output
+from model_selector.models import (
+    Candidate,
+    CandidateResult,
+    CaseScore,
+    EvalCase,
+    TaskDecision,
+    TaskSpec,
+)
+from model_selector.pii import scrub
+from model_selector.providers.base import Provider, get_provider, render_prompt
+
+
+def run_eval(
+    tasks: list[TaskSpec],
+    cases_by_task: dict[str, list[EvalCase]],
+    cfg: dict[str, Any],
+    *,
+    offline: bool = False,
+    provider: Provider | None = None,
+    candidates_by_task: dict[str, list[Candidate]] | None = None,
+    suggestion_why: dict[str, list[str]] | None = None,
+    confirm_yes: bool = False,
+) -> dict[str, Any]:
+    from model_selector.gates import bind_plan, current, require
+    from model_selector.planhash import plan_hash
+    from model_selector.privacy import scrub_stats
+
+    if not current().plan_sha256:
+        bind_plan(
+            plan_hash(
+                {
+                    "tasks": [t.id for t in tasks],
+                    "cases": {k: [c.id for c in v] for k, v in cases_by_task.items()},
+                    "candidates": [c.get("id") for c in cfg.get("candidates") or []],
+                    "budget": cfg.get("budget_usd"),
+                    "repeats": cfg.get("repeats"),
+                    "offline": offline,
+                }
+            )
+        )
+    candidates = candidates_from_config(cfg)
+    model_warnings: list[str] = []
+    if not offline and provider is None:
+        from model_selector.modelcheck import announce, apply_model_ids, filter_listed_candidates
+
+        apply_model_ids(candidates)
+        if candidates_by_task:
+            for task_id, group in list(candidates_by_task.items()):
+                apply_model_ids(group)
+                kept, messages = filter_listed_candidates(group, offline=False)
+                candidates_by_task[task_id] = kept
+                model_warnings.extend(messages)
+        else:
+            candidates, model_warnings = filter_listed_candidates(candidates, offline=False)
+        announce(model_warnings)
+    repeats = int(cfg.get("repeats") or 1)
+    if cfg.get("budget_usd") is None:
+        raise RuntimeError("budget_usd is required. It is the test budget spend cap. There is no default.")
+    cap = float(cfg.get("budget_usd"))
+    margin = estimate_safety_margin(cfg)
+    judge_model = str(cfg.get("judge_model") or "")
+    if candidates_by_task:
+        plan = estimate_run(
+            tasks,
+            cases_by_task,
+            candidates,
+            repeats,
+            cap,
+            judge_model=judge_model,
+            safety_margin=margin,
+            candidates_by_task=candidates_by_task,
+            max_cases_per_task=cfg.get("max_cases_per_task"),
+            offline=offline,
+        )
+    else:
+        plan = estimate_run(
+            tasks,
+            cases_by_task,
+            candidates,
+            repeats,
+            cap,
+            judge_model=judge_model,
+            safety_margin=margin,
+            max_cases_per_task=cfg.get("max_cases_per_task"),
+            offline=offline,
+        )
+    enforce_budget(plan)
+    sample_values = [case.input for cases in cases_by_task.values() for case in cases]
+    providers = sorted({c.provider for c in (candidates or [])})
+    if candidates_by_task:
+        providers = sorted({c.provider for group in candidates_by_task.values() for c in group})
+    if not offline:
+        require(
+            "send",
+            {
+                "providers": providers,
+                "samples": len(sample_values),
+                "scrub": scrub_stats(sample_values),
+            },
+        )
+        require(
+            "spend",
+            {
+                "estimated_usd": plan.estimated_usd,
+                "raw_estimated_usd": plan.raw_estimated_usd,
+                "safety_margin": plan.safety_margin,
+                "margin_usd": plan.margin_usd,
+                "cap_usd": plan.cap_usd,
+                "calls": plan.n_calls,
+                "by_candidate": _spend_by_candidate(plan.breakdown),
+            },
+        )
+        if any(task.grader == "llm_judge" for task in tasks):
+            require("judge", {"judge_model": cfg.get("judge_model"), "tasks": [t.id for t in tasks if t.grader == "llm_judge"]})
+    from model_selector.gates import finish_dry_run
+
+    finish_dry_run()
+    provider = provider or get_provider(cfg.get("provider"), offline=offline)
+    tracker = SpendTracker(cap)
+    results: list[CandidateResult] = []
+    decisions: list[TaskDecision] = []
+
+    max_cases = cfg.get("max_cases_per_task")
+    checkpoint = _load_checkpoint(cfg)
+    skipped_tasks: list[str] = []
+    for task in tasks:
+        if candidates_by_task is not None and task.id not in candidates_by_task:
+            skipped_tasks.append(task.id)
+            continue
+        all_cases = [c for c in cases_by_task.get(task.id) or [] if c.approved]
+        cases = all_cases[: int(max_cases)] if max_cases else list(all_cases)
+        task_results = []
+        if candidates_by_task is not None:
+            task_candidates = list(candidates_by_task.get(task.id) or [])
+            if not task_candidates:
+                skipped_tasks.append(task.id)
+                continue
+        else:
+            task_candidates = _candidates_for_task(task, candidates)
+        for cand in task_candidates:
+            cached = checkpoint.get(f"{task.id}:{cand.id}")
+            if cached:
+                result = CandidateResult(**{k: cached[k] for k in CandidateResult.__dataclass_fields__ if k in cached})
+                task_results.append(result)
+                results.append(result)
+                continue
+            try:
+                result = _run_candidate(
+                    task,
+                    cases,
+                    cand,
+                    repeats,
+                    provider,
+                    tracker,
+                    cfg,
+                    offline=offline,
+                )
+            except BudgetExceeded:
+                raise
+            except Exception:
+                result = CandidateResult(
+                    candidate_id=cand.id,
+                    task_id=task.id,
+                    quality=0.0,
+                    pass_hat_k=0.0,
+                    cost_usd=0.0,
+                    latency_p50_ms=0.0,
+                    latency_p95_ms=0.0,
+                    n_cases=len(cases),
+                    n_repeats=repeats,
+                    metrics={"error": "candidate failed"},
+                    synthetic_only=_synthetic_only(cases),
+                    clears_bar=False,
+                    outputs=[],
+                    n_errors=len(cases),
+                    n_scored=0,
+                    error_rate=1.0,
+                    invalid=True,
+                )
+            _save_checkpoint(cfg, task.id, cand.id, result)
+            task_results.append(result)
+            results.append(result)
+        decision = decide_task(task, task_results, cfg, candidates=task_candidates)
+        expected_values = [json.dumps(case.expected, sort_keys=True, default=str) for case in all_cases if case.expected is not None]
+        if len(expected_values) >= 2 and len(set(expected_values)) == 1:
+            decision.evidence["constant_expected"] = True
+            score_source = "offline mock score" if offline else "score"
+            decision.evidence["score_note"] = (
+                "Every case has the same expected answer. "
+                f"The {score_source} may not reflect model quality."
+            )
+        decision.suggestion_why = _pick_suggestion_why(
+            list((suggestion_why or {}).get(task.id) or []),
+            decision.pick,
+        )
+        if decision.suggestion_why:
+            decision.evidence["suggestion_why"] = decision.suggestion_why
+        decisions.append(decision)
+
+    from model_selector.runcost import evaluate_run_limit
+    from model_selector.targets import target_header
+
+    decision_dicts = [d.to_dict() for d in decisions]
+    results_by_task: dict[str, list] = {}
+    for row in results:
+        payload = row.to_dict()
+        payload["meets_target"] = bool(row.clears_bar)
+        payload["model"] = next((c.model for c in candidates if c.id == row.candidate_id), row.candidate_id)
+        results_by_task.setdefault(row.task_id, []).append(payload)
+    policy = cfg.get("ranking") or {}
+    cost_hard = str(((policy.get("limits") or {}).get("cost") or "hard")) == "hard"
+    run_cost = evaluate_run_limit(
+        decision_dicts,
+        results_by_task,
+        tasks,
+        cases_by_task,
+        cfg.get("per_run_cost_limit_usd"),
+        cost_hard=cost_hard,
+    )
+    header = target_header(cfg)
+    picked = {row.get("task_id"): row.get("pick") or {} for row in decision_dicts}
+    for decision in decisions:
+        chosen = picked.get(decision.task_id) or {}
+        if chosen.get("candidate_id") and chosen.get("candidate_id") != (decision.pick or {}).get("candidate_id"):
+            decision.pick = {**(decision.pick or {}), **chosen}
+    return {
+        "budget": {
+            "estimated_usd": plan.estimated_usd,
+            "raw_estimated_usd": plan.raw_estimated_usd,
+            "safety_margin": plan.safety_margin,
+            "margin_usd": plan.margin_usd,
+            "cap_usd": plan.cap_usd,
+            "n_calls": plan.n_calls,
+            "spent_usd": round(tracker.spent, 6),
+            "cost_source": _cost_source_label(results),
+        },
+        "results": [r.to_dict() for r in results],
+        "decisions": [d.to_dict() for d in decisions],
+        "decision_objects": decisions,
+        "result_objects": results,
+        "reproducibility": _repro(tasks, cases_by_task, cfg),
+        "skipped_tasks": skipped_tasks,
+        "model_warnings": model_warnings,
+        "test_budget_usd": header.get("test_budget_usd"),
+        "per_run_cost_limit_usd": header.get("per_run_cost_limit_usd"),
+        "targets": header.get("targets"),
+        "run_cost": run_cost,
+    }
+
+
+def _pick_suggestion_why(reasons: list[str], pick: dict[str, Any]) -> list[str]:
+    model = str(pick.get("model") or "")
+    cand_id = str(pick.get("candidate_id") or "")
+    matched = []
+    for reason in reasons:
+        head = reason.split(":", 1)[0].strip()
+        if head in {model, cand_id} or (model and model in reason) or (cand_id and cand_id in reason):
+            matched.append(reason)
+    return matched[:1] if matched else []
+
+
+def _judge_provider(cfg: dict[str, Any]) -> str:
+    host, _model = _judge_host_and_model(cfg)
+    return host
+
+
+def _judge_host_and_model(cfg: dict[str, Any]) -> tuple[str, str]:
+    import os
+
+    from model_selector.providers.model_ids import judge_host_and_model, native_model_id
+
+    configured = str(cfg.get("provider") or "router").lower()
+    model = str(cfg.get("judge_model") or "")
+    if not model:
+        raise RuntimeError("judge_model is required in the config. There is no default.")
+    if configured in {"router", "auto", "litellm"}:
+        return judge_host_and_model(
+            model,
+            anthropic_key=bool(os.environ.get("ANTHROPIC_API_KEY")),
+            openai_key=bool(os.environ.get("OPENAI_API_KEY")),
+            openrouter_key=bool(os.environ.get("OPENROUTER_API_KEY")),
+        )
+    return configured, native_model_id(model, configured)
+
+
+def _candidate_available(cand: Candidate) -> bool:
+    if cand.provider in {"mock", "code"} or str(cand.model).startswith("mock-"):
+        return True
+    return True
+
+
+def _cost_source_label(results: list[CandidateResult]) -> str:
+    sources = set()
+    for row in results:
+        sources.update((row.metrics or {}).get("cost_sources") or {})
+    sources.discard("none")
+    sources.discard("offline")
+    if sources == {"provider"}:
+        return "provider usage cost"
+    if sources == {"price-table"}:
+        return "price table"
+    if "provider" in sources and "price-table" in sources:
+        return "provider usage cost where returned, otherwise price table"
+    return "price table"
+
+
+def _spend_by_candidate(breakdown: list[dict[str, Any]]) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for row in breakdown:
+        key = str(row.get("candidate_id"))
+        totals[key] = round(totals.get(key, 0.0) + float(row.get("estimated_usd") or 0.0), 6)
+    return totals
+
+
+def _candidates_for_task(task: TaskSpec, candidates: list[Candidate]) -> list[Candidate]:
+    chosen = []
+    for cand in candidates:
+        if cand.tier == "code" or cand.provider == "code":
+            from model_selector.providers.code import has_code_rule
+
+            if not has_code_rule(task.id):
+                continue
+        if cand.tier == "code" and not (task.code_eligible or task.task_type == "code" or "code" in task.suggested_tiers):
+            # Still try code when the task listed it; skip otherwise unless code_eligible.
+            if "code" not in task.suggested_tiers:
+                continue
+        if cand.tier in task.suggested_tiers or cand.tier == task.suggested_tiers[0]:
+            chosen.append(cand)
+        elif cand.id.endswith("-weak") or "weak" in cand.model:
+            chosen.append(cand)
+    return chosen or candidates
+
+
+def _run_candidate(
+    task: TaskSpec,
+    cases: list[EvalCase],
+    cand: Candidate,
+    repeats: int,
+    provider: Provider,
+    tracker: SpendTracker,
+    cfg: dict[str, Any],
+    *,
+    offline: bool,
+) -> CandidateResult:
+    per_case_pass: dict[str, list[bool]] = defaultdict(list)
+    scores: list[float] = []
+    latencies: list[float] = []
+    cost = 0.0
+    outputs: list[dict[str, Any]] = []
+    confidences: list[float] = []
+    correct_flags: list[bool] = []
+    brier_ps: list[float] = []
+    brier_ys: list[int] = []
+    prune_after = int(cfg.get("prune_after_cases") or 2)
+    early = bool(cfg.get("early_prune", True))
+    bar = _accuracy_bar(task, cfg)
+    error_limit = max_error_rate(cfg)
+    n_errors = 0
+    error_reasons: dict[str, int] = {}
+    n_attempts = 0
+    cost_sources: dict[str, int] = {}
+
+    for idx, case in enumerate(cases):
+        safe_input = scrub(case.input)
+        prompt = render_prompt(task, safe_input, cand.prompt_variant)
+        for _rep in range(max(1, repeats)):
+            from model_selector.pricing import conservative_estimate
+
+            tracker.reserve(0.0 if offline else conservative_estimate(cand, 400, 80))
+            if cand.tier in {"decision"} or cand.supports_decisions:
+                output = provider.decide(cand, task, safe_input)
+            else:
+                output = provider.complete(cand, task, safe_input, prompt)
+            charged = billed_cost(
+                cand,
+                output.cost_usd,
+                output.input_tokens,
+                output.output_tokens,
+                offline=offline,
+                cost_reported=bool(output.cost_reported),
+                reached_provider=bool(output.reached_provider),
+                error=output.error,
+            )
+            from model_selector.pricing import cost_source
+
+            source = cost_source(
+                offline=offline,
+                cost_reported=bool(output.cost_reported),
+                reported=output.cost_usd,
+                error=output.error,
+            )
+            cost_sources[source] = cost_sources.get(source, 0) + 1
+            if not offline:
+                tracker.add(charged)
+            cost += charged
+            latencies.append(output.latency_ms)
+            n_attempts += 1
+            if output.error:
+                n_errors += 1
+                reason = _error_reason(output.error)
+                error_reasons[reason] = error_reasons.get(reason, 0) + 1
+                outputs.append(
+                    {
+                        "case_id": case.id,
+                        "passed": False,
+                        "score": None,
+                        "latency_ms": output.latency_ms,
+                        "cost_usd": output.cost_usd,
+                        "error": reason,
+                    }
+                )
+                continue
+            case_score = _score_case(task, case, output, provider, cfg, offline=offline, tracker=tracker)
+            if case_score.detail.get("judge_failed"):
+                n_errors += 1
+                reason = _error_reason(str(case_score.detail.get("error") or "judge failed"))
+                error_reasons[reason] = error_reasons.get(reason, 0) + 1
+                outputs.append(
+                    {
+                        "case_id": case.id,
+                        "passed": False,
+                        "score": 0.0,
+                        "latency_ms": output.latency_ms,
+                        "cost_usd": output.cost_usd,
+                        "error": reason,
+                        "judge_failed": True,
+                        "judge": case_score.detail,
+                    }
+                )
+                continue
+            per_case_pass[case.id].append(case_score.passed)
+            scores.append(case_score.score)
+            outputs.append(
+                {
+                    "case_id": case.id,
+                    "passed": case_score.passed,
+                    "score": case_score.score,
+                    "latency_ms": output.latency_ms,
+                    "cost_usd": output.cost_usd,
+                    "error": None,
+                }
+            )
+            if case_score.detail.get("confidence") is not None:
+                confidences.append(float(case_score.detail["confidence"]))
+                correct_flags.append(case_score.passed)
+            if task.task_type == "yes_no" and case_score.detail.get("p_yes") is not None:
+                brier_ps.append(float(case_score.detail["p_yes"]))
+                brier_ys.append(int(case_score.detail.get("outcome") or 0))
+        # Early prune: after a few cases, drop a candidate that is clearly below the bar.
+        if early and idx + 1 >= prune_after and scores:
+            running = sum(scores) / len(scores)
+            if running < bar - 0.25:
+                quality = running
+                return CandidateResult(
+                    candidate_id=cand.id,
+                    task_id=task.id,
+                    quality=round(quality, 4),
+                    pass_hat_k=0.0,
+                    cost_usd=round(cost, 6),
+                    latency_p50_ms=round(percentile(latencies, 50), 1),
+                    latency_p95_ms=round(percentile(latencies, 95), 1),
+                    n_cases=idx + 1,
+                    n_repeats=repeats,
+                    metrics={"running_quality": quality, "n_errors": n_errors, "error_rate": (n_errors / n_attempts) if n_attempts else 0.0},
+                    pruned=True,
+                    prune_reason=f"quality {quality:.2f} after {idx+1} cases is well below bar {bar:.2f}",
+                    synthetic_only=_synthetic_only(cases),
+                    clears_bar=False,
+                    outputs=outputs,
+                    n_errors=n_errors,
+                    n_scored=len(scores),
+                    error_rate=round((n_errors / n_attempts) if n_attempts else 0.0, 4),
+                    invalid=bool(n_attempts and (n_errors / n_attempts) > error_limit),
+                )
+
+    quality = (sum(scores) / len(scores)) if scores else 0.0
+    pass_hat_k = _pass_hat_k(per_case_pass)
+    error_rate = (n_errors / n_attempts) if n_attempts else 0.0
+    invalid = error_rate > error_limit or (n_attempts > 0 and not scores)
+    metrics: dict[str, Any] = {
+        "mean_score": quality,
+        "pass_hat_k": pass_hat_k,
+        "n_errors": n_errors,
+        "n_scored": len(scores),
+        "error_rate": round(error_rate, 4),
+        "invalid": invalid,
+    }
+    if error_reasons:
+        metrics["error_reasons"] = dict(sorted(error_reasons.items()))
+    if cost_sources:
+        metrics["cost_sources"] = dict(sorted(cost_sources.items()))
+    if task.task_type in {"yes_no", "pick_one"} and confidences:
+        metrics["threshold_sweep"] = threshold_sweep(confidences, correct_flags)
+    if task.task_type == "yes_no" and brier_ps:
+        metrics["brier"] = round(brier_score(brier_ps, brier_ys), 4)
+        metrics["ece"] = round(expected_calibration_error(brier_ps, brier_ys), 4)
+    if task.task_type == "rank" and outputs:
+        metrics["mean_ndcg"] = quality
+        metrics["top1"] = sum(1 for o in outputs if (o.get("detail") or {}).get("top1") == 1.0) / len(outputs)
+    if task.task_type == "extraction":
+        metrics["mean_f1"] = quality
+
+    clears = (not invalid) and quality >= bar and pass_hat_k >= max(0.0, bar - 0.15)
+    return CandidateResult(
+        candidate_id=cand.id,
+        task_id=task.id,
+        quality=round(quality, 4),
+        pass_hat_k=round(pass_hat_k, 4),
+        cost_usd=round(cost, 6),
+        latency_p50_ms=round(percentile(latencies, 50), 1),
+        latency_p95_ms=round(percentile(latencies, 95), 1),
+        n_cases=len(cases),
+        n_repeats=repeats,
+        metrics=metrics,
+        synthetic_only=_synthetic_only(cases),
+        clears_bar=clears,
+        outputs=outputs,
+        n_errors=n_errors,
+        n_scored=len(scores),
+        error_rate=round(error_rate, 4),
+        invalid=invalid,
+    )
+
+
+def _score_case(
+    task: TaskSpec,
+    case: EvalCase,
+    output,
+    provider: Provider,
+    cfg: dict[str, Any],
+    *,
+    offline: bool,
+    tracker: SpendTracker,
+) -> CaseScore:
+    if task.grader == "llm_judge" and not offline:
+        judge_family = cfg.get("judge_family") or "anthropic"
+        generator_family = cfg.get("generator_family") or "openai"
+        if judge_family == generator_family:
+            return CaseScore(
+                case_id=case.id,
+                passed=False,
+                score=0.0,
+                detail={
+                    "judge": "failed",
+                    "judge_failed": True,
+                    "error": "judge family matches generator family; refusing a same-family judge",
+                },
+            )
+        host, native = _judge_host_and_model(cfg)
+        judge = Candidate(
+            id="judge",
+            tier="small",
+            model=native,
+            family=judge_family,
+            provider=host,
+            temperature=0.0,
+        )
+        prompt = judge_prompt(task, case, output)
+        judged = provider.complete(judge, task, scrub(case.input), prompt)
+        tracker.add(
+            billed_cost(
+                judge,
+                judged.cost_usd,
+                judged.input_tokens,
+                judged.output_tokens,
+                offline=offline,
+                cost_reported=bool(judged.cost_reported),
+                reached_provider=bool(judged.reached_provider),
+                error=judged.error,
+            )
+        )
+        if judged.error:
+            return CaseScore(
+                case_id=case.id,
+                passed=False,
+                score=0.0,
+                detail={"judge": "failed", "judge_failed": True, "error": judged.error, "judge_model": native, "judge_provider": host},
+            )
+        parsed = parse_judge_output(case, judged.text)
+        judge_detail = parsed.detail.get("judge")
+        # A successful judge stores a dict. Only the string markers mean the judge failed.
+        if isinstance(judge_detail, str) and judge_detail in {"unparseable", "invalid-score", "invalid-pass"}:
+            parsed.detail["judge_failed"] = True
+            parsed.passed = False
+            parsed.score = 0.0
+        return parsed
+    return grade(task, case, output)
+
+
+def _pass_hat_k(per_case_pass: dict[str, list[bool]]) -> float:
+    if not per_case_pass:
+        return 0.0
+    ok = 0
+    for flags in per_case_pass.values():
+        if flags and all(flags):
+            ok += 1
+    return ok / len(per_case_pass)
+
+
+def _accuracy_bar(task: TaskSpec, cfg: dict[str, Any]) -> float:
+    if task.quality_bar is not None:
+        return float(task.quality_bar)
+    default = ((cfg.get("targets") or {}).get("default") or {})
+    if default.get("accuracy") is not None:
+        return float(default["accuracy"])
+    if cfg.get("quality_bar") is not None:
+        return float(cfg["quality_bar"])
+    raise RuntimeError("targets.default.accuracy is required. There is no default.")
+
+
+def _synthetic_only(cases: list[EvalCase]) -> bool:
+    if not cases:
+        return True
+    return all(c.source in {"synthetic", "example"} for c in cases)
+
+
+def decide_task(
+    task: TaskSpec,
+    results: list[CandidateResult],
+    cfg: dict[str, Any],
+    candidates: list[Candidate] | None = None,
+) -> TaskDecision:
+    weights = cfg.get("weights") or {"quality": 0.55, "cost": 0.25, "latency": 0.20}
+    bar = _accuracy_bar(task, cfg)
+    error_limit = max_error_rate(cfg)
+    eligible = [
+        r
+        for r in results
+        if not r.invalid and float(getattr(r, "error_rate", 0.0) or 0.0) <= error_limit
+    ]
+    viable = [r for r in eligible if r.clears_bar and not r.pruned]
+    code_hit = next((r for r in viable if r.candidate_id == "code" or r.candidate_id.endswith("code")), None)
+    code_recommended = bool(code_hit and (task.code_eligible or task.task_type == "code"))
+
+    from model_selector.ranking import require_ranking, sort_key
+
+    policy = require_ranking(cfg) if cfg.get("ranking") else None
+    ranking = policy["priority"] if policy else "unset"
+    if viable:
+        pool = viable
+        if policy:
+            ordered = sorted(
+                pool,
+                key=lambda r: sort_key(
+                    {"quality": r.quality, "cost_usd": r.cost_usd, "latency_p95_ms": r.latency_p95_ms},
+                    policy,
+                ),
+            )
+        else:
+            ordered = sorted(pool, key=lambda r: (-r.quality, r.cost_usd, r.latency_p95_ms))
+        winner = ordered[0] if ordered else None
+        runner_up = ordered[1] if len(ordered) > 1 else None
+    else:
+        # Nothing met the accuracy target. Do not name a primary. Keep the closest result.
+        pool = [r for r in eligible if not r.pruned] or eligible or [r for r in results if not r.invalid] or results
+        ranked = sorted(pool, key=lambda r: (r.quality, -r.cost_usd, -r.latency_p95_ms), reverse=True)
+        winner = None
+        runner_up = ranked[0] if ranked else None
+
+    pool_cands = list(candidates or [])
+    cand_by_id = {c.id: c for c in pool_cands}
+    result_by_id = {r.candidate_id: r for r in results}
+    closest = winner or runner_up
+    pick_cand = cand_by_id.get(winner.candidate_id) if winner else None
+    fb_cand = cand_by_id.get(runner_up.candidate_id) if runner_up else None
+    if fb_cand is None and winner:
+        others = [r for r in eligible if r.candidate_id != winner.candidate_id and r.candidate_id in cand_by_id]
+        others.sort(key=lambda r: (r.quality, _utility(r, others or [r], weights)), reverse=True)
+        if others:
+            fb_cand = cand_by_id.get(others[0].candidate_id)
+
+    declared_model = str(task.fallback or "")
+    declared = next(
+        (
+            c
+            for c in cand_by_id.values()
+            if (c.model == declared_model or c.id == declared_model)
+            and _candidate_available(c)
+            and c.id in result_by_id
+            and (not winner or c.id != winner.candidate_id)
+        ),
+        None,
+    )
+    if declared and winner and declared.id != winner.candidate_id:
+        declared_result = result_by_id.get(declared.id)
+        # Never name a fallback that beat the pick on quality.
+        if declared_result and winner and declared_result.quality > winner.quality and not viable:
+            winner, declared_result = declared_result, winner
+            pick_cand = declared
+            fb_cand = cand_by_id.get(declared_result.candidate_id)
+        else:
+            fb_cand = declared
+    if fb_cand and not _candidate_available(fb_cand):
+        fb_cand = None
+    if fb_cand and winner:
+        fb_result = result_by_id.get(fb_cand.id)
+        if fb_result and fb_result.quality > winner.quality:
+            winner, fb_result = fb_result, winner
+            pick_cand = cand_by_id.get(winner.candidate_id)
+            fb_cand = cand_by_id.get(fb_result.candidate_id)
+    threshold = float(task.confidence_threshold or cfg.get("confidence_threshold") or 0.6)
+
+    pick = {
+        "candidate_id": winner.candidate_id if winner else None,
+        "tier": pick_cand.tier if pick_cand else None,
+        "model": pick_cand.model if pick_cand else None,
+        "provider": pick_cand.provider if pick_cand else None,
+        "temperature": pick_cand.temperature if pick_cand else None,
+        "max_tokens": pick_cand.max_tokens if pick_cand else None,
+        "reasoning_effort": pick_cand.reasoning_effort if pick_cand else None,
+        "output_mode": pick_cand.output_mode if pick_cand else None,
+        "prompt_variant": pick_cand.prompt_variant if pick_cand else None,
+        "provider_pin": pick_cand.provider_pin if pick_cand else None,
+    }
+    fallback_model = fb_cand.model if fb_cand else None
+    if not fallback_model and declared_model and declared_model.lower() not in {"frontier", "human", "llm"}:
+        fallback_model = declared_model
+    if fallback_model in {"frontier", "human", "llm"}:
+        fallback_model = None
+    if not fallback_model and fb_cand:
+        fallback_model = fb_cand.model
+    handover = bool(task.handover_to_human or not winner)
+    latency_limit = task.latency_budget_ms
+    slower = bool(winner and latency_limit and winner.latency_p95_ms > float(latency_limit))
+    fallback = {
+        "tier": fb_cand.tier if fb_cand else (pick_cand.tier if pick_cand else "small"),
+        "model": fallback_model,
+        "candidate_id": fb_cand.id if fb_cand else None,
+        "when": {"confidence_below": threshold} if task.task_type in {"yes_no", "pick_one"} else {"on_fail": True},
+        "confidence_threshold": threshold,
+        "handover_to_human": handover,
+    }
+    why = _why(task, winner or closest, runner_up if winner else None, bar, viable, slower=slower, latency_limit=latency_limit)
+    evidence = {
+        "quality_bar": bar,
+        "latency_budget_ms": latency_limit,
+        "ranking": ranking,
+        "slower_than_limit": slower,
+        "closest": {
+            "candidate_id": closest.candidate_id,
+            "quality": closest.quality,
+            "cost_usd": closest.cost_usd,
+            "latency_p95_ms": closest.latency_p95_ms,
+            "model": (cand_by_id.get(closest.candidate_id).model if cand_by_id.get(closest.candidate_id) else closest.candidate_id),
+        } if closest else None,
+        "weights": weights,
+        "candidates": [r.to_dict() for r in results],
+        "pick_quality": winner.quality if winner else None,
+        "pick_cost_usd": winner.cost_usd if winner else None,
+        "pick_latency_p50_ms": winner.latency_p50_ms if winner else None,
+        "pick_latency_p95_ms": winner.latency_p95_ms if winner else None,
+        "call_sites": task.call_sites,
+        "metrics": winner.metrics if winner else {},
+        "below_bar": not bool(winner),
+        "pick_error_rate": winner.error_rate if winner else None,
+        "pick_invalid": bool(winner.invalid) if winner else None,
+    }
+    snippet = _snippet(task, pick, fallback)
+    return TaskDecision(
+        task_id=task.id,
+        task_type=task.task_type,
+        pick=pick,
+        fallback=fallback,
+        why=why,
+        evidence=evidence,
+        config_snippet=snippet,
+        synthetic_only=any(r.synthetic_only for r in results) and all(r.synthetic_only for r in results),
+        code_recommended=code_recommended or (pick.get("tier") == "code"),
+        handover_to_human=handover,
+    )
+
+
+def _utility(result: CandidateResult, pool: list[CandidateResult], weights: dict[str, float]) -> float:
+    costs = [r.cost_usd for r in pool] or [0.0]
+    lats = [r.latency_p50_ms for r in pool] or [0.0]
+    max_c = max(costs) or 1.0
+    max_l = max(lats) or 1.0
+    q = result.quality
+    c = 1.0 - (result.cost_usd / max_c if max_c else 0.0)
+    lat = 1.0 - (result.latency_p50_ms / max_l if max_l else 0.0)
+    # Prefer candidates that clear the bar.
+    bonus = 0.15 if result.clears_bar else 0.0
+    return (
+        float(weights.get("quality", 0.55)) * q
+        + float(weights.get("cost", 0.25)) * c
+        + float(weights.get("latency", 0.20)) * lat
+        + bonus
+    )
+
+
+def _why(
+    task: TaskSpec,
+    winner: CandidateResult | None,
+    runner_up: CandidateResult | None,
+    bar: float,
+    viable: list[CandidateResult],
+    *,
+    slower: bool = False,
+    latency_limit: float | None = None,
+) -> str:
+    if not winner:
+        return "No candidate produced a result."
+    if not viable:
+        return (
+            f"No model meets the target yet. Closest is {winner.candidate_id}, "
+            f"which scored {winner.quality:.2f} against the {bar:.2f} accuracy target."
+        )
+    sentence = (
+        f"{winner.candidate_id} met the {bar:.2f} accuracy target with a score of {winner.quality:.2f}."
+    )
+    if slower and latency_limit:
+        sentence += f" It is slower than the {latency_limit:.0f} ms limit."
+    if runner_up:
+        sentence += f" {runner_up.candidate_id} is the secondary model."
+    return sentence
+
+
+def _snippet(task: TaskSpec, pick: dict[str, Any], fallback: dict[str, Any]) -> str:
+    return (
+        f"# task: {task.id}\n"
+        f"model: {pick.get('model')}\n"
+        f"tier: {pick.get('tier')}\n"
+        f"temperature: {pick.get('temperature')}\n"
+        f"max_tokens: {pick.get('max_tokens')}\n"
+        f"output_mode: {pick.get('output_mode')}\n"
+        f"fallback: {fallback.get('model')}\n"
+        f"handover_to_human: {str(bool(fallback.get('handover_to_human'))).lower()}\n"
+        f"confidence_threshold: {fallback.get('confidence_threshold')}\n"
+    )
+
+
+def save_run(out_dir: Path, payload: dict[str, Any]) -> None:
+    from model_selector.report.render import _public_run
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "run.json").write_text(json.dumps(_public_run(payload), indent=2, default=str), encoding="utf-8")
+
+
+def _repro(tasks, cases_by_task, cfg) -> dict[str, Any]:
+    import hashlib
+
+    blob = json.dumps(
+        {
+            "tasks": [t.id for t in tasks],
+            "cases": {k: [c.id for c in v] for k, v in cases_by_task.items()},
+            "candidates": [c.get("model") for c in cfg.get("candidates") or []],
+            "seed": cfg.get("seed") or 0,
+        },
+        sort_keys=True,
+        default=str,
+    )
+    return {
+        "seed": int(cfg.get("seed") or 0),
+        "dataset_sha256": hashlib.sha256(blob.encode()).hexdigest(),
+        "judge_model": cfg.get("judge_model"),
+        "generator_model": cfg.get("generator_model"),
+    }
+
+
+def _checkpoint_path(cfg: dict[str, Any]):
+    from pathlib import Path
+
+    raw = cfg.get("checkpoint_path") or ".model-selector/runs/current/state.json"
+    return Path(raw)
+
+
+def _load_checkpoint(cfg: dict[str, Any]) -> dict[str, Any]:
+    path = _checkpoint_path(cfg)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data.get("candidates") or {}
+
+
+def _save_checkpoint(cfg: dict[str, Any], task_id: str, cand_id: str, result: CandidateResult) -> None:
+    path = _checkpoint_path(cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    current = _load_checkpoint(cfg)
+    row = result.to_dict()
+    row.pop("outputs", None)
+    current[f"{task_id}:{cand_id}"] = row
+    path.write_text(json.dumps({"candidates": current}, indent=2), encoding="utf-8")
+
+
+def _error_reason(error: Any) -> str:
+    """Short, secret-free reason for a failed call, so errors are not read as scores."""
+    text = str(error or "").lower()
+    if "daily quota" in text:
+        return "daily quota exhausted (HTTP 429)"
+    if "429" in text:
+        return "rate limited (HTTP 429)"
+    match = re.search(r"http (\d{3})", text)
+    if match:
+        return f"provider HTTP {match.group(1)}"
+    if "timed out" in text or "timeout" in text:
+        return "timed out"
+    if "no_code_rule" in text:
+        return "no code rule registered"
+    if "network guard" in text or "refusing" in text:
+        return "blocked by network guard"
+    return "call failed"

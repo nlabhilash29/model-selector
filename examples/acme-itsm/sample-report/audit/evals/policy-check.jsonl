@@ -1,0 +1,3 @@
+{"id": "policy-check-real-6", "task_id": "policy-check", "input": "Temporary Figma admin while the usual owner is out", "expected": "yes", "source": "real", "approved": true, "metadata": {}}
+{"id": "policy-check-real-12", "task_id": "policy-check", "input": {"text": "Design employee asks for Figma admin", "employment": "employee"}, "expected": "yes", "source": "real", "approved": true, "metadata": {}}
+{"id": "policy-check-real-13", "task_id": "policy-check", "input": {"text": "Contractor asks for Figma admin", "employment": "contractor"}, "expected": "no", "source": "real", "approved": true, "metadata": {}}

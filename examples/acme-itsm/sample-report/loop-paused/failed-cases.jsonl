@@ -1,0 +1,3 @@
+{"case_id": "gateway-classify-ex-3", "task_id": "gateway-classify", "input": "The design app has been unusable since standup", "expected": "Incident", "predicted": 0.0}
+{"case_id": "gateway-classify-ex-4", "task_id": "gateway-classify", "input": "Please open a change window for the VPN release", "expected": "Change", "predicted": 0.0}
+{"case_id": "gateway-classify-ex-2", "task_id": "gateway-classify", "input": "My laptop is slow", "expected": "Incident", "predicted": 0.0}

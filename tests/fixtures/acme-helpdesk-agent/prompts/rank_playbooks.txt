@@ -1,0 +1,11 @@
+Rank the Acme IT playbooks for this ticket. Return the best matches first.
+
+Classification: $kind
+Anchors: $anchors
+Message: $message
+
+Playbooks:
+$playbooks
+
+Return JSON only:
+{"ranked": [{"id": string, "score": number, "why": string}]}

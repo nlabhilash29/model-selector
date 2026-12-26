@@ -1,0 +1,19 @@
+kind: pipeline
+id: parcel-router
+units:
+- id: parcel-router
+  steps:
+  - id: choose-lane
+    text: Model call choose-lane
+    task_type: pick_one
+    choices: [ground, air, hold]
+    handling: decision
+  - id: needs-review
+    text: Model call needs-review
+    task_type: yes_no
+    handling: decision
+  - id: extract-parcel
+    text: Model call extract-parcel
+    task_type: extraction
+    fields: [destination, weight_kg]
+    handling: small

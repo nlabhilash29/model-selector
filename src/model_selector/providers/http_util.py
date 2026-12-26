@@ -1,0 +1,191 @@
+"""Small HTTP helpers. Keys come from the environment and are never logged."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from model_selector.limits import MAX_HTTP_BYTES
+from model_selector.netguard import UnsafeURL, check_url, guarded_client, redirect_target
+from model_selector.secrets import redact_headers
+
+MAX_REDIRECTS = 3
+
+
+def env_key(*names: str) -> str | None:
+    from model_selector.secrets import keychain_secret
+
+    for name in names:
+        value = os.environ.get(name) or keychain_secret(name)
+        if value:
+            return value
+    return None
+
+
+_LAST_CALL = 0.0
+MIN_INTERVAL_S = float(os.environ.get("MODEL_SELECTOR_MIN_INTERVAL_S") or 0.05)
+
+# Per-host pacing. Groq's free tier allows 100 requests per day per model, and a
+# burst of calls plus retries can use that up, so Groq calls are spaced out.
+_LAST_HOST_CALL: dict[str, float] = {}
+HOST_MIN_INTERVAL_S = {"api.groq.com": 2.0}
+MAX_RETRY_WAIT_S = 30.0
+
+
+def post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
+    data = _request("POST", url, headers, timeout, json_body=payload)
+    if not isinstance(data, dict):
+        raise RuntimeError("Expected JSON object from provider")
+    return data
+
+
+def get_json(url: str, headers: dict[str, str], params: dict[str, Any] | None = None, timeout: float = 60.0) -> Any:
+    return _request("GET", url, headers, timeout, params=params)
+
+
+class _NoRetry(RuntimeError):
+    """A provider error that retrying cannot fix."""
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlparse
+
+    return (urlparse(url).hostname or "").lower()
+
+
+def _pace(url: str) -> None:
+    import time
+
+    global _LAST_CALL
+    host = _host(url)
+    wait = MIN_INTERVAL_S - (time.monotonic() - _LAST_CALL)
+    host_gap = float(os.environ.get("MODEL_SELECTOR_GROQ_MIN_INTERVAL_S") or HOST_MIN_INTERVAL_S.get(host, 0.0))
+    if host in _LAST_HOST_CALL and host_gap > 0:
+        wait = max(wait, host_gap - (time.monotonic() - _LAST_HOST_CALL[host]))
+    if wait > 0:
+        time.sleep(wait)
+
+
+def _mark(url: str) -> None:
+    import time
+
+    global _LAST_CALL
+    _LAST_CALL = time.monotonic()
+    _LAST_HOST_CALL[_host(url)] = _LAST_CALL
+
+
+def _daily_quota_exhausted(response: Any) -> bool:
+    """True when a 429 says a per-day limit is used up. Retrying cannot help then."""
+    try:
+        text = response.text.lower()
+    except Exception:
+        return False
+    return "per day" in text or "(rpd)" in text or "requests per day" in text
+
+
+def _retry_wait(response: Any, delay: float) -> float:
+    """Honour Retry-After when present, capped so a run does not stall."""
+    raw = response.headers.get("retry-after") if response is not None else None
+    try:
+        if raw is not None:
+            return min(MAX_RETRY_WAIT_S, max(delay, float(raw)))
+    except ValueError:
+        pass
+    return delay
+
+
+def _request(method: str, url: str, headers: dict[str, str], timeout: float, json_body=None, params=None) -> Any:
+    import time
+
+    from model_selector.netguard import network_forbidden
+
+    if network_forbidden():
+        raise RuntimeError("offline mode forbids network calls")
+    _check_url(url)
+    delay = 1.0
+    last_error = "request failed"
+    for attempt in range(3):
+        _pace(url)
+        try:
+            response = _send(method, url, headers, timeout, json_body=json_body, params=params)
+            _mark(url)
+            if response.status_code == 429 and _daily_quota_exhausted(response):
+                raise _NoRetry("provider returned HTTP 429 (daily quota exhausted)")
+            if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
+                time.sleep(_retry_wait(response, delay))
+                delay *= 2
+                continue
+            if response.status_code >= 400:
+                hint = _unsupported_param_hint(response)
+                raise _NoRetry(f"provider returned HTTP {response.status_code}{hint}")
+            if len(response.content) > MAX_HTTP_BYTES:
+                raise RuntimeError("provider response exceeded the size limit")
+            return response.json()
+        except _NoRetry as exc:
+            raise RuntimeError(str(exc))
+        except UnsafeURL:
+            raise RuntimeError("provider URL was refused by the network guard")
+        except Exception as exc:
+            # Never include headers or body text; they can carry credentials.
+            _ = redact_headers(headers)
+            name = type(exc).__name__
+            if "Timeout" in name:
+                last_error = "provider timed out"
+            elif isinstance(exc, RuntimeError) and str(exc).startswith("provider "):
+                last_error = str(exc)
+            else:
+                last_error = "provider request failed"
+        if attempt < 2:
+            time.sleep(delay)
+            delay *= 2
+    raise RuntimeError(last_error)
+
+
+def _send(method: str, url: str, headers: dict[str, str], timeout: float, json_body=None, params=None):
+    current = url
+    current_method = method
+    body = json_body
+    query = params
+    with guarded_client(timeout=timeout) as client:
+        for _ in range(MAX_REDIRECTS + 1):
+            _check_url(current)
+            response = client.request(current_method, current, headers=headers, json=body, params=query)
+            if response.status_code not in {301, 302, 303, 307, 308}:
+                return response
+            location = response.headers.get("location")
+            if not location:
+                raise RuntimeError("provider returned HTTP 302")
+            current = redirect_target(current, location)
+            _check_url(current)
+            if response.status_code in {301, 302, 303} and current_method != "GET":
+                current_method = "GET"
+                body = None
+            query = None
+        raise RuntimeError("provider redirected too many times")
+
+
+def _unsupported_param_hint(response) -> str:
+    """Name rejected optional parameters without copying the response body."""
+    try:
+        text = (response.text or "")[:800].lower()
+    except Exception:
+        return ""
+    names = []
+    for name in (
+        "response_format",
+        "temperature",
+        "max_tokens",
+        "reasoning",
+        "reasoning_effort",
+        "provider",
+        "usage",
+    ):
+        if name in text or name.replace("_", " ") in text:
+            names.append(name)
+    if not names:
+        return ""
+    return " unsupported " + ",".join(names)
+
+
+def _check_url(url: str) -> None:
+    check_url(url)

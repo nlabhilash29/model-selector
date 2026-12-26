@@ -1,0 +1,192 @@
+# model-selector
+
+model-selector is a local tool for choosing which model, if any, should handle each step of an application. You set the targets, the budget, and how models are ranked. The tool tests candidates on your cases and writes a report. It does not change production by itself.
+
+## What it does
+
+You describe the steps, or point the tool at a repository that already calls models. After you approve the plan and the spend, it runs the candidates you chose and writes a primary model and a secondary model for each step. A step that is a fixed rule can stay as **Simple rules (no AI)**.
+
+The recommendation is a file and, if you ask, a reviewable pull request. The tool never merges that pull request.
+
+## Three ways to start
+
+```mermaid
+flowchart TD
+  start[What do you have today?]
+  start -->|A design, and no code yet| plan[Plan]
+  start -->|Code that already calls models| audit[Audit]
+  start -->|A live app and saved evals| watch[Watch]
+  plan --> report[Report: primary and secondary model per step]
+  audit --> report
+  watch --> changed{Did another model win under your ranking?}
+  changed -->|Yes| report
+  changed -->|No| quiet[No change recommended]
+```
+
+| Entry point | Use it when | What you get |
+| --- | --- | --- |
+| **Plan** | You have a design doc, a PDF, or a diagram, and the code is not written yet | Inferred steps, a test plan, and a recommendation for each step |
+| **Audit** | The code already calls models | The call sites, a re-test, and a patch you can review |
+| **Watch** | A choice is already live | A re-run when candidates change, and a report only if another model wins under your ranking |
+
+## Quickstart
+
+From a fresh checkout:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install .
+model-selector --help
+model-selector plan examples/support-ticket-bot/design.md \
+  --offline \
+  --config examples/support-ticket-bot/model-selector.yaml \
+  --out .model-selector/plan
+```
+
+On Windows, activate with `.venv\Scripts\activate`.
+
+The offline run uses a mock provider. It does not need API keys. Open `.model-selector/plan/report.md`.
+
+To audit a repository that already calls models:
+
+```bash
+model-selector audit path/to/your-repo \
+  --offline \
+  --config path/to/model-selector.yaml \
+  --logs path/to/calls.jsonl \
+  --out .model-selector/audit
+```
+
+
+For a live run, you choose the gateway and the models. LiteLLM, OpenRouter, Azure OpenAI, and OpenAI are supported. Keys stay in the environment.
+
+## Add your own model gateway
+
+Any OpenAI-compatible gateway can be added in `model-selector.yaml`. The key stays in the environment variable you name. The host is allowed because the config names its base URL. You can also add hosts with `MODEL_SELECTOR_ALLOWED_HOSTS`.
+
+```yaml
+providers:
+  - name: my-gateway
+    type: openai-compatible
+    base_url: https://gateway.example/v1
+    api_key_env: MY_GATEWAY_API_KEY
+models:
+  - id: my-gateway-small
+    model: my-org/my-model
+    provider: my-gateway
+    class: small
+    input_cost_per_mtok: 0.10
+    output_cost_per_mtok: 0.40
+```
+
+```bash
+export MY_GATEWAY_API_KEY=...
+model-selector plan path/to/design.md --config model-selector.yaml --out .model-selector/plan
+```
+
+A localhost gateway is allowed when that base URL is in the same config.
+
+```bash
+model-selector plan path/to/your-design.md --config path/to/model-selector.yaml --out .model-selector/plan
+model-selector audit path/to/your-repo --config path/to/model-selector.yaml --logs path/to/calls.jsonl --out .model-selector/audit
+```
+
+See [docs/getting-started.md](docs/getting-started.md) for the knobs you set.
+
+## Knobs you decide
+
+The tool does not pick these for you. A non-interactive run stops with an error if a required choice is missing.
+
+- **Ranking priority.** Accuracy, speed, cost, or a custom order or weights.
+- **Hard or soft limits.** A hard limit rejects a model that misses it. A soft limit still allows the model, and the report flags the miss.
+- **Test budget.** The spend cap for the whole evaluation.
+- **Production cost limit per agent run.** Optional. The recommended combination must fit this limit.
+- **Accuracy and speed targets.** One global pair, or per-step overrides. The tool asks whether every step uses the same targets.
+- **Max rounds.** How many selection rounds you allow.
+- **Judge model and candidate models.** You name them in config. The tool does not ship a default model for a tier.
+- **Calibration.** You approve or change whether each step is code or a model.
+
+At the run-plan approval gate, the tool shows these ranking options and records your choice in `approvals.yaml`.
+
+## Approval gates
+
+Nothing paid runs without approval. The ordered flow is `model-selector flow`.
+
+1. **Calibration.** You approve or change the proposed handling of each step.
+2. **Data access.** Logs are not read until you approve this gate.
+3. **Run plan.** You review the steps, candidates, targets, ranking, and budget.
+4. **Spend cap.** The estimate is checked before any paid call.
+5. **Between-rounds pick.** If a step misses, the loop pauses and you choose the next round.
+6. **PR output.** A pull request can be opened for review. It is never merged by the tool.
+
+## Privacy
+
+Before a case is sent to a model, the tool scrubs emails, phone numbers, and similar identifiers. You can list catalog terms that should stay readable. Reports keep scores and model names. They do not print raw case text.
+
+## How to read the results
+
+The report shows the ranking priority you chose and the targets for each step, then a full table for each scenario type. Steps are numbered. The Step column describes the step in terms of the request being tested, not a generic stage name.
+
+| Step | Models suggested and tested | Primary model | Reason | Secondary model | Reason |
+| --- | --- | --- | --- | --- | --- |
+
+If no model meets a hard limit, the primary column says **No model meets the target yet** and names the closest model.
+
+If Audit finds no call sites, it warns and asks you to declare wrappers or call sites in `model-selector.yaml`. Nested logs with a `steps` list are split by step. Generated files `pipeline.yaml`, `calibration.yaml`, and `approvals.yaml` belong in the target repo's ignore list unless you mean to commit them. Scrubbed log cases are written owner-only to `log-cases.jsonl` in the run output directory. See [docs/getting-started.md](docs/getting-started.md).
+
+## Cost
+
+You set the budget. The tool estimates the run before any paid call and stops if the estimate is over the cap you approved.
+
+## Samples
+
+Folders under `examples/` are samples. Their config files contain that sample's settings, not rules of the tool. `examples/support-ticket-bot` is a small three-step app. `examples/acme-service-desk` is a larger fictional service-desk sample. `tests/fixtures/parcel-router` is a warehouse fixture with CSV logs.
+
+## FAQ
+
+**Does the tool prefer accuracy, speed, or cost?** You choose. The report shows the priority you recorded.
+
+**What if a limit is soft?** A model that misses a soft limit can still be recommended, and the reason says which limit it missed.
+
+**What if nothing meets a hard limit?** The report says no model meets the target yet. It does not change your target.
+
+**Can I use my own gateway?** Yes. See [docs/providers.md](docs/providers.md).
+
+**Will it change production by itself?** No.
+
+## Docs
+
+- [docs/getting-started.md](docs/getting-started.md)
+- [docs/providers.md](docs/providers.md)
+- [docs/architecture.md](docs/architecture.md)
+- [docs/security.md](docs/security.md)
+
+## Known limitations
+
+- Offline runs use a mock provider. Those scores validate that the flow, graders, and logs are wired correctly. They do not measure model quality.
+- If a logged expected answer is not determined by the logged input, the offline mock cannot recover that answer. A low score in that case is a mock limitation, not a live-model measurement.
+- The offline mock answers from the input shape only. It does not use practice-agent step ids, field names, or domain words such as contractor or admin access. A lower fixture score after that change is a mock limitation.
+- Audit and loop score the same cases with the same grader. A pick can still differ only when the two runs were given different candidate lists.
+- Plan does not read production logs. Steps with no design examples or approved eval cases are listed as having no cases.
+- A logged input that is truncated or invalid JSON is reported and left unscored. The tool does not invent the missing text.
+- An empty ranking or a missing expected answer is reported and left unscored.
+- Step ids match across hyphen, underscore, and case differences. An explicit `log_mapping.step_map` still wins.
+- `apply --open-pr` commits the review branch locally. A GitHub remote can open a pull request. Any other remote is left for you to open on that host. The tool never pushes a non-GitHub remote and never merges.
+- A repository `plugin.py` runs only after `--allow-plugin`.
+- Live calls need the gateway key in the environment. Offline mode needs no key.
+
+## Tests
+
+```bash
+python3 -m pip install -e ".[dev]"
+pytest
+```
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026 Abhilash N L.

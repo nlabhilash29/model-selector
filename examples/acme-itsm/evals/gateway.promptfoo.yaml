@@ -1,0 +1,17 @@
+prompts:
+  - "Pick one ticket type for: {{input}}"
+providers:
+  - openai:gpt-4o-mini
+tests:
+  - description: figma-admin
+    vars:
+      input: I need admin access to Figma
+    assert:
+      - type: equals
+        value: Service Request
+  - description: laptop-slow
+    vars:
+      input: My laptop is slow
+    assert:
+      - type: equals
+        value: Incident

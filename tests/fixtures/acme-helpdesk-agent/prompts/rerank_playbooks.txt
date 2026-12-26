@@ -1,0 +1,10 @@
+The first playbook did not meet the definition of done. Re-rank the remaining playbooks.
+
+Failed playbook: $failed_playbook
+Explanation: $explanation
+Remaining:
+$remaining
+Message: $message
+
+Return JSON only:
+{"ranked": [{"id": string, "score": number, "why": string}]}

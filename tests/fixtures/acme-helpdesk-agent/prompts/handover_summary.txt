@@ -1,0 +1,7 @@
+Write a handover summary for the human queue. Include who, what they asked, what was tried, and what the human should do next. Do not include secrets.
+
+Ticket:
+$ticket
+
+Return JSON only:
+{"summary": string, "queue": string, "priority": "low" | "normal" | "high"}
