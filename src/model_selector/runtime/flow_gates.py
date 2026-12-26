@@ -10,6 +10,7 @@ from typing import Any
 
 from model_selector.config import dump_yaml, load_yaml
 from model_selector.gates import require
+from model_selector.interactive import stdin_is_interactive
 from model_selector.pii import scrub
 from model_selector.privacy import restrict_file
 from model_selector.runtime.calibration import (
@@ -112,7 +113,9 @@ def run_calibration_cli(example_dir: Path, *, approve: bool, approver: str, chan
             raise RuntimeError(f"change must look like unit.step=code, got {item}")
         key, handling = item.split("=", 1)
         parsed[key.strip()] = handling.strip()
-    if not approve and sys.stdin.isatty():
+    from model_selector.interactive import stdin_is_interactive
+
+    if not approve and stdin_is_interactive():
         from model_selector.interactive import ask
 
         answer = ask("Accept the suggested split? [y] accept / [e] edit / [n] reject: ", optional=True).strip().lower()
@@ -246,13 +249,13 @@ def run_flow(
         budget=budget,
         per_run_cost_limit=per_run_cost_limit,
         per_step_targets=per_step_targets,
-        interactive=sys.stdin.isatty(),
+        interactive=stdin_is_interactive(),
         tasks=plugin.tasks(),
     )
     try:
         policy = require_ranking(cfg)
     except RankingRequired:
-        if not sys.stdin.isatty():
+        if not stdin_is_interactive():
             raise
         from model_selector.loop import _prompt_ranking
 

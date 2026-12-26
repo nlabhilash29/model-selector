@@ -14,6 +14,7 @@ from model_selector.design import parse_design_file
 from model_selector.engine import run_eval, save_run
 from model_selector.importers.base import import_evals
 from model_selector.infer import infer_task_type, slugify, suggested_grader
+from model_selector.interactive import stdin_is_interactive
 from model_selector.models import Candidate, EvalCase, TaskSpec
 from model_selector.pii import scrub
 from model_selector.report.render import write_report
@@ -67,7 +68,7 @@ def plan(
     except RankingRequired:
         import sys
 
-        if not sys.stdin.isatty():
+        if not stdin_is_interactive():
             raise
         from model_selector.loop import _prompt_ranking
 
@@ -298,7 +299,7 @@ def audit(
     except RankingRequired:
         import sys
 
-        if not sys.stdin.isatty():
+        if not stdin_is_interactive():
             raise
         from model_selector.loop import _prompt_ranking
 
@@ -730,18 +731,27 @@ def _open_review_pr(repo: Path | None, out_dir: Path, written: dict[str, str]) -
                     raise RuntimeError(f"refusing to patch a symlink: {rel}")
                 if line.startswith("+++ b/"):
                     touched.append(rel)
-        run_git(["apply", "--", str(patch.resolve())], cwd=repo, check=False)
+        applied = run_git(["apply", "--", str(patch.resolve())], cwd=repo, check=False)
+        if applied.returncode != 0:
+            detail = (applied.stderr or applied.stdout or "git apply failed").strip()
+            raise RuntimeError(
+                f"The review patch did not apply on {branch}. {detail} "
+                "Nothing was pushed or merged."
+            )
     if touched:
         run_git(["add", "--", *touched], cwd=repo, check=False)
     if not can_commit:
-        raise RuntimeError(
+        return (
             f"Branch {branch} has the patch staged only. "
             "Set git user.name and user.email, then commit on that branch. Nothing was pushed or merged."
         )
     committed_run = run_git(["commit", "-m", "Apply model-selector decisions"], cwd=repo, check=False)
     if committed_run.returncode != 0:
         detail = (committed_run.stderr or committed_run.stdout or "git commit failed").strip()
-        raise RuntimeError(f"Branch {branch} was not committed. {detail}")
+        raise RuntimeError(
+            f"Branch {branch} was not committed. {detail} "
+            "Nothing was pushed or merged."
+        )
     if "github.com" not in remote_url:
         return (
             f"Remote is not GitHub ({remote_url or 'none'}). "

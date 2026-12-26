@@ -768,15 +768,12 @@ def test_apply_without_git_identity_says_staged_only(tmp_path: Path, monkeypatch
     configure(flags={"logs"}, approver="accept", audit_path=tmp_path / "a.jsonl")
     audited = audit(repo, out_dir=tmp_path / "audit", config_path=repo / "model-selector.yaml", offline=True, logs=[_logs(repo)])
     configure(flags={"write", "pr"}, approver="accept", audit_path=tmp_path / "a.jsonl")
-    try:
-        apply(Path(audited["decisions"]), out_dir=tmp_path / "pr", repo=repo, open_pr=True)
-        raised = False
-    except RuntimeError as exc:
-        raised = True
-        message = str(exc)
-    assert raised
+    written = apply(Path(audited["decisions"]), out_dir=tmp_path / "pr", repo=repo, open_pr=True)
+    message = written.get("pull_request") or ""
     assert "staged only" in message
+    assert "Nothing was pushed or merged" in message
     assert "has the patch committed" not in message
+    assert written.get("merged") is False
 
 
 def test_constant_expected_answer_is_flagged_in_the_report(tmp_path: Path):

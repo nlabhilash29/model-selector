@@ -29,6 +29,12 @@ MODEL_ASSIGN = re.compile(r"""(model\s*[:=]\s*['"])([^'"]+)(['"])""")
 class CodeEditAdapter(OutputAdapter):
     name = "code"
 
+    def write(self, decisions: dict[str, Any], dest: Path) -> Path:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # Write bytes so Windows does not rewrite patch newlines to CRLF.
+        dest.write_bytes(self.render(decisions).encode("utf-8"))
+        return dest
+
     def __init__(self, repo: Path | None = None) -> None:
         self.repo = Path(repo) if repo else None
 
@@ -46,7 +52,8 @@ class CodeEditAdapter(OutputAdapter):
             from model_selector.pathsafety import inside
 
             path = inside(self.repo, self.repo / rel)
-            original = path.read_text(encoding="utf-8")
+            # Keep the file's own newlines so the patch applies on Windows checkouts.
+            original = path.read_bytes().decode("utf-8")
             updated = original
             # Apply later lines first so earlier line numbers stay valid.
             ordered = sorted(items, key=lambda c: int(c.get("line") or 0), reverse=True)

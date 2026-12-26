@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 
@@ -10,10 +11,31 @@ class NoInteractiveInput(RuntimeError):
 
 
 def stdin_is_interactive() -> bool:
-    """True only when a person can answer a prompt on this stdin."""
+    """True only when a person can answer a prompt on this stdin.
+
+    On Windows, ``NUL`` is a character device and ``isatty()`` is true, including
+    when a command is started with stdin redirected from NUL. A real console
+    answers GetConsoleMode; NUL does not.
+    """
     stream = sys.stdin
     try:
-        return bool(stream is not None and stream.isatty())
+        if stream is None or not stream.isatty():
+            return False
+    except Exception:
+        return False
+    if os.name == "nt":
+        return _windows_console(stream)
+    return True
+
+
+def _windows_console(stream) -> bool:
+    try:
+        import ctypes
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(stream.fileno())
+        mode = ctypes.c_uint()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
     except Exception:
         return False
 

@@ -50,6 +50,21 @@ def test_portkey_writes_config():
     assert "fallback" in text
 
 
+def test_code_edit_patch_applies_to_crlf_source(tmp_path: Path):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    source = repo / "gateway_classify.py"
+    source.write_bytes(b'client.chat.completions.create(model="anthropic/claude-sonnet-4")\r\n')
+    patch_path = CodeEditAdapter(repo=repo).write(_doc(), tmp_path / "model-selector.patch")
+    patch = patch_path.read_bytes()
+    assert b"\r\n" in patch
+    applied = subprocess.run(["git", "apply", "--", str(patch_path)], cwd=repo, capture_output=True, text=True)
+    assert applied.returncode == 0, applied.stderr
+    assert b"mock-decision" in source.read_bytes()
+
+
 def test_code_edit_patch(tmp_path: Path):
     repo = tmp_path / "repo"
     repo.mkdir()

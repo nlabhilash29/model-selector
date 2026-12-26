@@ -82,6 +82,8 @@ Calibration, flow, and approvals write `pipeline.yaml`, `calibration.yaml`, and 
 
 A repository `plugin.py` executes code. Review it, then pass `--allow-plugin`. `pipeline.yaml` does not need that flag.
 
+`apply --open-pr` commits the review branch only when `git user.name` and `git user.email` are set. If they are missing, the patch stays staged on `model-selector/apply-decisions` and the command says so. Nothing is pushed or merged.
+
 ## Point it at your own work
 
 ```bash

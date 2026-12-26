@@ -12,6 +12,7 @@ from model_selector.config import dump_yaml, estimate_safety_margin, load_config
 from model_selector.design import parse_design_file
 from model_selector.engine import run_eval, save_run
 from model_selector.importers.base import import_evals
+from model_selector.interactive import stdin_is_interactive
 from model_selector.live_catalog import build_live_catalog
 from model_selector.models import Candidate, EvalCase, TaskSpec
 from model_selector.privacy import restrict_dir, restrict_file, safe_write_text
@@ -86,7 +87,7 @@ def run_loop(
         budget=budget,
         per_run_cost_limit=per_run_cost_limit,
         per_step_targets=per_step_targets,
-        interactive=sys.stdin.isatty(),
+        interactive=stdin_is_interactive(),
         resume=continue_loop,
     )
     from model_selector.ranking import RankingRequired, require_ranking
@@ -94,7 +95,7 @@ def run_loop(
     try:
         require_ranking(cfg)
     except RankingRequired:
-        if not sys.stdin.isatty():
+        if not stdin_is_interactive():
             raise
         cfg["ranking"] = _prompt_ranking()
     if not cfg.get("max_rounds") and max_rounds is None:
@@ -171,7 +172,7 @@ def run_loop(
         budget=budget,
         per_run_cost_limit=per_run_cost_limit,
         per_step_targets=per_step_targets,
-        interactive=sys.stdin.isatty(),
+        interactive=stdin_is_interactive(),
         resume=True,
         tasks=tasks,
     )
@@ -205,7 +206,7 @@ def run_loop(
     try:
         policy = require_ranking(cfg)
     except RankingRequired:
-        if not sys.stdin.isatty():
+        if not stdin_is_interactive():
             raise
         policy = _prompt_ranking()
         cfg["ranking"] = policy
@@ -216,7 +217,7 @@ def run_loop(
     try:
         if approve_plan:
             current().flags.add("plan")
-        if approve_plan or sys.stdin.isatty():
+        if approve_plan or stdin_is_interactive():
             require("plan", {"priority": policy.get("priority"), "limits": policy.get("limits"), "max_rounds": plan.get("max_rounds")})
         else:
             raise ApprovalRequired("plan")
@@ -462,10 +463,12 @@ def _continue_loop(
         if state.get("status") == "complete":
             return {"status": "complete", "report": str(out_dir / "report.md")}
         raise RuntimeError("No paused selection loop is waiting in this output directory")
-    if not next_round_path and sys.stdin.isatty():
+    from model_selector.interactive import stdin_is_interactive
+
+    if not next_round_path and stdin_is_interactive():
         next_round_path = _prompt_next_round(out_dir)
     if not next_round_path:
-        if sys.stdin.isatty():
+        if stdin_is_interactive():
             return {"status": "stopped", "reason": "developer_stopped", "review": str(out_dir / "round-review.md")}
         raise RuntimeError("The next round does not start on its own. Pass --next-round after you edit it.")
     from model_selector.gates import ApprovalRequired, current, require
@@ -473,7 +476,7 @@ def _continue_loop(
     try:
         if approve_round:
             current().flags.add("round")
-        if approve_round or sys.stdin.isatty():
+        if approve_round or stdin_is_interactive():
             require("round", {"auto_advance": False, "next_round": str(next_round_path)})
         else:
             raise ApprovalRequired("round")
@@ -1116,7 +1119,9 @@ def _prompt_ranking() -> dict[str, Any]:
 
 
 def _interactive_approve(prompt: str) -> bool:
-    if not sys.stdin.isatty():
+    from model_selector.interactive import stdin_is_interactive
+
+    if not stdin_is_interactive():
         return False
     from model_selector.interactive import ask
 
