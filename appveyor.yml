@@ -1,0 +1,19 @@
+# Windows tests. GitHub Actions is the primary CI; this covers Windows when that is unavailable.
+image: Visual Studio 2022
+platform: x64
+
+environment:
+  matrix:
+    - PYTHON_HOME: C:\Python310-x64
+    - PYTHON_HOME: C:\Python312-x64
+
+build: off
+
+install:
+  - cmd: '"%PYTHON_HOME%\python.exe" -m pip install --upgrade pip'
+  - cmd: '"%PYTHON_HOME%\python.exe" -m pip install -e ".[dev]"'
+
+test_script:
+  - cmd: '"%PYTHON_HOME%\python.exe" -m pytest'
+  - cmd: 'set MODEL_SELECTOR_FIXTURE=acme-helpdesk-agent&& "%PYTHON_HOME%\python.exe" -m pytest tests/acceptance -q'
+  - cmd: 'set MODEL_SELECTOR_FIXTURE=parcel-router&& "%PYTHON_HOME%\python.exe" -m pytest tests/acceptance -q'
