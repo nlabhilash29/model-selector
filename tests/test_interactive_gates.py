@@ -37,6 +37,7 @@ def _cli(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
         env=env,
         text=True,
         capture_output=True,
+        stdin=subprocess.DEVNULL,
         check=False,
     )
 

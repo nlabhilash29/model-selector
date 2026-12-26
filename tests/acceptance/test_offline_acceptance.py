@@ -65,7 +65,15 @@ def _cli(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
         "MY_GATEWAY_API_KEY",
     ):
         env.pop(key, None)
-    result = subprocess.run([sys.executable, "-m", "model_selector.cli", *args], cwd=cwd, env=env, text=True, capture_output=True, check=False)
+    result = subprocess.run(
+        [sys.executable, "-m", "model_selector.cli", *args],
+        cwd=cwd,
+        env=env,
+        text=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
     assert "Traceback" not in result.stderr
     assert "Traceback" not in result.stdout
     return result

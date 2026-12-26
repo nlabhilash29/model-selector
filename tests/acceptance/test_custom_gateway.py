@@ -103,6 +103,7 @@ def test_custom_gateway_plan_and_audit_reach_the_report(tmp_path: Path):
             env=env,
             text=True,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             check=False,
         )
         assert plan.returncode == 0, plan.stderr
@@ -125,6 +126,7 @@ def test_custom_gateway_plan_and_audit_reach_the_report(tmp_path: Path):
             env=env,
             text=True,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             check=False,
         )
         assert cal.returncode == 0, cal.stderr
@@ -152,6 +154,7 @@ def test_custom_gateway_plan_and_audit_reach_the_report(tmp_path: Path):
             env=env,
             text=True,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             check=False,
         )
         assert audit.returncode == 0, audit.stderr

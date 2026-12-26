@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -7,6 +9,25 @@ from model_selector.modes import apply, audit, watch
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "acme-itsm"
+
+
+def test_cli_exits_when_stdin_stays_open(tmp_path: Path):
+    """An open stdin pipe must not leave the CLI waiting for a prompt."""
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "model_selector.cli", "plan", str(EXAMPLE / "design.md"), "--offline", "--out", str(tmp_path / "out")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=20)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise AssertionError("CLI waited on stdin instead of exiting")
+    assert proc.returncode != 0
+    assert stdout is not None and stderr is not None
 
 
 def test_gate_blocks_without_explicit_approval(tmp_path: Path):

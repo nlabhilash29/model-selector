@@ -3,6 +3,7 @@ image: Visual Studio 2022
 platform: x64
 
 environment:
+  PYTHONUNBUFFERED: "1"
   matrix:
     - PYTHON_HOME: C:\Python310-x64
     - PYTHON_HOME: C:\Python312-x64
@@ -14,6 +15,6 @@ install:
   - cmd: '"%PYTHON_HOME%\python.exe" -m pip install -e ".[dev]"'
 
 test_script:
-  - cmd: '"%PYTHON_HOME%\python.exe" -m pytest'
-  - cmd: 'set MODEL_SELECTOR_FIXTURE=acme-helpdesk-agent&& "%PYTHON_HOME%\python.exe" -m pytest tests/acceptance -q'
-  - cmd: 'set MODEL_SELECTOR_FIXTURE=parcel-router&& "%PYTHON_HOME%\python.exe" -m pytest tests/acceptance -q'
+  - cmd: '"%PYTHON_HOME%\python.exe" -m pytest -o addopts= -v -o faulthandler_timeout=300 < NUL'
+  - cmd: 'set MODEL_SELECTOR_FIXTURE=acme-helpdesk-agent&& "%PYTHON_HOME%\python.exe" -m pytest tests/acceptance -o addopts= -v -o faulthandler_timeout=300 < NUL'
+  - cmd: 'set MODEL_SELECTOR_FIXTURE=parcel-router&& "%PYTHON_HOME%\python.exe" -m pytest tests/acceptance -o addopts= -v -o faulthandler_timeout=300 < NUL'

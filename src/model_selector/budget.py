@@ -171,7 +171,9 @@ def confirm_paid_run(plan: BudgetPlan, *, yes: bool, offline: bool, stdin=None) 
         import sys
 
         stream = sys.stdin
-        interactive = bool(getattr(stream, "isatty", lambda: False)())
+        from model_selector.interactive import stdin_is_interactive
+
+        interactive = stdin_is_interactive()
     else:
         interactive = True
     if not interactive:

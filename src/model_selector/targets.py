@@ -121,7 +121,9 @@ def ensure_run_settings(
 ) -> dict[str, Any]:
     """Fill test budget, optional per-run cost, and targets. Never invents numbers."""
     if interactive is None:
-        interactive = bool(getattr(sys.stdin, "isatty", lambda: False)())
+        from model_selector.interactive import stdin_is_interactive
+
+        interactive = stdin_is_interactive()
     if budget is not None:
         cfg["budget_usd"] = budget
     if per_run_cost_limit is not None:

@@ -118,7 +118,9 @@ def require(gate: str, summary: dict[str, Any]) -> None:
         _audit(gate, "approved", record["summary"], state)
         _record_yaml(gate, "approved", record["summary"], state)
         return
-    if sys.stdin.isatty():
+    from model_selector.interactive import stdin_is_interactive
+
+    if stdin_is_interactive():
         from model_selector.interactive import ask
 
         answer = ask(f"Approve {gate}? [y/N] ", optional=True).strip().lower()
