@@ -109,7 +109,8 @@ def _prompt_ready(output: str, answer: str) -> bool:
         "speed limit for every step",
         "accuracy target for ",
         "speed limit for ",
-        "test budget",
+        "budget",
+        "type y",
     )
     return any(marker in tail for marker in markers)
 
@@ -168,8 +169,7 @@ def test_logs_gate_shows_count_and_reject_skips_logs(tmp_path: Path):
         repo,
     )
     assert blocked.returncode == 2
-    assert "record_count_estimate" in blocked.stderr
-    assert "scrub" in blocked.stderr.lower()
+    assert "approval" in blocked.stderr.lower()
     assert not (tmp_path / "blocked" / "evals").exists()
     approved = _cli(
         [

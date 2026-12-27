@@ -40,6 +40,34 @@ def _windows_console(stream) -> bool:
         return False
 
 
+def progress(message: str) -> None:
+    """Say what the tool is doing. No silent waits."""
+    print(message, flush=True)
+
+
+def ask_secret(prompt: str) -> str:
+    """Read a key without showing it. The value stays in memory."""
+    import getpass
+
+    try:
+        if sys.stdin is not None and sys.stdin.isatty():
+            return getpass.getpass(prompt)
+        return ask(prompt)
+    except EOFError:
+        raise NoInteractiveInput(
+            "A key is required. No interactive input is available. Set the key in the environment."
+        ) from None
+
+
+def ask_yes_no(prompt: str) -> str:
+    """Ask until the person types y or n. A bare Enter asks again."""
+    while True:
+        answer = ask(prompt, optional=True).strip().lower()
+        if answer in {"y", "yes", "n", "no", "f", "e", "d"}:
+            return answer
+        print("Please type y or n.", flush=True)
+
+
 def ask(prompt: str, *, optional: bool = False) -> str:
     """Read one line. Optional prompts treat end-of-input as an empty answer."""
     try:

@@ -114,8 +114,10 @@ def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
 
     def fake_ask(prompt, optional=False):
         order.append(prompt)
-        if prompt.startswith("Approve "):
+        if prompt.startswith("Type y"):
             return "n"
+        if "key" in prompt.lower():
+            return "test-key"
         return ""
 
     monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: True)
@@ -128,7 +130,7 @@ def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
     except RuntimeError:
         pass
     summary_at = next(i for i, item in enumerate(order) if item.startswith("Accept summary"))
-    send_at = next(i for i, item in enumerate(order) if item.startswith("Approve flow-send"))
+    send_at = next(i for i, item in enumerate(order) if item.startswith("Type y to send"))
     assert summary_at < send_at
     assert order.count("Accept summary? [Enter/number/cancel] ") == 1
 

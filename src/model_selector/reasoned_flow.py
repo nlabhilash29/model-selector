@@ -87,6 +87,9 @@ def draft_design_flow(
             "chars": len(cleaned),
             "lines": cleaned.count("\n") + 1,
             "repos": [str(path) for path in (repos or [])],
+            "files": [{"file": "design doc"}],
+            "path": "the design doc",
+            "skipped": [],
         },
     )
     from model_selector.callguard import record_approval
@@ -169,10 +172,15 @@ def approve_flow(out_dir: Path, *, interactive_ok: bool = True, previous: list[s
     require(
         "flow",
         {
-            "steps": [step.get("id") for step in flow.get("steps") or []],
-            "links": len(flow.get("links") or []),
+            "steps": [
+                {
+                    "id": step.get("id"),
+                    "name": str(step.get("id") or "").replace("_", " ").replace("-", " "),
+                    "purpose": step.get("purpose") or step.get("task_type") or "No description.",
+                }
+                for step in flow.get("steps") or []
+            ],
             "file": str(path),
-            "edit": "Reorder, rename, merge, split, or delete steps in flow.yaml, then approve.",
         },
     )
     # Re-read in case the developer edited the file before approving.
@@ -354,12 +362,22 @@ def _send_summary(manifest: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
     from model_selector.reasoner import resolve_reasoning
 
     resolved = resolve_reasoning(cfg)
+    from model_selector.callguard import estimate_call_usd
+
+    files = manifest.get("files") or []
+    path = ""
+    if files and isinstance(files[0], dict):
+        path = str(files[0].get("repo") or files[0].get("file") or "")
+    prompt_guess = "x" * int(manifest.get("chars") or 0)
+    cost = estimate_call_usd(resolved["model"], resolved["provider"], prompt_guess, 4000)
     return {
         "model": resolved["model"],
         "host": resolved["provider"],
-        "files": manifest.get("files") or [],
+        "files": files,
         "chars": manifest.get("chars") or 0,
-        "skipped": len(manifest.get("skipped") or []),
+        "skipped": manifest.get("skipped") or [],
+        "path": path or "this project",
+        "estimated_cost_usd": cost,
     }
 
 

@@ -112,9 +112,7 @@ def require(gate: str, summary: dict[str, Any]) -> None:
     state = _STATE
     record = {"gate": gate, "summary": _safe_summary(summary)}
     state.summaries.append(record)
-    print(f"Approval required [{gate}]: {json.dumps(record['summary'], sort_keys=True)}", file=sys.stderr)
-    if state.plan_sha256:
-        print(f"Plan hash: {state.plan_sha256}", file=sys.stderr)
+    _print_plain_approval(gate, summary)
     if state.dry_run:
         _audit(gate, "dry-run", record["summary"], state)
         return
@@ -136,7 +134,17 @@ def require(gate: str, summary: dict[str, Any]) -> None:
     if stdin_is_interactive():
         from model_selector.interactive import ask
 
-        answer = ask(f"Approve {gate}? [y/N] ", optional=True).strip().lower()
+        from model_selector.interactive import ask_yes_no
+
+        answer = ask_yes_no(_approval_prompt(gate))
+        if answer == "f" and gate in {"flow-send", "design-send"}:
+            for item in record["summary"].get("files") or []:
+                name = item.get("file") if isinstance(item, dict) else item
+                print(f"  {name}", flush=True)
+            answer = ask_yes_no(_approval_prompt(gate))
+        if answer == "e" and gate == "flow":
+            print(f"Edit {record['summary'].get('file')}, then type y to continue.", flush=True)
+            answer = ask_yes_no(_approval_prompt(gate))
         if answer in {"y", "yes"}:
             state.flags.add(gate)
             _audit(gate, "approved", record["summary"], state)
@@ -149,9 +157,53 @@ def require(gate: str, summary: dict[str, Any]) -> None:
         raise ApprovalRequired(f"Gate {gate} was not approved. Nothing further was done.")
     _audit(gate, "blocked", record["summary"], state)
     raise ApprovalRequired(
-        f"Gate {gate} needs explicit approval. Re-run with --approve-{gate} "
-        f"or a reviewed approvals file bound to this plan hash. A blanket yes is not accepted."
+        "This step needs your approval before anything is sent. Re-run and approve it, or pass the matching approval flag."
     )
+
+
+def _approval_prompt(gate: str) -> str:
+    if gate in {"flow-send", "design-send"}:
+        return "Type y to send, n to stop, or f to see the file list: "
+    if gate == "flow":
+        return "Type y to continue, e to edit, n to stop: "
+    if gate == "plan":
+        return "Type y to run, e to edit, n to stop: "
+    return "Type y to continue, or n to stop: "
+
+
+def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
+    if gate in {"flow-send", "design-send"}:
+        files = summary.get("files") or []
+        skipped = summary.get("skipped") or []
+        path = summary.get("path") or "this project"
+        print("Question 2 of 6: Send your code for review?", flush=True)
+        print(
+            f"To work out your agent's steps, model-selector will send your code to {summary.get('model')} through {summary.get('host')}.",
+            flush=True,
+        )
+        print(f"What's sent: {len(files)} files from {path} (about {summary.get('chars') or 0} characters)", flush=True)
+        if skipped:
+            print("Left out: " + ", ".join(str(item) for item in skipped), flush=True)
+        else:
+            print("Left out: none", flush=True)
+        cost = summary.get("estimated_cost_usd")
+        print(f"Estimated cost: about ${float(cost or 0):.4f}", flush=True)
+        print("Nothing is sent until you type y.", flush=True)
+        return
+    if gate == "flow":
+        print("Question 3 of 6: Do these steps look right?", flush=True)
+        for index, step in enumerate(summary.get("steps") or [], start=1):
+            if isinstance(step, dict):
+                print(f"{index}. {step.get('name') or step.get('id')}: {step.get('purpose') or 'No description.'}", flush=True)
+            else:
+                print(f"{index}. {step}", flush=True)
+        if summary.get("file"):
+            print(f"To change a step, edit {summary.get('file')}.", flush=True)
+        return
+    if gate == "plan":
+        print("Question 4 of 6: Run this test?", flush=True)
+        return
+    print("Please confirm this step.", flush=True)
 
 
 _PREAPPROVALS: list[dict[str, Any]] = []

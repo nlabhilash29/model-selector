@@ -277,7 +277,7 @@ def test_interactive_setup_prompt_order(tmp_path: Path):
         ["2.0", ""],
         repo,
     )
-    budget_at = output.find("Test budget")
+    budget_at = output.find("budget")
     summary_at = output.find("Accept summary")
     assert 0 <= budget_at < summary_at
     assert "Gateways found in your environment" in output
@@ -413,7 +413,7 @@ def test_loop_continue_flag_form_preserves_evals_and_settings(tmp_path: Path):
         repo,
     )
     assert continued.returncode == 0, continued.stderr
-    assert "Test budget" not in continued.stderr + continued.stdout
+    assert "budget" not in continued.stderr + continued.stdout
     assert "Optional production cost limit" not in continued.stderr + continued.stdout
     assert "Use the same accuracy and speed targets" not in continued.stderr + continued.stdout
     after_files = {path.name: path.read_text(encoding="utf-8") for path in (out / "evals").glob("*.jsonl")}
@@ -434,7 +434,7 @@ def test_loop_continue_interactive_does_not_reask_settings(tmp_path: Path):
         repo,
         timeout=180,
     )
-    assert "Test budget" not in output
+    assert "budget" not in output
     assert "Optional production cost limit" not in output
     assert "Use the same accuracy and speed targets" not in output
     after_files = {path.name: path.read_text(encoding="utf-8") for path in (out / "evals").glob("*.jsonl")}
@@ -472,11 +472,10 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
         repo,
         timeout=240,
     )
-    assert output.count("Test budget") == 1
+    assert output.count("Question 1 of 6") == 1
     assert output.count("Accept summary") == 1
     assert "flow needs --budget" not in output
-    assert "Approve plan" in output or "Approval required [plan]" in output
-    assert "Approve spend" in output or "Approval required [spend]" in output
+    assert "Run this test?" in output or "Type y to run" in output
     assert (tmp_path / "flow" / "report.md").exists()
     assert '"status": "complete"' in output or (tmp_path / "flow" / "model-decisions.yaml").exists()
 
@@ -511,8 +510,7 @@ def test_flow_keeps_per_step_targets_when_config_has_defaults(tmp_path: Path):
         repo,
         timeout=240,
     )
-    assert "Approve plan" in output or "Approval required [plan]" in output
-    assert "Approve spend" in output or "Approval required [spend]" in output
+    assert "Run this test?" in output or "Type y to run" in output
     saved = yaml.safe_load((tmp_path / "flow" / "run-settings.yaml").read_text(encoding="utf-8"))
     steps = ((saved.get("targets") or {}).get("steps") or {})
     assert steps
@@ -858,8 +856,9 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
             if pending and any(
                 tail.rstrip().endswith(marker) or marker in tail.splitlines()[-1]
                 for marker in (
-                    "test budget",
+                    "budget",
                     "accept summary",
+                    "type y",
                     "approve ",
                     "pick the next round",
                     "production cost limit",

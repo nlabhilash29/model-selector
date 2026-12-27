@@ -173,7 +173,10 @@ def run_eval(
                 continue
         else:
             task_candidates = _candidates_for_task(task, candidates)
+        from model_selector.interactive import progress
+
         for cand in task_candidates:
+            progress(f"Testing {cand.model} on {task.id}…")
             cached = checkpoint.get(f"{task.id}:{cand.id}")
             if cached:
                 result = CandidateResult(**{k: cached[k] for k in CandidateResult.__dataclass_fields__ if k in cached})

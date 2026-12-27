@@ -153,6 +153,34 @@ def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
         gateways.add(str(cfg.get("provider")))
     catalog = load_catalog(live=False)
     rows = []
+    if "openrouter" in gateways:
+        try:
+            from model_selector.catalog.load import openrouter_chat_models
+            from model_selector.live_catalog import short_catalog
+
+            live_rows = []
+            for item in openrouter_chat_models():
+                live_rows.append(
+                    {
+                        "model": item.get("id"),
+                        "provider": "openrouter",
+                        "class": "frontier" if float(item.get("completion") or 0) > 0.000005 else "small",
+                        "context_window": item.get("context_length"),
+                        "live_output_cost_per_mtok": None if item.get("completion") is None else float(item["completion"]) * 1_000_000,
+                        "live_input_cost_per_mtok": None if item.get("prompt") is None else float(item["prompt"]) * 1_000_000,
+                    }
+                )
+            for item in short_catalog({"models": live_rows}, limit=30):
+                rows.append(
+                    {
+                        "model": item["id"],
+                        "provider": "openrouter",
+                        "class": "small",
+                        **_planning_estimate_fields(str(item["id"]), "openrouter", {"live_output_cost_per_mtok": item.get("price")}),
+                    }
+                )
+        except Exception:
+            rows = []
     for model in catalog.get("models") or []:
         provider = str(model.get("provider") or "")
         if provider not in gateways:
@@ -247,13 +275,16 @@ def confirm_setup(
     from model_selector.interactive import ask
 
     if cfg.get("budget_usd") is None:
-        raw = ask("Test budget (USD spend cap): ").strip()
+        print("Question 1 of 6: What is your test budget?", flush=True)
+        raw = ask("Enter a budget in US dollars, e.g. 1 or $1: ").strip()
         if not raw:
-            raise RuntimeError("Test budget is required. There is no default.")
-        cfg["budget_usd"] = float(raw)
+            raise RuntimeError("A budget is required. There is no default.")
+        cfg["budget_usd"] = _parse_budget(raw)
         cfg["_budget_source"] = "answer given this run"
     if float(cfg["budget_usd"]) <= 0:
         raise RuntimeError("budget_usd must be greater than 0")
+    if not offline:
+        _ask_missing_keys(repos)
     cfg["_reasoning_options"] = reasoning_options(cfg, offline=offline)
     if not cfg.get("reasoning_model"):
         chosen = next(
@@ -417,6 +448,35 @@ def _planning_cost_fields(model: str, row: dict[str, Any] | None = None) -> dict
         }
     cost = 0.0 if price is None else round(float(price) * 0.002, 6)
     return {"planning_cost_usd": cost, "planning_price_unknown": False, "planning_cost_note": ""}
+
+
+def _parse_budget(raw: str) -> float:
+    text = raw.strip().replace("$", "").replace(",", "")
+    try:
+        return float(text)
+    except ValueError as exc:
+        raise RuntimeError("Enter a budget in US dollars, e.g. 1 or $1.") from exc
+
+
+def _ask_missing_keys(repos: list[Path]) -> None:
+    from model_selector.interactive import ask_secret
+
+    if not found_gateways():
+        key = ask_secret("No key was found. Paste your OpenRouter key. It stays hidden and is not saved: ").strip()
+        if not key:
+            raise RuntimeError("A key is required before any code is sent.")
+        os.environ["OPENROUTER_API_KEY"] = key
+    blob = _repo_text(repos).lower()
+    needed = (
+        ("groq", "GROQ_API_KEY", "Groq"),
+        ("anthropic", "ANTHROPIC_API_KEY", "Anthropic"),
+        ("openai", "OPENAI_API_KEY", "OpenAI"),
+    )
+    for token, env_name, label in needed:
+        if token in blob and not os.environ.get(env_name) and not os.environ.get("OPENROUTER_API_KEY"):
+            key = ask_secret(f"Your code uses {label}. Paste that key. It stays hidden and is not saved: ").strip()
+            if key:
+                os.environ[env_name] = key
 
 
 def _planning_cost_text(row: dict[str, Any]) -> str:

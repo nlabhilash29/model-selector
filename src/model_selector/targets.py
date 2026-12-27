@@ -131,7 +131,8 @@ def ensure_run_settings(
     if cfg.get("budget_usd") is None:
         if not interactive:
             raise RuntimeError("Test budget is required. Pass --budget or set budget_usd in the config. There is no default.")
-        cfg["budget_usd"] = _prompt_float("Test budget (USD spend cap): ", required=True)
+        print("Question 1 of 6: What is your test budget?", flush=True)
+        cfg["budget_usd"] = _prompt_float("Enter a budget in US dollars, e.g. 1 or $1: ", required=True)
         cfg["_budget_asked"] = True
     if interactive and not cfg.get("_setup_confirmed"):
         # The summary screen fills the remaining visible defaults after the user accepts them.
@@ -256,4 +257,4 @@ def _prompt_float(prompt: str, *, required: bool) -> float:
         if required:
             raise RuntimeError(prompt.strip() + " A number is required. There is no default.")
         return 0.0
-    return float(raw)
+    return float(raw.replace("$", "").replace(",", ""))

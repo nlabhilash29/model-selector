@@ -391,6 +391,9 @@ def audit(
         _write_draft_pipeline(Path(repo))
     from model_selector.scanners.scan import scan_repos
 
+    from model_selector.interactive import progress
+
+    progress("Reading your code…")
     sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
     from model_selector.scanners.wrappers import declared_wrappers, manual_call_sites, scan_wrappers
 
@@ -424,6 +427,7 @@ def audit(
                 from model_selector.design import read_design
 
                 design_text = read_design(Path(design_path))
+            progress("Working out your agent's steps…")
             draft_flow(sites, repos, cfg=cfg, offline=False, design_text=design_text, out_dir=out_dir)
             flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir))
         except ApprovalRequired as exc:
@@ -1221,9 +1225,24 @@ def _approve_run_plan(
 
     if stdin_is_interactive():
         while True:
-            answer = ask("Approve run plan? [y/N] or add/remove <step> <model> via <gateway>: ", optional=True).strip()
-            if answer.lower() in {"y", "yes"}:
+            from model_selector.interactive import ask_yes_no
+
+            answer = ask_yes_no("Type y to run, e to edit, n to stop: ")
+            if answer in {"y", "yes"}:
                 break
+            if answer == "d":
+                for task in tasks:
+                    row = next((item for item in (test_plan or {}).get("tasks") or [] if item.get("task_id") == task.id), {})
+                    for dropped in row.get("dropped") or []:
+                        print(f"{dropped.get('model')} was skipped.", file=__import__("sys").stderr)
+                continue
+            if answer == "e":
+                edit = ask("Type add or remove, then the step and model: ", optional=True).strip()
+                if edit.lower().startswith(("add ", "remove ")):
+                    _edit_candidates(test_plan or {}, edit)
+                    screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                    print(screen, file=__import__("sys").stderr)
+                continue
             if answer.lower().startswith(("add ", "remove ")):
                 _edit_candidates(test_plan or {}, answer)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
@@ -1258,51 +1277,39 @@ def _run_plan_screen(
     test_plan: dict[str, Any],
     cases_by_task: dict[str, list],
 ) -> tuple[str, float]:
-    lines = ["Run plan"]
+    lines = ["Question 4 of 6: Run this test?"]
     total = 0.0
-    unknown = False
+    skipped = 0
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
     repeats = int(cfg.get("repeats") or 1)
     for task in tasks:
         row = by_id.get(task.id) or {}
-        lines.append(f"Step {task.id}")
         step_cost = 0.0
         cases = cases_by_task.get(task.id) or task.examples or []
         n_cases = max(1, len(cases))
         suggestions = row.get("suggestions") or []
-        lines.append(f"  {len(cases)} test cases on this step")
+        names = []
         for suggestion in suggestions:
             cand = suggestion.get("candidate") or {}
             model = str(cand.get("model") or suggestion.get("model") or "")
             provider = str(cand.get("provider") or suggestion.get("provider") or "")
-            unit, note = _unit_cost(model, provider, cand, suggestion)
-            cost = unit * n_cases * repeats
-            step_cost += cost
-            unknown = unknown or bool(note)
-            shown = _gateway_label(provider)
-            lines.append(f"  - {model} via {shown}: {_cost_text(cost, note)}")
-            mapped_from = suggestion.get("mapped_from") or cand.get("mapped_from")
-            if mapped_from and mapped_from != provider:
-                lines.append(f"    listed under {_gateway_label(str(mapped_from))}, runs via {shown}")
-        synth_cost, synth_note, synth_line = _synthetic_cost(cfg, task, cases)
+            unit, _note = _unit_cost(model, provider, cand, suggestion)
+            step_cost += unit * n_cases * repeats
+            names.append(model)
+        synth_cost, _synth_note, _synth_line = _synthetic_cost(cfg, task, cases)
         step_cost += synth_cost
-        unknown = unknown or bool(synth_note)
-        lines.append(f"  {synth_line}")
         if task.grader == "llm_judge":
-            judge_cost, judge_note, judge_line = _judge_cost(cfg, task, n_cases, len(suggestions), repeats)
+            judge_cost, _judge_note, _judge_line = _judge_cost(cfg, task, n_cases, len(suggestions), repeats)
             step_cost += judge_cost
-            unknown = unknown or bool(judge_note)
-            lines.append(f"  {judge_line}")
-        for dropped in row.get("dropped") or []:
-            lines.append(f"  - dropped {dropped.get('model')} via {dropped.get('provider')}: {dropped.get('reason')}")
-        for sample in cases[:2]:
-            text = sample.input if hasattr(sample, "input") else sample.get("input")
-            lines.append(f"  sample: {text}")
-        lines.append(f"  step estimate: ${step_cost:.4f}")
+        skipped += len(row.get("dropped") or [])
+        label = ", ".join(names) if names else "no model"
+        lines.append(f"{task.id}: {label}, about ${step_cost:.4f}")
         total += step_cost
     budget = cfg.get("budget_usd")
-    flag = " Includes conservative counts for unknown prices." if unknown else ""
-    lines.append(f"Total estimate ${total:.4f} vs budget ${float(budget or 0):.4f}.{flag}")
+    lines.append(f"Total ${total:.4f} of ${float(budget or 0):.4f} budget.")
+    if skipped:
+        lines.append(f"{skipped} models skipped, type d for details")
+    lines.append("Type y to run, e to edit, n to stop")
     return "\n".join(lines), total
 
 
