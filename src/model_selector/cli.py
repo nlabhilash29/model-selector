@@ -37,7 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     p_plan.add_argument("--suggest-only", action="store_true", help="Stop after writing the test plan")
     p_plan.add_argument("--test-plan", type=Path, help="Edited test-plan.yaml to run instead of a fresh suggestion")
     p_plan.add_argument("--repo", type=Path, action="append", help="Repo to scan. Repeat for several repos.")
-    p_plan.add_argument("--reason-flow", action="store_true", help="Draft an ordered flow from the scanned code")
+    p_plan.add_argument("--reason-flow", action="store_true", help="Draft an ordered flow from the design doc and code")
+    p_plan.add_argument("--no-reasoned-flow", action="store_true", help="Skip the reasoned flow and use the rule-based parser")
     p_plan.add_argument("--map", dest="mapping", type=Path, help="Optional design-to-code mapping YAML")
     p_plan.add_argument("--vision", action="store_true", help="Send a raster diagram to the configured vision model after the send gate")
     p_plan.add_argument("--confirm-steps", action="store_true", help="Accept vision-extracted steps and continue the plan")
@@ -46,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("repo", type=Path, nargs="?", help="Repo to scan")
     p_audit.add_argument("--repo", dest="repos", type=Path, action="append", default=[], help="Additional repo. Repeat for several repos.")
     p_audit.add_argument("--reason-flow", action="store_true", help="Draft an ordered flow from the scanned code")
+    p_audit.add_argument("--no-reasoned-flow", action="store_true", help="Skip the reasoned flow and use the static call-site list")
     _common(p_audit)
     p_audit.add_argument("--logs", type=Path, action="append", default=[], help="JSONL/CSV input dump (repeatable)")
     p_audit.add_argument("--evals", type=Path)
@@ -183,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
                 mapping_path=args.mapping,
                 vision=args.vision,
                 confirm_steps=args.confirm_steps,
-                reason_flow=True if getattr(args, "reason_flow", False) else None,
+                reason_flow=False if getattr(args, "no_reasoned_flow", False) else None,
             )
         elif args.cmd == "audit":
             repos = [item for item in ([args.repo] if args.repo else []) + list(args.repos or []) if item]
@@ -213,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
                 suggest_only=args.suggest_only,
                 test_plan_path=args.test_plan,
                 allow_unscrubbed=args.allow_unscrubbed_pii,
-                reason_flow=True if getattr(args, "reason_flow", False) else None,
+                reason_flow=False if getattr(args, "no_reasoned_flow", False) else None,
             )
         elif args.cmd == "loop":
             result = run_loop(

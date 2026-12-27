@@ -368,15 +368,18 @@ def audit(
     from model_selector.gates import ApprovalRequired
 
     if reasoned_flow_enabled(cfg, len(repos), reason_flow):
-        try:
-            draft_flow(sites, repos, cfg=cfg, offline=offline, out_dir=out_dir)
-            flow = approve_flow(out_dir)
-            tasks = tasks_from_flow(flow, tasks)
-        except ApprovalRequired as exc:
-            if "flow-send" in str(exc) or "flow-send" in str(getattr(exc, "args", "")):
-                print("Flow send was not approved. Using the static call-site list.", file=__import__("sys").stderr)
-            else:
-                raise
+        if offline:
+            print("Offline mode uses the static call-site list. No code was sent.", file=__import__("sys").stderr)
+        else:
+            try:
+                draft_flow(sites, repos, cfg=cfg, offline=False, out_dir=out_dir)
+                flow = approve_flow(out_dir)
+                tasks = tasks_from_flow(flow, tasks)
+            except ApprovalRequired as exc:
+                if "flow-send" in str(exc):
+                    print("Flow send was not approved. Using the static call-site list.", file=__import__("sys").stderr)
+                else:
+                    raise
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
@@ -1144,9 +1147,12 @@ def _maybe_reason_plan(
 
     text = read_design(design_path)
     structured = bool(parse_design(text))
-    wanted = bool(reason_flow) or bool(cfg.get("reasoned_flow")) or bool(repos) or not structured
-    if not wanted:
+    from model_selector.reasoned_flow import reasoned_flow_enabled
+
+    if not reasoned_flow_enabled(cfg, len(repos), reason_flow):
+        print("Reasoned flow is off. Using the rule-based design parser.", file=__import__("sys").stderr)
         return tasks
+    structured = structured
     sites = scan_repos(repos) if repos else []
     try:
         flow = draft_design_flow(

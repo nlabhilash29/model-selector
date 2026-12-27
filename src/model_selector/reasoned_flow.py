@@ -27,13 +27,15 @@ _CALL = re.compile(r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(""")
 
 
 def reasoned_flow_enabled(cfg: dict[str, Any], repo_count: int, flag: bool | None = None) -> bool:
+    """On by default for one repo or many. Opt out with reasoned_flow: false."""
+    del repo_count
     if flag is False:
         return False
     if flag is True:
         return True
-    if cfg.get("reasoned_flow"):
-        return True
-    return repo_count > 1
+    if "reasoned_flow" in cfg and cfg.get("reasoned_flow") is False:
+        return False
+    return True
 
 
 def draft_design_flow(

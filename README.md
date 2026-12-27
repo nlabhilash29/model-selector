@@ -33,7 +33,7 @@ flowchart TD
 
 Audit and Plan can take more than one repo. Repeat `--repo`, or list the repos in `model-selector.yaml`. One repo behaves as before.
 
-When you ask for a reasoned flow, or when more than one repo is given, the tool drafts an ordered list of steps. Each step gets a short purpose and the steps it feeds, including links across repos. A live run asks before any code or design text leaves the machine. The approval shows the files, the size, the model, and the host. Secrets and personal data are scrubbed first. You then edit `flow.yaml` and approve it before testing starts. Nothing advances on its own.
+By default, Plan and Audit draft an ordered list of steps before testing. Each step gets a short purpose and the steps it feeds, including links across repos. A live run asks before any code or design text leaves the machine. The approval shows the files, the size, the model, and the host. Secrets and personal data are scrubbed first. You then edit `flow.yaml` and approve it before testing starts. Nothing advances on its own.
 
 If you decline the send, run offline, or have no reasoning model configured, the tool keeps the static call-site list or the rule-based design parser and says so. Structured YAML task blocks in a design doc stay exactly as written.
 

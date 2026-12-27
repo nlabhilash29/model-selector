@@ -21,6 +21,23 @@ def _git_identity(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _approve_reasoned_flow_gates(monkeypatch, request):
+    """Existing offline runs approve the new flow gates unless the test checks a decline."""
+    if "declined" in request.node.name or "required_before_testing" in request.node.name:
+        return
+    from model_selector import gates
+
+    original = gates.require
+
+    def wrapped(gate, summary):
+        if gate in {"flow", "flow-send", "design-send"} and gate not in gates.current().flags:
+            gates.current().flags.add(gate)
+        return original(gate, summary)
+
+    monkeypatch.setattr(gates, "require", wrapped)
+
+
+@pytest.fixture(autouse=True)
 def _noninteractive_stdin(monkeypatch):
     """A console or an open pipe must not turn the suite into a prompt wait."""
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)

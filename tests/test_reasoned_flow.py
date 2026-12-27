@@ -40,17 +40,52 @@ def test_mock_flow_links_shared_queue(tmp_path: Path):
     assert "window" not in manifest
 
 
-def test_flow_approval_is_required_before_testing(tmp_path: Path):
+def test_declined_audit_send_falls_back(tmp_path: Path, monkeypatch):
     repo = tmp_path / "app"
     shutil.copytree(PARCEL, repo, ignore=shutil.ignore_patterns("calibration.yaml"))
     configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    monkeypatch.setattr("model_selector.reasoned_flow._live_draft", lambda *args, **kwargs: None)
+    monkeypatch.setattr("model_selector.runstate.require_live_credentials", lambda cfg: None)
+    result = audit(
+        repo,
+        out_dir=tmp_path / "audit",
+        config_path=repo / "model-selector.yaml",
+        offline=False,
+        suggest_only=True,
+    )
+    assert result["tasks"]
+
+
+def test_declined_plan_send_falls_back(tmp_path: Path, monkeypatch):
+    design = PARCEL / "design.md"
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    cfg = tmp_path / "model-selector.yaml"
+    cfg.write_text(
+        "budget_usd: 1\nreasoning_model: mock-reasoner\nranking:\n  priority: accuracy\n  limits: {accuracy: hard, cost: soft, latency: soft}\n"
+        "targets:\n  default: {accuracy: 0.8, latency_ms: 2000}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("model_selector.runstate.require_live_credentials", lambda cfg: None)
+    result = plan(design, out_dir=tmp_path / "plan", config_path=cfg, offline=False, budget=1.0, suggest_only=True)
+    assert result["status"] == "suggested"
+    assert result["tasks"]
+
+
+def test_flow_approval_is_required_before_testing(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "app"
+    shutil.copytree(PARCEL, repo, ignore=shutil.ignore_patterns("calibration.yaml"))
+    configure(flags={"flow-send"}, audit_path=tmp_path / "approvals.jsonl")
+    monkeypatch.setattr("model_selector.runstate.require_live_credentials", lambda cfg: None)
+    monkeypatch.setattr(
+        "model_selector.reasoned_flow._live_draft",
+        lambda packets, cfg, design_text: {"steps": [{"id": "choose_lane", "purpose": "Choose.", "from_steps": ["choose_lane"]}], "links": [], "mismatches": []},
+    )
     try:
         audit(
             repo,
             out_dir=tmp_path / "audit",
             config_path=repo / "model-selector.yaml",
-            offline=True,
-            reason_flow=True,
+            offline=False,
             suggest_only=True,
         )
         raised = False
@@ -60,22 +95,30 @@ def test_flow_approval_is_required_before_testing(tmp_path: Path):
     assert (tmp_path / "audit" / "flow.yaml").exists()
 
 
-def test_approved_flow_keeps_static_step_ids(tmp_path: Path):
+def test_approved_flow_keeps_static_step_ids(tmp_path: Path, monkeypatch):
     repo = tmp_path / "app"
     shutil.copytree(PARCEL, repo, ignore=shutil.ignore_patterns("calibration.yaml"))
-    configure(flags={"flow"}, approver="test", audit_path=tmp_path / "approvals.jsonl")
+    configure(flags={"flow-send", "flow"}, approver="test", audit_path=tmp_path / "approvals.jsonl")
+    monkeypatch.setattr("model_selector.runstate.require_live_credentials", lambda cfg: None)
+    monkeypatch.setattr(
+        "model_selector.reasoned_flow._live_draft",
+        lambda packets, cfg, design_text: {
+            "steps": [{"id": "choose_lane", "purpose": "Choose a lane.", "from_steps": ["choose_lane"], "feeds": []}],
+            "links": [],
+            "mismatches": [],
+        },
+    )
     result = audit(
         repo,
         out_dir=tmp_path / "audit",
         config_path=repo / "model-selector.yaml",
-        offline=True,
-        reason_flow=True,
+        offline=False,
         suggest_only=True,
     )
     assert result["tasks"]
 
 
-def test_single_repo_audit_without_reason_flow_stays_static(tmp_path: Path):
+def test_reasoned_flow_opt_out_stays_static(tmp_path: Path):
     repo = tmp_path / "app"
     shutil.copytree(PARCEL, repo, ignore=shutil.ignore_patterns("calibration.yaml"))
     result = audit(
@@ -84,9 +127,37 @@ def test_single_repo_audit_without_reason_flow_stays_static(tmp_path: Path):
         config_path=repo / "model-selector.yaml",
         offline=True,
         suggest_only=True,
+        reason_flow=False,
     )
     assert "choose-lane" in result["tasks"] or "choose_lane" in result["tasks"]
     assert not (tmp_path / "audit" / "flow.yaml").exists()
+
+
+def test_single_repo_audit_defaults_to_mock_reasoner(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "app"
+    shutil.copytree(PARCEL, repo, ignore=shutil.ignore_patterns("calibration.yaml"))
+    cfg = yaml.safe_load((repo / "model-selector.yaml").read_text(encoding="utf-8"))
+    cfg["reasoning_model"] = "mock-reasoner"
+    (repo / "model-selector.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    monkeypatch.setattr("model_selector.runstate.require_live_credentials", lambda cfg: None)
+    monkeypatch.setattr(
+        "model_selector.reasoned_flow._live_draft",
+        lambda packets, cfg, design_text: {
+            "steps": [{"id": "choose_lane", "purpose": "Choose a lane.", "from_steps": ["choose_lane"], "feeds": [], "confidence": 0.8}],
+            "links": [],
+            "mismatches": [],
+        },
+    )
+    configure(flags={"flow-send", "flow"}, approver="test", audit_path=tmp_path / "approvals.jsonl")
+    result = audit(
+        repo,
+        out_dir=tmp_path / "audit",
+        config_path=repo / "model-selector.yaml",
+        offline=False,
+        suggest_only=True,
+    )
+    assert (tmp_path / "audit" / "flow.yaml").exists()
+    assert result["tasks"]
 
 
 def test_plan_offline_free_form_uses_rule_parser(tmp_path: Path):

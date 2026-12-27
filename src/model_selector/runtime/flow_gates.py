@@ -232,6 +232,23 @@ def run_flow(
         record_repo_approval(record_dir, "logs", approver=_approver(), summary={"files": len(logs), "scrubbed": True})
         steps.append("logs")
 
+    from model_selector.reasoned_flow import approve_flow, draft_flow, reasoned_flow_enabled
+    from model_selector.scanners.scan import scan_repo
+
+    cfg_for_flow = {}
+    if config_path and Path(config_path).exists():
+        from model_selector.config import load_yaml
+
+        cfg_for_flow = load_yaml(Path(config_path))
+    if reasoned_flow_enabled(cfg_for_flow, 1, None) and not offline:
+        sites = scan_repo(example)
+        draft_flow(sites, [example], cfg=cfg_for_flow, offline=False, out_dir=out_dir)
+        steps.append("flow-send")
+        approve_flow(out_dir)
+        steps.append("flow")
+    elif reasoned_flow_enabled(cfg_for_flow, 1, None) and offline:
+        print("Offline mode uses the static call-site list. No code was sent.", file=sys.stderr)
+
     plan = plugin.dry_run(offline=offline)
     print("Run plan:", file=sys.stderr)
     print(json.dumps({"estimated_cost_usd": plan.get("estimated_cost_usd"), "budget": budget}, indent=2), file=sys.stderr)

@@ -29,7 +29,7 @@ Pass `--repo` once for each repository, or set `repos` in the config. Call sites
 
 ## Reasoned flow
 
-`--reason-flow` asks the reasoning model to draft the ordered steps. The same draft is used when a design doc is free-form, or when a design doc and repos are both given. The draft lists mismatches between the doc and the code.
+Plan, Audit, suggest, and flow draft the ordered steps by default, for one repo or several. Pass `--no-reasoned-flow` or set `reasoned_flow: false` to skip that draft. The draft lists mismatches between the doc and the code.
 
 Before a live send, approve the `design-send` or `flow-send` gate. The gate shows what will be sent, to which model and host. `.env` files, key files, binary files, and gitignored files are not sent. The run writes `flow-send.json` or `design-send.json` with file names and sizes only.
 
