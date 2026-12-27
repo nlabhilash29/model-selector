@@ -113,7 +113,7 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
                 "role": "configured",
                 "model": resolved["model"],
                 "provider": resolved["provider"],
-                **_planning_cost_fields(resolved["model"]),
+                **_planning_estimate_fields(resolved["model"], resolved["provider"]),
             }
         ]
     ranked = sorted(pool, key=lambda row: float(row.get("planning_cost_usd") or 0.0))
@@ -139,7 +139,7 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
                     "role": "configured",
                     "model": resolved["model"],
                     "provider": resolved["provider"],
-                    **_planning_cost_fields(resolved["model"]),
+                    **_planning_estimate_fields(resolved["model"], resolved["provider"]),
                 },
             )
     return options
@@ -172,7 +172,7 @@ def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                 "model": model.get("model"),
                 "provider": provider,
                 "class": model.get("class"),
-                **_planning_cost_fields(str(model.get("model") or ""), model),
+                **_planning_estimate_fields(str(model.get("model") or ""), provider, model),
             }
         )
     return rows
@@ -376,6 +376,25 @@ def _save_setup(config_path: Any, cfg: dict[str, Any]) -> None:
         if cfg.get(key) is not None:
             data[key] = cfg.get(key)
     dump_yaml(path, data)
+
+
+def planning_estimate_usd(model: str, provider: str) -> float:
+    """Flow drafting plus one candidate-suggestion call, before the run plan."""
+    from model_selector.callguard import estimate_call_usd
+
+    flow = estimate_call_usd(model, provider, "x" * (2500 * 4), 4000)
+    suggestion = estimate_call_usd(model, provider, "x" * (3000 * 4), 1200)
+    return round(flow + suggestion, 6)
+
+
+def _planning_estimate_fields(model: str, provider: str, row: dict[str, Any] | None = None) -> dict[str, Any]:
+    fields = _planning_cost_fields(model, row)
+    fields["planning_cost_usd"] = planning_estimate_usd(model, provider)
+    if str(model).startswith("mock-"):
+        fields["planning_cost_usd"] = 0.0
+        fields["planning_price_unknown"] = False
+        fields["planning_cost_note"] = ""
+    return fields
 
 
 def _planning_cost_fields(model: str, row: dict[str, Any] | None = None) -> dict[str, Any]:

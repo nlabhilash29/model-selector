@@ -30,6 +30,7 @@ PURPOSE_ALSO = {
 }
 
 _PURPOSE: ContextVar[str] = ContextVar("model_selector_purpose", default="")
+_PENDING_ESTIMATE: ContextVar[float | None] = ContextVar("model_selector_estimate", default=None)
 _APPROVALS: list[dict[str, Any]] = []
 _CALLS: list[dict[str, Any]] = []
 _SPENT = 0.0
@@ -87,6 +88,35 @@ def current_purpose() -> str:
     return _PURPOSE.get() or ""
 
 
+def estimate_call_usd(model: str, provider: str, prompt: str, max_tokens: int | None) -> float:
+    """Cost of one call from prompt size plus the reply limit, at the model's price."""
+    from model_selector.models import Candidate
+    from model_selector.pricing import estimate_call_cost
+
+    input_tokens = max(1, (len(prompt or "") + 3) // 4)
+    output_tokens = int(max_tokens or 512)
+    candidate = Candidate(id="estimate", tier="frontier", model=model, provider=provider, max_tokens=output_tokens)
+    try:
+        from model_selector.catalog.load import openrouter_price
+
+        live = openrouter_price(model)
+    except Exception:
+        live = None
+    if live and live.get("prompt") is not None and live.get("completion") is not None:
+        candidate.input_cost_per_mtok = float(live["prompt"]) * 1_000_000
+        candidate.output_cost_per_mtok = float(live["completion"]) * 1_000_000
+    return float(estimate_call_cost(candidate, input_tokens, output_tokens))
+
+
+@contextmanager
+def call_estimate(amount: float) -> Iterator[None]:
+    token = _PENDING_ESTIMATE.set(float(amount))
+    try:
+        yield
+    finally:
+        _PENDING_ESTIMATE.reset(token)
+
+
 def is_local_candidate(model: str, provider: str) -> bool:
     return provider in {"mock", "code"} or str(model).startswith("mock-")
 
@@ -124,6 +154,12 @@ def authorize_call(*, model: str, provider: str, purpose: str | None = None) -> 
     if _CAP is not None and _SPENT > _CAP + 1e-12:
         raise RuntimeError(
             f"The spend cap of ${_CAP:.4f} is already used. No further model call was sent."
+        )
+    estimate = _PENDING_ESTIMATE.get()
+    if _CAP is not None and estimate is not None and _SPENT + float(estimate) > _CAP + 1e-12:
+        raise RuntimeError(
+            f"This call would cost about ${float(estimate):.4f}, more than the "
+            f"${max(0.0, _CAP - _SPENT):.4f} left in the budget. Nothing was sent."
         )
     return str(match["id"])
 

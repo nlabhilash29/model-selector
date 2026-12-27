@@ -1435,14 +1435,21 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
     catalog = _merge_gateway_lists(catalog)
     catalog = _add_openrouter_chat_models(catalog)
     catalog, catalog_dropped = _filter_catalog_to_reachable(catalog)
-    plans = []
-    for task in tasks:
-        limits = {
+    limits_by_task = {
+        task.id: {
             "accuracy_target": task.quality_bar,
             "max_latency_ms": task.latency_budget_ms,
             "task_type": task.task_type,
         }
-        suggestions = reasoner.suggest_candidates(task, catalog, limits)
+        for task in tasks
+    }
+    if hasattr(reasoner, "suggest_candidates_for_steps"):
+        grouped = reasoner.suggest_candidates_for_steps(tasks, catalog, limits_by_task)
+    else:
+        grouped = {task.id: reasoner.suggest_candidates(task, catalog, limits_by_task[task.id]) for task in tasks}
+    plans = []
+    for task in tasks:
+        suggestions = grouped.get(task.id) or []
         suggestions = _map_suggestions_to_keyed_gateways(suggestions, cfg)
         kept, dropped = _drop_unreachable(suggestions)
         plans.append(
