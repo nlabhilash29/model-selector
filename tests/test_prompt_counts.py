@@ -159,7 +159,7 @@ def test_run_plan_total_includes_synthetic_and_judge_costs():
     )
     assert "synthetic generation:" in screen
     assert "judge:" in screen
-    assert "openai/gpt-4o via openrouter" in screen
+    assert "openai/gpt-4o via OpenRouter" in screen
     # 2 cases * $0.10 benchmark, plus one synthetic generator call and judge calls.
     assert total > 0.20
     assert f"Total estimate ${total:.4f}" in screen
@@ -227,4 +227,4 @@ def test_unreachable_candidate_is_listed(monkeypatch):
     )
     assert [row["candidate"]["model"] for row in kept] == ["a"]
     assert dropped[0]["model"] == "b"
-    assert "litellm" in dropped[0]["reason"]
+    assert "not available on a gateway you have a key for" in dropped[0]["reason"]

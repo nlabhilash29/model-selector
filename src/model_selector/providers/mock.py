@@ -331,7 +331,7 @@ def _catalog_pick(prompt: str) -> tuple[str, str]:
     rows = data if isinstance(data, list) else data.get("models") or data.get("catalog") or []
     if isinstance(rows, list):
         for row in rows:
-            if isinstance(row, dict) and row.get("model"):
+            if isinstance(row, dict) and row.get("model") and row.get("provider") not in {"code", ""} and row.get("model") != "code":
                 return str(row.get("model")), str(row.get("provider") or "mock")
     return "mock-small", "mock"
 

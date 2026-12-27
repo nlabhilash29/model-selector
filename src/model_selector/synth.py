@@ -63,6 +63,14 @@ def generate_synthetic(
     return _model_synthetic(task, seeds, extra_needed, provider, generator)
 
 
+def fill_cases(task: TaskSpec, cases: list[EvalCase], target: int) -> list[EvalCase]:
+    """Add local template cases until the step has about `target` cases."""
+    if target <= len(cases):
+        return []
+    seeds = list(cases) or cases_from_examples(task) or [_placeholder_case(task)]
+    return _template_synthetic(task, seeds, target - len(cases))
+
+
 def write_samples_for_review(path: Path, cases: list[EvalCase]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as fh:

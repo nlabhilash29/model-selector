@@ -156,7 +156,17 @@ def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     for model in catalog.get("models") or []:
         provider = str(model.get("provider") or "")
         if provider not in gateways:
-            continue
+            if "openrouter" not in gateways:
+                continue
+            try:
+                from model_selector.catalog.load import openrouter_price
+
+                listed = openrouter_price(str(model.get("model") or ""))
+            except Exception:
+                listed = None
+            if not listed:
+                continue
+            provider = "openrouter"
         rows.append(
             {
                 "model": model.get("model"),
@@ -369,8 +379,17 @@ def _save_setup(config_path: Any, cfg: dict[str, Any]) -> None:
 
 
 def _planning_cost_fields(model: str, row: dict[str, Any] | None = None) -> dict[str, Any]:
-    row = row or {}
-    price = row.get("output_cost_per_mtok")
+    row = dict(row or {})
+    price = row.get("live_output_cost_per_mtok", row.get("output_cost_per_mtok"))
+    if price is None and not str(model).startswith("mock-"):
+        try:
+            from model_selector.catalog.load import openrouter_price
+
+            live = openrouter_price(str(model))
+        except Exception:
+            live = None
+        if live and live.get("completion") is not None:
+            price = float(live["completion"]) * 1_000_000
     if price is None and not str(model).startswith("mock-"):
         return {
             "planning_cost_usd": 0.01,

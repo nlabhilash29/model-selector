@@ -144,6 +144,8 @@ def load_config(path: Path | None = None, offline: bool = False) -> dict[str, An
         overlay = load_yaml(config_path)
         cfg = merge_dict(cfg, overlay)
         cfg["_config_path"] = str(config_path)
+        if isinstance(overlay, dict) and "synthetic_per_example" in overlay:
+            cfg["_synthetic_explicit"] = True
     from model_selector.targets import migrate_config
 
     migrate_config(cfg, overlay)

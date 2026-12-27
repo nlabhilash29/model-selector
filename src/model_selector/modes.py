@@ -230,6 +230,7 @@ def plan(
     from model_selector.runstate import prepare_tasks
 
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(design_path).parent)
+    cases_by_task = _ensure_case_counts(tasks, cases_by_task, cfg)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     eval_dir = out_dir / "evals"
@@ -585,6 +586,7 @@ def audit(
     if cfg.get("budget_usd") is not None:
         set_spend_cap(float(cfg["budget_usd"]))
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(repo))
+    cases_by_task = _ensure_case_counts(tasks, cases_by_task, cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
     from model_selector.privacy import safe_write_text
 
@@ -1190,6 +1192,9 @@ def _approve_run_plan(
     from model_selector.gates import require
     from model_selector.reasoner import reasoning_summary
 
+    _confirm_steps_have_models(test_plan or {}, tasks)
+    if cases_by_task is not None:
+        _shrink_cases_to_budget(cfg, tasks, test_plan or {}, cases_by_task)
     screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
     print(screen, file=__import__("sys").stderr)
     budget = cfg.get("budget_usd")
@@ -1265,6 +1270,7 @@ def _run_plan_screen(
         cases = cases_by_task.get(task.id) or task.examples or []
         n_cases = max(1, len(cases))
         suggestions = row.get("suggestions") or []
+        lines.append(f"  {len(cases)} test cases on this step")
         for suggestion in suggestions:
             cand = suggestion.get("candidate") or {}
             model = str(cand.get("model") or suggestion.get("model") or "")
@@ -1273,7 +1279,11 @@ def _run_plan_screen(
             cost = unit * n_cases * repeats
             step_cost += cost
             unknown = unknown or bool(note)
-            lines.append(f"  - {model} via {provider}: {_cost_text(cost, note)}")
+            shown = _gateway_label(provider)
+            lines.append(f"  - {model} via {shown}: {_cost_text(cost, note)}")
+            mapped_from = suggestion.get("mapped_from") or cand.get("mapped_from")
+            if mapped_from and mapped_from != provider:
+                lines.append(f"    listed under {_gateway_label(str(mapped_from))}, runs via {shown}")
         synth_cost, synth_note, synth_line = _synthetic_cost(cfg, task, cases)
         step_cost += synth_cost
         unknown = unknown or bool(synth_note)
@@ -1315,6 +1325,9 @@ def _unit_cost(model: str, provider: str, cand: dict[str, Any], suggestion: dict
         raw = suggestion.get("prior_cost_per_request")
     if raw is not None:
         return float(raw), ""
+    live = _live_unit_price(model)
+    if live is not None:
+        return live, ""
     if cand.get("input_cost_per_mtok") is not None and cand.get("output_cost_per_mtok") is not None:
         built = Candidate(
             id=model or "candidate",
@@ -1420,6 +1433,7 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
     reasoner = get_reasoner(cfg, offline=False)
     catalog = build_live_catalog(offline=False, live=True)
     catalog = _merge_gateway_lists(catalog)
+    catalog = _add_openrouter_chat_models(catalog)
     catalog, catalog_dropped = _filter_catalog_to_reachable(catalog)
     plans = []
     for task in tasks:
@@ -1429,6 +1443,7 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
             "task_type": task.task_type,
         }
         suggestions = reasoner.suggest_candidates(task, catalog, limits)
+        suggestions = _map_suggestions_to_keyed_gateways(suggestions, cfg)
         kept, dropped = _drop_unreachable(suggestions)
         plans.append(
             {
@@ -1474,24 +1489,151 @@ def _merge_gateway_lists(catalog: dict[str, Any]) -> dict[str, Any]:
     return catalog
 
 
-def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+def _reachable_providers() -> set[str]:
     from model_selector.firstrun import found_gateways
 
     reachable = {row["provider"] for row in found_gateways()} | {"mock", "code"}
+    try:
+        from model_selector.providers.registry import list_configured
+
+        for row in list_configured():
+            if row.get("configured") and row.get("name"):
+                reachable.add(str(row["name"]))
+    except Exception:
+        pass
+    return reachable
+
+
+def _gateway_label(provider: str) -> str:
+    labels = {
+        "openrouter": "OpenRouter",
+        "openrouter-decisions": "OpenRouter",
+        "litellm": "LiteLLM",
+        "groq": "Groq",
+        "openai": "OpenAI",
+        "anthropic": "Anthropic",
+        "code": "a local rule",
+        "mock": "the test gateway",
+    }
+    return labels.get(provider, provider or "an unnamed gateway")
+
+
+def _live_unit_price(model: str) -> float | None:
+    try:
+        from model_selector.catalog.load import openrouter_price
+
+        row = openrouter_price(model)
+    except Exception:
+        return None
+    if not row or row.get("prompt") is None or row.get("completion") is None:
+        return None
+    return (400 / 1_000_000) * float(row["prompt"]) * 1_000_000 + (80 / 1_000_000) * float(row["completion"]) * 1_000_000
+
+
+def _model_on_openrouter(model: str) -> bool:
+    try:
+        from model_selector.catalog.load import openrouter_price
+
+        return openrouter_price(model) is not None
+    except Exception:
+        return False
+
+
+def _explicit_gateways(cfg: dict[str, Any]) -> set[str]:
+    found = set()
+    for row in cfg.get("candidates") or []:
+        if isinstance(row, dict) and row.get("provider"):
+            found.add(str(row.get("provider")))
+    return found
+
+
+def _map_suggestions_to_keyed_gateways(suggestions: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    from model_selector.firstrun import found_gateways
+
+    reachable = _reachable_providers()
+    explicit = _explicit_gateways(cfg)
+    mapped = []
+    for item in suggestions:
+        row = dict(item)
+        cand = dict(row.get("candidate") or {})
+        provider = str(cand.get("provider") or row.get("provider") or "")
+        model = str(cand.get("model") or row.get("model") or "")
+        if provider in reachable or provider in explicit or model.startswith("mock-") or provider in {"mock", "code"}:
+            mapped.append(row)
+            continue
+        if "openrouter" in reachable and _model_on_openrouter(model):
+            row["mapped_from"] = provider
+            row["provider"] = "openrouter"
+            cand["mapped_from"] = provider
+            cand["provider"] = "openrouter"
+            row["candidate"] = cand
+        mapped.append(row)
+    return mapped
+
+
+def _add_openrouter_chat_models(catalog: dict[str, Any]) -> dict[str, Any]:
+    from model_selector.discover import classify_model
+    from model_selector.firstrun import found_gateways
+
+    if not any(row["provider"] == "openrouter" for row in found_gateways()):
+        return catalog
+    try:
+        from model_selector.catalog.load import openrouter_chat_models
+
+        listed = openrouter_chat_models()
+    except Exception:
+        return catalog
+    models = list(catalog.get("models") or [])
+    seen = {str(row.get("model")) for row in models}
+    for row in listed:
+        model_id = str(row.get("id") or "")
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        prompt = row.get("prompt")
+        completion = row.get("completion")
+        models.append(
+            {
+                "id": model_id,
+                "model": model_id,
+                "provider": "openrouter",
+                "class": classify_model(model_id),
+                "live_input_cost_per_mtok": None if prompt is None else float(prompt) * 1_000_000,
+                "live_output_cost_per_mtok": None if completion is None else float(completion) * 1_000_000,
+                "context_window": row.get("context_length"),
+                "price_source": "gateway",
+            }
+        )
+    updated = dict(catalog)
+    updated["models"] = models
+    return updated
+
+
+def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    from model_selector.firstrun import found_gateways
+
+    reachable = _reachable_providers()
     kept = []
     dropped = []
     for row in catalog.get("models") or []:
         provider = str(row.get("provider") or "")
-        if provider in reachable or str(row.get("model") or "").startswith("mock-"):
+        model = str(row.get("model") or "")
+        if provider in reachable or model.startswith("mock-"):
             kept.append(row)
-        else:
-            dropped.append(
-                {
-                    "model": str(row.get("model") or ""),
-                    "provider": provider,
-                    "reason": f"no key is set for gateway {provider}",
-                }
-            )
+            continue
+        if "openrouter" in reachable and _model_on_openrouter(model):
+            mapped = dict(row)
+            mapped["mapped_from"] = provider
+            mapped["provider"] = "openrouter"
+            kept.append(mapped)
+            continue
+        dropped.append(
+            {
+                "model": model,
+                "provider": provider,
+                "reason": f"no key is set for {_gateway_label(provider)}",
+            }
+        )
     filtered = dict(catalog)
     filtered["models"] = kept
     return filtered, dropped
@@ -1500,7 +1642,7 @@ def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any
 def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     from model_selector.firstrun import found_gateways
 
-    reachable = {row["provider"] for row in found_gateways()} | {"mock", "code"}
+    reachable = _reachable_providers()
     kept = []
     dropped = []
     for item in suggestions:
@@ -1510,8 +1652,88 @@ def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str,
         if provider in reachable or model.startswith("mock-"):
             kept.append(item)
         else:
-            dropped.append({"model": model, "provider": provider, "reason": f"no key is set for gateway {provider}"})
+            dropped.append(
+                {
+                    "model": model,
+                    "provider": provider,
+                    "reason": f"{model} is not available on a gateway you have a key for",
+                }
+            )
     return kept, dropped
+
+
+def _ensure_case_counts(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:
+    from model_selector.synth import fill_cases
+
+    if cfg.get("_synthetic_explicit"):
+        return cases_by_task
+    filled = {}
+    for task in tasks:
+        cases = list(cases_by_task.get(task.id) or [])
+        cases.extend(fill_cases(task, cases, 20))
+        filled[task.id] = cases
+    return filled
+
+
+def _confirm_steps_have_models(test_plan: dict[str, Any], tasks: list[TaskSpec]) -> None:
+    if not test_plan.get("tasks"):
+        return
+    by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
+    empty = []
+    for task in tasks:
+        suggestions = (by_id.get(task.id) or {}).get("suggestions") or []
+        ai = [
+            item
+            for item in suggestions
+            if str((item.get("candidate") or {}).get("provider") or item.get("provider") or "") not in {"code", ""}
+            and str((item.get("candidate") or {}).get("model") or item.get("model") or "") != "code"
+        ]
+        if not ai:
+            empty.append(task.id)
+    if not empty:
+        return
+    print(
+        "These steps have no model that can be tested with the keys you have: " + ", ".join(empty) + ".",
+        file=__import__("sys").stderr,
+    )
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if not stdin_is_interactive():
+        raise RuntimeError(
+            "No model can be tested for "
+            + ", ".join(empty)
+            + ". Add a key for a gateway that offers those models, or run again and choose to continue."
+        )
+    answer = ask("Continue without testing a model for those steps? [y/N] ", optional=True).strip().lower()
+    if answer not in {"y", "yes"}:
+        raise RuntimeError("Stopped. No model calls were made.")
+
+
+def _shrink_cases_to_budget(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+) -> None:
+    budget = cfg.get("budget_usd")
+    if budget is None:
+        return
+    while True:
+        _screen, total = _run_plan_screen(cfg, tasks, test_plan, cases_by_task)
+        if total <= float(budget) + 1e-12:
+            return
+        removed = False
+        for task in tasks:
+            cases = cases_by_task.get(task.id) or []
+            for index in range(len(cases) - 1, -1, -1):
+                if getattr(cases[index], "source", "") == "synthetic" and len(cases) > 2:
+                    del cases[index]
+                    removed = True
+                    break
+            if removed:
+                break
+        if not removed:
+            return
 
 
 def _tasks_from_flow_steps(flow: dict[str, Any], sites) -> list[TaskSpec]:
