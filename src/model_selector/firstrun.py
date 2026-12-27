@@ -113,7 +113,7 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
                 "role": "configured",
                 "model": resolved["model"],
                 "provider": resolved["provider"],
-                "planning_cost_usd": _planning_cost(resolved["model"]),
+                **_planning_cost_fields(resolved["model"]),
             }
         ]
     ranked = sorted(pool, key=lambda row: float(row.get("planning_cost_usd") or 0.0))
@@ -139,7 +139,7 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
                     "role": "configured",
                     "model": resolved["model"],
                     "provider": resolved["provider"],
-                    "planning_cost_usd": _planning_cost(resolved["model"]),
+                    **_planning_cost_fields(resolved["model"]),
                 },
             )
     return options
@@ -162,7 +162,7 @@ def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                 "model": model.get("model"),
                 "provider": provider,
                 "class": model.get("class"),
-                "planning_cost_usd": _planning_cost(str(model.get("model") or ""), model),
+                **_planning_cost_fields(str(model.get("model") or ""), model),
             }
         )
     return rows
@@ -188,12 +188,11 @@ def summary_lines(cfg: dict[str, Any], *, repos: list[Path], offline: bool, desi
         [
             (
                 f"2. Reasoning model: {chosen['model']} via {chosen['provider']} "
-                f"({chosen['role']}, estimated planning cost ${float(chosen.get('planning_cost_usd') or 0):.4f})"
+                f"({chosen['role']}, {_planning_cost_text(chosen)})"
             ),
             "   Options: "
             + "; ".join(
-                f"{row['role']}: {row['model']} via {row['provider']} "
-                f"(${float(row.get('planning_cost_usd') or 0):.4f})"
+                f"{row['role']}: {row['model']} via {row['provider']} ({_planning_cost_text(row)})"
                 for row in options
             ),
             f"3. Design doc: {design or 'none'}",
@@ -369,12 +368,25 @@ def _save_setup(config_path: Any, cfg: dict[str, Any]) -> None:
     dump_yaml(path, data)
 
 
-def _planning_cost(model: str, row: dict[str, Any] | None = None) -> float:
+def _planning_cost_fields(model: str, row: dict[str, Any] | None = None) -> dict[str, Any]:
     row = row or {}
     price = row.get("output_cost_per_mtok")
-    if price is None:
-        return 0.0 if str(model).startswith("mock-") else 0.01
-    return round(float(price) * 0.002, 6)
+    if price is None and not str(model).startswith("mock-"):
+        return {
+            "planning_cost_usd": 0.01,
+            "planning_price_unknown": True,
+            "planning_cost_note": "price unknown; counted as the $0.01 planning assumption",
+        }
+    cost = 0.0 if price is None else round(float(price) * 0.002, 6)
+    return {"planning_cost_usd": cost, "planning_price_unknown": False, "planning_cost_note": ""}
+
+
+def _planning_cost_text(row: dict[str, Any]) -> str:
+    cost = float(row.get("planning_cost_usd") or 0.0)
+    note = str(row.get("planning_cost_note") or "")
+    if note:
+        return f"estimated planning cost ${cost:.4f}; {note}"
+    return f"estimated planning cost ${cost:.4f}"
 
 
 def _limit_label(value: Any) -> str:

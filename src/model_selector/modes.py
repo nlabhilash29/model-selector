@@ -1223,6 +1223,11 @@ def _approve_run_plan(
                 _edit_candidates(test_plan or {}, answer)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                 print(screen, file=__import__("sys").stderr)
+                if budget is not None and total > float(budget) + 1e-12:
+                    raise RuntimeError(
+                        f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
+                        "No model calls were made. Lower the candidate list or raise the budget, then run again."
+                    )
                 continue
             raise RuntimeError("The run plan was not approved. No model calls were made.")
         from model_selector.gates import current
@@ -1250,32 +1255,114 @@ def _run_plan_screen(
 ) -> tuple[str, float]:
     lines = ["Run plan"]
     total = 0.0
+    unknown = False
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
     repeats = int(cfg.get("repeats") or 1)
     for task in tasks:
         row = by_id.get(task.id) or {}
         lines.append(f"Step {task.id}")
         step_cost = 0.0
-        for suggestion in row.get("suggestions") or []:
+        cases = cases_by_task.get(task.id) or task.examples or []
+        n_cases = max(1, len(cases))
+        suggestions = row.get("suggestions") or []
+        for suggestion in suggestions:
             cand = suggestion.get("candidate") or {}
-            model = cand.get("model") or suggestion.get("model")
-            provider = cand.get("provider") or suggestion.get("provider")
-            unit = float(cand.get("cost_per_request") or cand.get("prior_cost_per_request") or 0.0)
-            n_cases = len(cases_by_task.get(task.id) or task.examples or [])
-            cost = unit * max(1, n_cases) * repeats
+            model = str(cand.get("model") or suggestion.get("model") or "")
+            provider = str(cand.get("provider") or suggestion.get("provider") or "")
+            unit, note = _unit_cost(model, provider, cand, suggestion)
+            cost = unit * n_cases * repeats
             step_cost += cost
-            lines.append(f"  - {model} via {provider}: estimated ${cost:.4f}")
+            unknown = unknown or bool(note)
+            lines.append(f"  - {model} via {provider}: {_cost_text(cost, note)}")
+        synth_cost, synth_note, synth_line = _synthetic_cost(cfg, task, cases)
+        step_cost += synth_cost
+        unknown = unknown or bool(synth_note)
+        lines.append(f"  {synth_line}")
+        if task.grader == "llm_judge":
+            judge_cost, judge_note, judge_line = _judge_cost(cfg, task, n_cases, len(suggestions), repeats)
+            step_cost += judge_cost
+            unknown = unknown or bool(judge_note)
+            lines.append(f"  {judge_line}")
         for dropped in row.get("dropped") or []:
             lines.append(f"  - dropped {dropped.get('model')} via {dropped.get('provider')}: {dropped.get('reason')}")
-        samples = (cases_by_task.get(task.id) or task.examples or [])[:2]
-        for sample in samples:
+        for sample in cases[:2]:
             text = sample.input if hasattr(sample, "input") else sample.get("input")
             lines.append(f"  sample: {text}")
         lines.append(f"  step estimate: ${step_cost:.4f}")
         total += step_cost
     budget = cfg.get("budget_usd")
-    lines.append(f"Total estimate ${total:.4f} vs budget ${float(budget or 0):.4f}")
+    flag = " Includes conservative counts for unknown prices." if unknown else ""
+    lines.append(f"Total estimate ${total:.4f} vs budget ${float(budget or 0):.4f}.{flag}")
     return "\n".join(lines), total
+
+
+def _cost_text(cost: float, note: str) -> str:
+    if note:
+        return f"price unknown; counted as ${cost:.4f} ({note})"
+    return f"estimated ${cost:.4f}"
+
+
+def _unit_cost(model: str, provider: str, cand: dict[str, Any], suggestion: dict[str, Any]) -> tuple[float, str]:
+    from model_selector.models import Candidate
+    from model_selector.pricing import PRICE_TABLE, conservative_estimate
+
+    raw = cand.get("cost_per_request")
+    if raw is None:
+        raw = cand.get("prior_cost_per_request")
+    if raw is None:
+        raw = suggestion.get("cost_per_request")
+    if raw is None:
+        raw = suggestion.get("prior_cost_per_request")
+    if raw is not None:
+        return float(raw), ""
+    if cand.get("input_cost_per_mtok") is not None and cand.get("output_cost_per_mtok") is not None:
+        built = Candidate(
+            id=model or "candidate",
+            tier=str(cand.get("tier") or cand.get("class") or "small"),
+            model=model,
+            provider=provider,
+            input_cost_per_mtok=float(cand["input_cost_per_mtok"]),
+            output_cost_per_mtok=float(cand["output_cost_per_mtok"]),
+        )
+        return conservative_estimate(built), ""
+    if model in PRICE_TABLE or model.startswith("mock-") or provider in {"mock", "code"}:
+        built = Candidate(id=model or "candidate", tier=str(cand.get("tier") or "small"), model=model or "mock-small", provider=provider or "mock")
+        return conservative_estimate(built), ""
+    built = Candidate(
+        id=model or "candidate",
+        tier=str(cand.get("tier") or cand.get("class") or suggestion.get("class") or "frontier"),
+        model=model or "unknown",
+        provider=provider or "unknown",
+    )
+    unit = conservative_estimate(built, 400, 80)
+    return unit, "conservative tier floor for 400 input tokens and 80 output tokens"
+
+
+def _synthetic_cost(cfg: dict[str, Any], task: TaskSpec, cases: list) -> tuple[float, str, str]:
+    synthetic = [case for case in cases if getattr(case, "source", "") == "synthetic"]
+    generator = str(cfg.get("generator_model") or "")
+    provider = str(cfg.get("generator_provider") or cfg.get("provider") or "")
+    if not synthetic:
+        return 0.0, "", "synthetic generation: none on this step, $0.0000"
+    if not generator:
+        return 0.0, "", f"synthetic generation: {len(synthetic)} local template cases, $0.0000"
+    unit, note = _unit_cost(generator, provider, {}, {})
+    cost = unit * len(synthetic)
+    label = f"synthetic generation: {generator} via {provider or 'unset'}, {len(synthetic)} cases, {_cost_text(cost, note)}"
+    return cost, note, label
+
+
+def _judge_cost(cfg: dict[str, Any], task: TaskSpec, n_cases: int, n_candidates: int, repeats: int) -> tuple[float, str, str]:
+    model = str(cfg.get("judge_model") or "")
+    provider = str(cfg.get("judge_provider") or cfg.get("provider") or "")
+    calls = n_cases * max(1, n_candidates) * max(1, repeats)
+    if not model:
+        unit, note = _unit_cost("unknown-judge", provider, {"tier": "frontier"}, {})
+        cost = unit * calls
+        return cost, note, f"judge: model not set, {calls} calls, {_cost_text(cost, note)}"
+    unit, note = _unit_cost(model, provider, {}, {})
+    cost = unit * calls
+    return cost, note, f"judge: {model} via {provider or 'unset'}, {calls} calls, {_cost_text(cost, note)}"
 
 
 def _edit_candidates(test_plan: dict[str, Any], edit: str) -> None:

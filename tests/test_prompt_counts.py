@@ -136,6 +136,85 @@ def test_live_run_pauses_when_estimate_exceeds_budget():
         )
 
 
+def test_run_plan_total_includes_synthetic_and_judge_costs():
+    from model_selector.models import EvalCase
+    from model_selector.modes import _run_plan_screen
+
+    task = TaskSpec(id="write", name="write", task_type="writing")
+    cases = [
+        EvalCase(id="write-1", task_id="write", input="hello", expected="hi", source="design"),
+        EvalCase(id="write-syn-1", task_id="write", input="hello again", expected="hi", source="synthetic"),
+    ]
+    screen, total = _run_plan_screen(
+        {
+            "budget_usd": 2.0,
+            "provider": "openrouter",
+            "generator_model": "openai/gpt-4o-mini",
+            "judge_model": "openai/gpt-4o-mini",
+            "repeats": 1,
+        },
+        [task],
+        {"tasks": [{"task_id": "write", "suggestions": [{"candidate": {"model": "openai/gpt-4o", "provider": "openrouter", "cost_per_request": 0.10}}]}]},
+        {"write": cases},
+    )
+    assert "synthetic generation:" in screen
+    assert "judge:" in screen
+    assert "openai/gpt-4o via openrouter" in screen
+    # 2 cases * $0.10 benchmark, plus one synthetic generator call and judge calls.
+    assert total > 0.20
+    assert f"Total estimate ${total:.4f}" in screen
+
+
+def test_unknown_price_is_counted_conservatively_and_flagged():
+    from model_selector.firstrun import summary_lines
+    from model_selector.modes import _run_plan_screen
+
+    screen, total = _run_plan_screen(
+        {"budget_usd": 2.0, "provider": "openrouter"},
+        [TaskSpec(id="route", name="route", task_type="classification")],
+        {"tasks": [{"task_id": "route", "suggestions": [{"candidate": {"model": "vendor/unknown-model", "provider": "openrouter"}}]}]},
+        {},
+    )
+    assert "price unknown" in screen
+    assert "conservative tier floor" in screen
+    assert "Includes conservative counts for unknown prices." in screen
+    assert total > 0
+    text = "\n".join(
+        summary_lines(
+            {
+                "budget_usd": 2.0,
+                "_reasoning_options": [
+                    {
+                        "role": "strongest",
+                        "model": "vendor/unknown-model",
+                        "provider": "openrouter",
+                        "planning_cost_usd": 0.01,
+                        "planning_cost_note": "price unknown; counted as the $0.01 planning assumption",
+                    }
+                ],
+            },
+            repos=[],
+            offline=False,
+            design=None,
+        )
+    )
+    assert "price unknown; counted as the $0.01 planning assumption" in text
+
+
+def test_config_model_without_provider_is_rejected(tmp_path: Path, monkeypatch):
+    import pytest
+
+    from model_selector.catalog.load import load_catalog
+
+    (tmp_path / "model-selector.yaml").write_text(
+        "models:\n  - model: local-only\n    class: small\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(RuntimeError, match="Config model local-only has no gateway"):
+        load_catalog(live=False)
+
+
 def test_unreachable_candidate_is_listed(monkeypatch):
     from model_selector.modes import _drop_unreachable
 

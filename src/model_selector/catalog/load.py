@@ -56,10 +56,14 @@ def _merge_config_models(catalog: dict[str, Any]) -> None:
     for item in overlay.get("models") or []:
         if not isinstance(item, dict) or not item.get("model"):
             continue
+        if not str(item.get("provider") or "").strip():
+            raise RuntimeError(
+                f"Config model {item.get('model')} has no gateway. "
+                "Set provider on that model in model-selector.yaml, for example provider: openrouter."
+            )
         row = dict(item)
         row.setdefault("id", str(row.get("model")))
         row.setdefault("class", row.get("tier") or "small")
-        row.setdefault("provider", "openai-compatible")
         row["price_source"] = "config"
         if str(row.get("model")) not in seen:
             models.append(row)

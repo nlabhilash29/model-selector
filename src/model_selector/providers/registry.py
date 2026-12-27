@@ -192,44 +192,6 @@ def _plugin_for(candidate: Candidate):
         raise RuntimeError(f"No gateway plugin is registered for {name}. Nothing was rerouted.") from exc
 
 
-def _fallback_chat_host(model: str) -> str:
-    """Pick a host for candidates tagged litellm/router.
-
-    Direct vendor keys win for that vendor's models. OpenRouter is used only
-    when it is the remaining configured chat host. A LiteLLM proxy is used
-    when LITELLM_BASE_URL is set and no direct vendor key applies.
-    """
-    prefix = (model or "").split("/", 1)[0].lower()
-    mapping = {
-        "openai": "openai",
-        "anthropic": "anthropic",
-        "google": "gemini",
-        "gemini": "gemini",
-        "groq": "groq",
-    }
-    preferred = mapping.get(prefix)
-    key_for = {
-        "openai": "OPENAI_API_KEY",
-        "anthropic": "ANTHROPIC_API_KEY",
-        "gemini": "GEMINI_API_KEY",
-        "groq": "GROQ_API_KEY",
-    }
-    if preferred and os.environ.get(key_for.get(preferred, "")):
-        return preferred
-    if preferred == "gemini" and os.environ.get("GOOGLE_API_KEY"):
-        return "gemini"
-    if os.environ.get("LITELLM_BASE_URL"):
-        return "litellm"
-    if os.environ.get("OPENROUTER_API_KEY"):
-        return "openrouter"
-    if preferred:
-        return preferred
-    raise RuntimeError(
-        "The candidate provider is a router name, and no host key is set for that model. "
-        "Set the candidate provider to the gateway that should receive the call."
-    )
-
-
 def list_configured() -> list[dict[str, Any]]:
     rows = []
     seen = set()
