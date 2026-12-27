@@ -43,7 +43,7 @@ Before a live send, approve the `design-send` or `flow-send` gate. The gate show
 
 Then review `flow.yaml`. You can reorder, rename, merge, split, or delete steps and fix the links. Approve the `flow` gate after that. Testing does not start before this approval.
 
-The run-plan approval names the reasoning model, the gateway, and where each value came from. That one approval, plus the spend cap, covers every benchmark and judge call in the round. The code or doc send approval covers every reasoning call on that scrubbed text. The tool does not ask again for each call. A new question appears only when no existing approval covers the call, such as a missing reasoning model. That question is asked once, and the run offers to save the answer.
+The run plan lists each step's candidates and gateway, sample test cases, the estimated cost for that step, and the total against the test budget. You can add or remove a candidate before you approve. That one approval covers synthetic generation, the spend cap, and every benchmark and judge call in the round. The code or doc send approval stays separate and comes before the flow review. Candidates come from each gateway that has a key, using that gateway's model list and the built-in catalog. A model whose gateway has no key is dropped and listed with the reason. Nothing is sent to a different gateway.
 
 Save repeat approvals in config so a later run does not ask again:
 
@@ -58,7 +58,7 @@ preapprovals:
 
 Each saved row needs the gate, model, gateway, purpose, and cap. A non-interactive run uses those rows. If a call has no matching approval, the run stops and sends nothing.
 
-A first interactive run asks for the test budget, then shows one summary. Press Enter to accept the summary, type a line number to edit that line, or cancel. The summary lists the gateways found, any missing-key or hard-coded-key warnings, the reasoning model, the optional design doc, the production cost limit, the shared targets, and the ranking. After that the run asks to approve the send, the flow, the run plan and spend cap, and the pull request. A repeat run with a saved config skips the budget and the summary. With matching `preapprovals`, a CI run asks nothing.
+A first interactive run asks six times: the test budget, the summary, the code or doc send, the flow review, the run plan, and the pull request. A round pick and an over-budget pause appear only when they apply. The summary lists three reasoning models from your gateways, strongest, balanced, and cheapest, with the gateway and the estimated planning cost. The strongest is selected and saved when you accept. A repeat run with a saved config asks three times: the send, the run plan, and the pull request. The flow review is asked again only when the step ids changed. With matching `preapprovals`, a CI run asks nothing.
 
 Every call that runs is logged with model, provider, purpose, approval id, and cost. The total counts against the spend cap.
 

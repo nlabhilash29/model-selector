@@ -18,8 +18,8 @@ PURPOSE_GATES = {
     "benchmark": {"plan", "watch"},
     "judge": {"plan", "watch"},
     "vision": {"send"},
-    "synthetic generation": {"send"},
-    "catalog lookup": {"plan", "watch"},
+    "synthetic generation": {"send", "plan"},
+    "catalog lookup": {"plan", "watch", "flow-send"},
     "health check": {"lookup"},
     "watch rerun": {"watch"},
 }

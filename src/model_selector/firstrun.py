@@ -102,20 +102,20 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
 
     resolved = resolve_reasoning(cfg)
     pool = reachable_models(cfg)
-    if resolved["model"] and resolved["provider"]:
-        chosen = {
-            "role": "configured",
-            "model": resolved["model"],
-            "provider": resolved["provider"],
-            "planning_cost_usd": _planning_cost(resolved["model"]),
-            "source": resolved["model_source"],
-        }
-        return [chosen]
-    if not pool:
+    if not pool and not (resolved["model"] and resolved["provider"]):
         raise RuntimeError(
             "No gateway lists a suitable reasoning model. Set a gateway key, or set reasoning_model "
             "and reasoning_provider in the config. No plan was written."
         )
+    if not pool:
+        return [
+            {
+                "role": "configured",
+                "model": resolved["model"],
+                "provider": resolved["provider"],
+                "planning_cost_usd": _planning_cost(resolved["model"]),
+            }
+        ]
     ranked = sorted(pool, key=lambda row: float(row.get("planning_cost_usd") or 0.0))
     cheapest = ranked[0]
     strongest = ranked[-1]
@@ -128,6 +128,20 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
             continue
         seen.add(key)
         options.append({**row, "role": role})
+    if resolved["model"] and resolved["provider"]:
+        for row in options:
+            if row["model"] == resolved["model"] and row["provider"] == resolved["provider"]:
+                row["role"] = "configured"
+        if not any(row["model"] == resolved["model"] for row in options):
+            options.insert(
+                0,
+                {
+                    "role": "configured",
+                    "model": resolved["model"],
+                    "provider": resolved["provider"],
+                    "planning_cost_usd": _planning_cost(resolved["model"]),
+                },
+            )
     return options
 
 
@@ -158,7 +172,7 @@ def summary_lines(cfg: dict[str, Any], *, repos: list[Path], offline: bool, desi
     gateways = found_gateways()
     gateway_text = ", ".join(f"{row['label']} via {row['env']}" for row in gateways) or "none"
     options = cfg.get("_reasoning_options") or reasoning_options(cfg, offline=offline)
-    chosen = options[0]
+    chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0])
     targets = ((cfg.get("targets") or {}).get("default") or {})
     accuracy = targets.get("accuracy", SUGGESTED_ACCURACY)
     latency = targets.get("latency_ms", SUGGESTED_LATENCY_MS)
@@ -233,7 +247,10 @@ def confirm_setup(
         raise RuntimeError("budget_usd must be greater than 0")
     cfg["_reasoning_options"] = reasoning_options(cfg, offline=offline)
     if not cfg.get("reasoning_model"):
-        chosen = cfg["_reasoning_options"][0]
+        chosen = next(
+            (row for row in cfg["_reasoning_options"] if row.get("role") in {"configured", "strongest"}),
+            cfg["_reasoning_options"][0],
+        )
         cfg["reasoning_model"] = chosen["model"]
         cfg["reasoning_provider"] = chosen["provider"]
         cfg["_reasoning_model_source"] = "suggested default"

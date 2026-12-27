@@ -39,7 +39,7 @@ A live Plan or Audit needs a reasoning model. There is no default model and no d
 
 If you decline the send, or the reasoning model fails or returns nothing usable, the run stops and writes no plan. `--offline` stays local and labels the result as offline test output, not a real plan. Structured YAML task blocks in a design doc stay exactly as written. `--no-reasoned-flow` means the run will use only those YAML steps. If the doc has none, the run stops.
 
-No model call runs without an approval already given in this run. The first interactive run asks for the test budget, then shows one summary of the gateways, reasoning model, optional design doc, targets, and ranking. Press Enter to accept it. The send approval, flow review, run-plan and spend approval, and pull-request approval stay explicit. A limit is **Must meet** or **Preferred**. Saved config and `preapprovals` let a repeat or CI run proceed without asking again.
+No model call runs without an approval already given in this run. A first interactive run asks six times: the test budget, the summary, the code or doc send, the flow review, the run plan, and the pull request. The summary offers three reasoning models from your gateways. The run plan lists each step's candidates, gateway, sample cases, and cost against the budget. One run-plan approval covers synthetic generation and the spend cap. A repeat run with a saved config asks three times, and asks for the flow review again only when the steps changed. A limit is **Must meet** or **Preferred**. Matching `preapprovals` let a CI run ask nothing.
 
 ## Quickstart
 

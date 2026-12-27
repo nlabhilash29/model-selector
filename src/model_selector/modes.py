@@ -177,7 +177,6 @@ def plan(
             "tasks": [t.id for t in tasks],
             "skipped_tasks": skipped_tasks,
         }
-    _approve_run_plan(cfg, offline=offline, tasks=tasks)
     cases_by_task: dict[str, list[EvalCase]] = {}
     imported = []
     if evals_dir and Path(evals_dir).exists():
@@ -202,11 +201,6 @@ def plan(
 
         cases.extend([c for c in imported if steps_match(c.task_id, task.id) or c.task_id in {task.id, ""}])
         n_synth = synthetic_count(cfg)
-        if not offline and n_synth > 0:
-            from model_selector.gates import finish_dry_run, require
-
-            require("send", {"providers": [cfg.get("generator_model")], "samples": len(cases), "purpose": "synthetic generation"})
-            finish_dry_run()
         generator = None
         if cfg.get("generator_model"):
             generator = Candidate(
@@ -258,6 +252,7 @@ def plan(
         for case in approved:
             cases_by_task.setdefault(case.task_id, []).append(case)
 
+    _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
@@ -605,7 +600,7 @@ def audit(
 
     if not test_plan_path:
         test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
-    _approve_run_plan(cfg, offline=offline, tasks=tasks)
+    _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
@@ -1183,16 +1178,32 @@ def _saved_flow_ids(out_dir: Path) -> list[str] | None:
     return [str(item) for item in data] if isinstance(data, list) else None
 
 
-def _approve_run_plan(cfg: dict[str, Any], *, offline: bool, tasks: list[TaskSpec]) -> None:
-    """Show the run plan, including the reasoning model, and wait for approval."""
+def _approve_run_plan(
+    cfg: dict[str, Any],
+    *,
+    offline: bool,
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any] | None = None,
+    cases_by_task: dict[str, list] | None = None,
+) -> None:
+    """Show one run-plan screen covering candidates, synthetic samples, and the spend cap."""
     from model_selector.gates import require
     from model_selector.reasoner import reasoning_summary
 
+    screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+    print(screen, file=__import__("sys").stderr)
+    budget = cfg.get("budget_usd")
+    if not offline and budget is not None and total > float(budget) + 1e-12:
+        raise RuntimeError(
+            f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
+            "No model calls were made. Lower the candidate list or raise the budget, then run again."
+        )
     summary = {
         "tasks": [task.id for task in tasks],
         "offline": offline,
-        "budget_usd": cfg.get("budget_usd"),
-        "spend_cap": cfg.get("budget_usd"),
+        "budget_usd": budget,
+        "spend_cap": budget,
+        "estimated_cost_usd": total,
         "synthetic_generation": "included in this approval",
         **reasoning_summary(cfg if not offline else {**cfg, "reasoning_model": "offline-mock", "reasoning_provider": "mock"}),
     }
@@ -1200,14 +1211,95 @@ def _approve_run_plan(cfg: dict[str, Any], *, offline: bool, tasks: list[TaskSpe
         summary["reasoning_model_source"] = "offline"
         summary["reasoning_provider_source"] = "offline"
         summary["notice"] = "Offline test output. This is not a real plan."
-    print("Run plan:", json.dumps(summary, sort_keys=True), file=__import__("sys").stderr)
-    if not offline:
-        require("plan", summary)
+        return
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if stdin_is_interactive():
+        while True:
+            answer = ask("Approve run plan? [y/N] or add/remove <step> <model> via <gateway>: ", optional=True).strip()
+            if answer.lower() in {"y", "yes"}:
+                break
+            if answer.lower().startswith(("add ", "remove ")):
+                _edit_candidates(test_plan or {}, answer)
+                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                print(screen, file=__import__("sys").stderr)
+                continue
+            raise RuntimeError("The run plan was not approved. No model calls were made.")
+        from model_selector.gates import current
+
+        current().flags.add("plan")
         from model_selector.callguard import record_approval
 
-        record_approval("send", summary)
-        record_approval("spend", summary)
-        record_approval("judge", summary)
+        record_approval("plan", summary)
+    else:
+        require("plan", summary)
+    from model_selector.callguard import record_approval
+    from model_selector.gates import current
+
+    current().flags.update({"send", "spend", "judge"})
+    record_approval("send", summary)
+    record_approval("spend", summary)
+    record_approval("judge", summary)
+
+
+def _run_plan_screen(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+) -> tuple[str, float]:
+    lines = ["Run plan"]
+    total = 0.0
+    by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
+    repeats = int(cfg.get("repeats") or 1)
+    for task in tasks:
+        row = by_id.get(task.id) or {}
+        lines.append(f"Step {task.id}")
+        step_cost = 0.0
+        for suggestion in row.get("suggestions") or []:
+            cand = suggestion.get("candidate") or {}
+            model = cand.get("model") or suggestion.get("model")
+            provider = cand.get("provider") or suggestion.get("provider")
+            unit = float(cand.get("cost_per_request") or cand.get("prior_cost_per_request") or 0.0)
+            n_cases = len(cases_by_task.get(task.id) or task.examples or [])
+            cost = unit * max(1, n_cases) * repeats
+            step_cost += cost
+            lines.append(f"  - {model} via {provider}: estimated ${cost:.4f}")
+        for dropped in row.get("dropped") or []:
+            lines.append(f"  - dropped {dropped.get('model')} via {dropped.get('provider')}: {dropped.get('reason')}")
+        samples = (cases_by_task.get(task.id) or task.examples or [])[:2]
+        for sample in samples:
+            text = sample.input if hasattr(sample, "input") else sample.get("input")
+            lines.append(f"  sample: {text}")
+        lines.append(f"  step estimate: ${step_cost:.4f}")
+        total += step_cost
+    budget = cfg.get("budget_usd")
+    lines.append(f"Total estimate ${total:.4f} vs budget ${float(budget or 0):.4f}")
+    return "\n".join(lines), total
+
+
+def _edit_candidates(test_plan: dict[str, Any], edit: str) -> None:
+    """Apply one add or remove line: remove step model, or add step model via gateway."""
+    parts = edit.split()
+    if len(parts) < 3 or parts[0] not in {"add", "remove"}:
+        raise RuntimeError("Use: remove <step> <model>   or   add <step> <model> via <gateway>")
+    action, step, model = parts[0], parts[1], parts[2]
+    for row in test_plan.get("tasks") or []:
+        if row.get("task_id") != step:
+            continue
+        suggestions = list(row.get("suggestions") or [])
+        if action == "remove":
+            row["suggestions"] = [
+                item for item in suggestions if (item.get("candidate") or {}).get("model") != model and item.get("model") != model
+            ]
+            return
+        gateway = parts[4] if len(parts) >= 5 and parts[3] == "via" else ""
+        if not gateway:
+            raise RuntimeError("Adding a candidate needs: add <step> <model> via <gateway>")
+        suggestions.append({"model": model, "provider": gateway, "candidate": {"model": model, "provider": gateway}, "why": "Added on the run plan."})
+        row["suggestions"] = suggestions
+        return
+    raise RuntimeError(f"No step named {step} is on the run plan.")
 
 
 def _prepare_test_plan(
@@ -1240,6 +1332,8 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
     ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
     reasoner = get_reasoner(cfg, offline=False)
     catalog = build_live_catalog(offline=False, live=True)
+    catalog = _merge_gateway_lists(catalog)
+    catalog, catalog_dropped = _filter_catalog_to_reachable(catalog)
     plans = []
     for task in tasks:
         limits = {
@@ -1248,12 +1342,89 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
             "task_type": task.task_type,
         }
         suggestions = reasoner.suggest_candidates(task, catalog, limits)
-        plans.append({"task_id": task.id, "task_type": task.task_type, "suggestions": suggestions})
+        kept, dropped = _drop_unreachable(suggestions)
+        plans.append(
+            {
+                "task_id": task.id,
+                "task_type": task.task_type,
+                "suggestions": kept,
+                "dropped": dropped + catalog_dropped,
+            }
+        )
     return {
         "version": 1,
         "source": "reasoning-model",
         "tasks": plans,
     }
+
+
+def _merge_gateway_lists(catalog: dict[str, Any]) -> dict[str, Any]:
+    """Add each reachable gateway's model list to the built-in catalog."""
+    from model_selector.callguard import call_purpose
+    from model_selector.firstrun import found_gateways
+    from model_selector.providers.base import get_provider
+
+    models = list(catalog.get("models") or [])
+    seen = {(str(row.get("model")), str(row.get("provider"))) for row in models}
+    for gateway in found_gateways():
+        provider_name = gateway["provider"]
+        try:
+            with call_purpose("catalog lookup"):
+                listed = get_provider(provider_name, offline=False).list_models()
+        except Exception as exc:
+            models.append({"model": "", "provider": provider_name, "dropped": True, "reason": str(exc)})
+            continue
+        for row in listed or []:
+            model = str(row.get("id") or row.get("model") or "")
+            key = (model, provider_name)
+            if not model or key in seen:
+                continue
+            seen.add(key)
+            models.append({"model": model, "provider": provider_name, "class": row.get("class") or "chat"})
+    catalog = dict(catalog)
+    catalog["models"] = [row for row in models if not row.get("dropped")]
+    catalog["unreachable"] = [row for row in models if row.get("dropped")]
+    return catalog
+
+
+def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    from model_selector.firstrun import found_gateways
+
+    reachable = {row["provider"] for row in found_gateways()} | {"mock", "code"}
+    kept = []
+    dropped = []
+    for row in catalog.get("models") or []:
+        provider = str(row.get("provider") or "")
+        if provider in reachable or str(row.get("model") or "").startswith("mock-"):
+            kept.append(row)
+        else:
+            dropped.append(
+                {
+                    "model": str(row.get("model") or ""),
+                    "provider": provider,
+                    "reason": f"no key is set for gateway {provider}",
+                }
+            )
+    filtered = dict(catalog)
+    filtered["models"] = kept
+    return filtered, dropped
+
+
+def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    from model_selector.firstrun import found_gateways
+
+    reachable = {row["provider"] for row in found_gateways()} | {"mock", "code"}
+    kept = []
+    dropped = []
+    for item in suggestions:
+        cand = item.get("candidate") or {}
+        provider = str(cand.get("provider") or item.get("provider") or "")
+        model = str(cand.get("model") or item.get("model") or "")
+        if provider in reachable or model.startswith("mock-"):
+            kept.append(item)
+        else:
+            dropped.append({"model": model, "provider": provider, "reason": f"no key is set for gateway {provider}"})
+    return kept, dropped
 
 
 def _tasks_from_flow_steps(flow: dict[str, Any], sites) -> list[TaskSpec]:
