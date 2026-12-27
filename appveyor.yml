@@ -18,3 +18,4 @@ test_script:
   - cmd: '"%PYTHON_HOME%\python.exe" -m pytest -o addopts= -v -o faulthandler_timeout=300 < NUL'
   - cmd: 'set MODEL_SELECTOR_FIXTURE=acme-helpdesk-agent&& "%PYTHON_HOME%\python.exe" -m pytest tests/acceptance -o addopts= -v -o faulthandler_timeout=300 < NUL'
   - cmd: 'set MODEL_SELECTOR_FIXTURE=parcel-router&& "%PYTHON_HOME%\python.exe" -m pytest tests/acceptance -o addopts= -v -o faulthandler_timeout=300 < NUL'
+  - cmd: '"%PYTHON_HOME%\python.exe" -m pytest tests/test_replay_ci.py -o addopts= -v -o faulthandler_timeout=300 < NUL'

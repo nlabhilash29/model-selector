@@ -62,10 +62,10 @@ def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monk
     assert len(prompts) == 8
     assert "budget" in prompts[0].lower() or prompts[0].startswith("Enter a budget")
     assert "keep this model" in prompts[1]
-    assert prompts[4].startswith("Type y to send")
-    assert prompts[5].startswith("Type y to continue")
-    assert prompts[6].startswith("Type y to run")
-    assert prompts[7].startswith("Type y to continue")
+    assert prompts[4] == "Your choice: "
+    assert prompts[5] == "Your choice: "
+    assert prompts[6] == "Your choice: "
+    assert prompts[7] == "Your choice: "
 
 
 def test_repeat_run_asks_three_prompts_required_before_testing(tmp_path: Path, monkeypatch):
@@ -85,9 +85,9 @@ def test_repeat_run_asks_three_prompts_required_before_testing(tmp_path: Path, m
     _approve_run_plan(cfg, **_plan_args(cfg))
     require("pr", {"merge": False})
     assert len(prompts) == 3
-    assert prompts[0].startswith("Type y to send")
-    assert prompts[1].startswith("Type y to run")
-    assert prompts[2].startswith("Type y to continue")
+    assert prompts[0] == "Your choice: "
+    assert prompts[1] == "Your choice: "
+    assert prompts[2] == "Your choice: "
 
 
 def test_flow_review_is_asked_when_steps_change_required_before_testing(tmp_path: Path, monkeypatch):
@@ -95,7 +95,7 @@ def test_flow_review_is_asked_when_steps_change_required_before_testing(tmp_path
     configure(flags=set())
     approve_flow(_flow(tmp_path, "route"), previous=["other"])
     assert len(prompts) == 1
-    assert prompts[0].startswith("Type y to continue")
+    assert prompts[0] == "Your choice: "
 
 
 def test_flow_review_skipped_when_unchanged_required_before_testing(tmp_path: Path, monkeypatch):

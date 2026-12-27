@@ -112,6 +112,7 @@ def _prompt_ready(output: str, answer: str) -> bool:
         "budget",
         "press enter",
         "type y",
+        "your choice",
     )
     return any(marker in tail for marker in markers)
 

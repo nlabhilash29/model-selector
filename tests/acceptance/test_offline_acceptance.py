@@ -474,7 +474,7 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
     assert output.count("Question 1 of 8") == 1
     assert "Question 1 of 8" in output
     assert "flow needs --budget" not in output
-    assert "Run this test?" in output or "Type y to run" in output
+    assert "Run this test?" in output or "run this test" in output
     assert (tmp_path / "flow" / "report.md").exists()
     assert '"status": "complete"' in output or (tmp_path / "flow" / "model-decisions.yaml").exists()
 
@@ -509,7 +509,7 @@ def test_flow_keeps_per_step_targets_when_config_has_defaults(tmp_path: Path):
         repo,
         timeout=240,
     )
-    assert "Run this test?" in output or "Type y to run" in output
+    assert "Run this test?" in output or "run this test" in output
     saved = yaml.safe_load((tmp_path / "flow" / "run-settings.yaml").read_text(encoding="utf-8"))
     steps = ((saved.get("targets") or {}).get("steps") or {})
     assert steps
@@ -859,6 +859,7 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                     "press enter",
                     "accept summary",
                     "type y",
+                    "your choice",
                     "approve ",
                     "pick the next round",
                     "production cost limit",

@@ -276,6 +276,9 @@ def confirm_setup(
 
     if cfg.get("budget_usd") is None:
         print("Question 1 of 8: What is your test budget?", flush=True)
+        from model_selector.screens import print_next_steps
+
+        print_next_steps([("enter", "use a budget you type"), ("n", "stop")])
         raw = ask("Enter a budget in US dollars, e.g. 1 or $1: ").strip()
         if not raw:
             raise RuntimeError("A budget is required. There is no default.")
@@ -313,15 +316,22 @@ def confirm_setup(
             f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter to keep it.",
             flush=True,
         )
+        from model_selector.screens import print_next_steps
+
+        print_next_steps([("enter", "keep this model"), ("n", "type another model name")])
         answer = ask("Press Enter to keep this model, or type another model name: ", optional=True).strip()
         if answer:
             cfg["reasoning_model"] = answer
             cfg["reasoning_provider"] = chosen["provider"]
     print("Question 3 of 8: Use the suggested accuracy and speed targets?", flush=True)
+    from model_selector.screens import print_next_steps
+
+    print_next_steps([("enter", "keep accuracy 0.80 and 2000 ms"), ("n", "type new numbers")])
     answer = ask("Press Enter to keep accuracy 0.80 and 2000 ms, or type new numbers: ", optional=True).strip()
     if answer:
         cfg.setdefault("targets", {"default": {}, "steps": {}})
     print("Question 4 of 8: Rank by accuracy first?", flush=True)
+    print_next_steps([("enter", "keep accuracy first"), ("n", "choose another ranking")])
     ask("Press Enter to keep accuracy first: ", optional=True)
     cfg["_setup_confirmed"] = True
     cfg["_per_run_prompted"] = True

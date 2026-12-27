@@ -152,6 +152,9 @@ def draft_flow(
         )
     drafted["source"] = source
     drafted["send_manifest"] = manifest
+    from model_selector.call_groups import group_calls
+
+    drafted["groups"] = group_calls(sites, repos, cfg, drafted.get("groups") if isinstance(drafted.get("groups"), list) else None)
     _write_flow(out_dir / "flow.yaml", drafted)
     return drafted
 
@@ -164,7 +167,15 @@ def _flow_label(step_id: str) -> str:
     return text[:1].upper() + text[1:] if text else step_id
 
 
-def approve_flow(out_dir: Path, *, interactive_ok: bool = True, previous: list[str] | None = None) -> dict[str, Any]:
+def approve_flow(
+    out_dir: Path,
+    *,
+    interactive_ok: bool = True,
+    previous: list[str] | None = None,
+    sites: list[CallSite] | None = None,
+    repos: list[Path] | None = None,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Require the developer to approve flow.yaml. An edited file is re-read."""
     path = Path(out_dir) / "flow.yaml"
     if not path.exists():
@@ -177,20 +188,34 @@ def approve_flow(out_dir: Path, *, interactive_ok: bool = True, previous: list[s
         flow["approved"] = True
         _write_flow(path, flow)
         return flow
-    require(
-        "flow",
-        {
-            "steps": [
-                {
-                    "id": step.get("id"),
-                    "name": _flow_label(str(step.get("id") or "")),
-                    "purpose": step.get("purpose") or step.get("task_type") or "No description.",
-                }
-                for step in flow.get("steps") or []
-            ],
-            "file": str(path),
-        },
-    )
+    from model_selector.call_groups import group_calls, review_groups
+    from model_selector.gates import current
+    from model_selector.interactive import stdin_is_interactive
+
+    groups = flow.get("groups") if isinstance(flow.get("groups"), list) else None
+    if not groups:
+        groups = group_calls(sites or [], repos or [], cfg or {}, None)
+        flow["groups"] = groups
+    summary = {
+        "steps": [
+            {
+                "id": step.get("id"),
+                "name": _flow_label(str(step.get("id") or "")),
+                "purpose": step.get("purpose") or step.get("task_type") or "No description.",
+            }
+            for step in flow.get("steps") or []
+        ],
+        "groups": groups,
+        "file": str(path),
+    }
+    state = current()
+    if interactive_ok and stdin_is_interactive() and "flow" not in state.flags and groups:
+        groups = review_groups(groups, list(sites or []), list(repos or []), cfg or {})
+        flow["groups"] = groups
+        _write_flow(path, flow)
+        state.flags.add("flow")
+        summary["_reviewed"] = True
+    require("flow", summary)
     # Re-read in case the developer edited the file before approving.
     flow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     flow["approved"] = True
@@ -408,7 +433,9 @@ def _live_draft(
     prompt = (
         "Draft the agent flow as JSON with keys steps, links, mismatches. "
         "Each step has id, purpose, task_type, repo, from_steps, feeds, confidence. "
-        "Each link has from, to, confidence. Use only the supplied call sites.\n"
+        "Each link has from, to, confidence. Use only the supplied call sites. "
+        "Also return groups: each group is one kind of work, with name and calls as file, function, line, and agent. "
+        "Mark a group shared when several agents use it.\n"
         + json.dumps({"call_sites": packets, "design": (design_text or "")[:4000]})
     )
     # 512 tokens cuts off a flow of 7 to 20 call sites. 4000 leaves room for steps and links.

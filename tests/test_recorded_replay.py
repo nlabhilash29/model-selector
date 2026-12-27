@@ -25,10 +25,29 @@ def _chat(prompt: str) -> dict:
             "mismatches": [],
         }
     elif prompt.startswith("You help an engineer choose"):
+        ids = []
+        marker = "Steps: "
+        at = prompt.find(marker)
+        if at >= 0:
+            raw = prompt[at + len(marker) :]
+            end = raw.find("\nCatalog:")
+            try:
+                ids = [str(row.get("id")) for row in json.loads(raw[:end] if end >= 0 else raw)]
+            except json.JSONDecodeError:
+                ids = []
+        if not ids:
+            ids = ["gateway-classify", "handover-summary"]
         content = {
             "steps": [
-                {"id": "gateway-classify", "candidates": [{"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."}], "cases": [{"input": "Classify this ticket", "expected": "billing"}]},
-                {"id": "handover-summary", "candidates": [{"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."}], "cases": [{"input": "Summarize this handover", "expected": "The request was handed over."}]},
+                {
+                    "id": step_id,
+                    "candidates": [
+                        {"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."},
+                        {"model": "anthropic/claude-sonnet-5.6", "provider": "openrouter", "why": "A stronger model can check the harder cases."},
+                    ],
+                    "cases": [{"input": f"Example for {step_id}", "expected": "billing"}],
+                }
+                for step_id in ids
             ]
         }
     else:
@@ -123,7 +142,7 @@ def test_replay_asks_for_the_reasoning_model_once(tmp_path: Path, monkeypatch):
         prompts.append(prompt)
         if "budget" in prompt.lower():
             return "0.20"
-        if prompt.startswith("Type y"):
+        if prompt.startswith("Type y") or prompt.startswith("Your choice"):
             return "y"
         return ""
 
@@ -153,3 +172,51 @@ def test_replay_asks_for_the_reasoning_model_once(tmp_path: Path, monkeypatch):
     assert len(asked) <= 1
     assert not any(item.startswith("Reasoning model") for item in prompts)
     assert (tmp_path / "audit" / "test-plan.yaml").exists()
+
+
+def test_multi_agent_replay_groups_shared_calls(tmp_path: Path, monkeypatch):
+    root = ROOT / "examples" / "three-agents"
+    repos = [root / "triage", root / "access", root / "incident"]
+    config = tmp_path / "model-selector.yaml"
+    config.write_text(
+        "budget_usd: 1.0\n"
+        "reasoning_model: anthropic/claude-sonnet-5.6\n"
+        "reasoning_provider: openrouter\n"
+        "provider: openrouter\n"
+        "targets:\n  default:\n    accuracy: 0.8\n    latency_ms: 2000\n"
+        "ranking:\n  priority: accuracy\n  limits: {accuracy: must_meet, cost: must_meet, latency: must_meet}\n",
+        encoding="utf-8",
+    )
+    models = json.loads((RECORDED / "models.json").read_text(encoding="utf-8"))
+
+    def fake_post(url, headers, payload, timeout=60.0):
+        prompt = payload["messages"][0]["content"]
+        if isinstance(prompt, list):
+            prompt = " ".join(str(part.get("text") or "") for part in prompt if isinstance(part, dict))
+        return _chat(str(prompt))
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setenv("MODEL_SELECTOR_REASONING_MODEL", "anthropic/claude-sonnet-5.6")
+    monkeypatch.setenv("MODEL_SELECTOR_REASONING_PROVIDER", "openrouter")
+    monkeypatch.setattr("model_selector.providers.http_util.post_json", fake_post)
+    monkeypatch.setattr("model_selector.providers.openrouter.post_json", fake_post)
+    monkeypatch.setattr("model_selector.providers.hosts.get_json", lambda *a, **k: models)
+    monkeypatch.setattr(
+        "model_selector.catalog.load.public_openrouter_models",
+        lambda: {
+            row["id"]: {
+                "prompt": float(row["pricing"]["prompt"]),
+                "completion": float(row["pricing"]["completion"]),
+                "context_length": row["context_length"],
+                "modality": "text",
+            }
+            for row in models["data"]
+        },
+    )
+    configure(flags={"flow-send", "flow", "plan", "send", "spend", "judge"}, approver="replay", audit_path=tmp_path / "approvals.jsonl")
+    audit(repos, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=1.0)
+    flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
+    assert "Classify request" in flow or "classify" in flow.lower()
+    assert "Triage" in flow and "Access" in flow and "Incident" in flow
+    report = (tmp_path / "audit" / "report.md").read_text(encoding="utf-8")
+    assert "+ " not in report or "more" not in report

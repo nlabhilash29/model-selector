@@ -42,7 +42,26 @@ def _windows_console(stream) -> bool:
 
 def progress(message: str) -> None:
     """Say what the tool is doing. No silent waits."""
-    print(message, flush=True)
+    from model_selector.screens import console_supports_unicode
+
+    stream = sys.stdout
+    tty = False
+    try:
+        tty = bool(stream is not None and stream.isatty())
+    except Exception:
+        tty = False
+    if not tty:
+        print(message, flush=True)
+        return
+    frames = "|/-\\" if not console_supports_unicode() else "◐◓◑◒"
+    try:
+        for frame in frames:
+            stream.write("\r" + frame + " " + message)
+            stream.flush()
+        stream.write("\r" + message + " " * 4 + "\n")
+        stream.flush()
+    except UnicodeEncodeError:
+        print(message, flush=True)
 
 
 def ask_secret(prompt: str) -> str:

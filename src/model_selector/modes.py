@@ -430,12 +430,12 @@ def audit(
                 design_text = read_design(Path(design_path))
             progress("Working out your agent's steps…")
             draft_flow(sites, repos, cfg=cfg, offline=False, design_text=design_text, out_dir=out_dir)
-            flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir))
+            flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir), sites=sites, repos=repos, cfg=cfg)
         except ApprovalRequired as exc:
             if "flow-send" in str(exc) or "flow" in str(exc):
                 raise RuntimeError("The code send or flow approval was declined. No plan was written.") from exc
             raise
-        tasks = _tasks_from_flow_steps(flow, sites)
+        tasks = _tasks_from_groups(flow, sites) or _tasks_from_flow_steps(flow, sites)
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
@@ -613,9 +613,11 @@ def audit(
     if not test_plan_path:
         test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
+    cases_by_task = _cases_from_each_agent(tasks, cases_by_task)
     _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
+    _attach_agent_overrides(run, tasks, cases_by_task)
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
     run["skipped_tasks"] = skipped_tasks
     # Attach call sites onto decisions for the code-edit adapter.
@@ -1234,7 +1236,9 @@ def _approve_run_plan(
         while True:
             from model_selector.interactive import ask_yes_no
 
-            answer = ask_yes_no("Type y to run, e to edit, n to stop: ")
+            from model_selector.screens import CHOICE_PROMPT
+
+            answer = ask_yes_no(CHOICE_PROMPT)
             if answer in {"y", "yes"}:
                 break
             if answer == "d":
@@ -1311,13 +1315,27 @@ def _run_plan_screen(
         skipped += len(row.get("dropped") or [])
         label = ", ".join(names) if names else "no model"
         cost_text = f"about ${step_cost:.2f}" if step_cost >= 0.005 else "under $0.01"
-        lines.append(f"{_plain_step_name(task.id)}: {label}, {cost_text}")
+        agents = []
+        for site in task.call_sites or []:
+            agent = str(site.get("agent") or "")
+            if agent and agent not in agents:
+                agents.append(agent)
+        from model_selector.call_groups import agent_suffix
+
+        shown = task.name if task.name and task.name != task.id else _plain_step_name(task.id)
+        prefix = f"{shown}: {label}, {cost_text}"
+        if len(agents) > 1:
+            lines.extend(agent_suffix(agents, width=80, prefix=prefix))
+        else:
+            lines.append(prefix)
         total += step_cost
     budget = cfg.get("budget_usd")
     lines.append(f"Total about ${total:.2f} of ${float(budget or 0):.2f} budget.")
     if skipped:
-        lines.append(f"{skipped} models skipped, type d for details")
-    lines.append("Type y to run, e to edit, n to stop")
+        lines.append(f"{skipped} models skipped.")
+    from model_selector.screens import next_step_lines
+
+    lines.extend(next_step_lines([("y", "run this test"), ("e", "edit the plan"), ("n", "stop"), ("d", "see the skipped models")]))
     return "\n".join(lines), total
 
 
@@ -1702,6 +1720,64 @@ def _ensure_case_counts(tasks: list[TaskSpec], cases_by_task: dict[str, list], c
     return filled
 
 
+def _cases_from_each_agent(tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> dict[str, list]:
+    from model_selector.models import EvalCase
+
+    for task in tasks:
+        agents = []
+        for site in task.call_sites or []:
+            agent = str(site.get("agent") or "")
+            if agent and agent not in agents:
+                agents.append(agent)
+        if len(agents) <= 1:
+            for case in cases_by_task.get(task.id) or []:
+                if agents:
+                    case.metadata["agent"] = agents[0]
+            continue
+        base = list(cases_by_task.get(task.id) or [])
+        drawn = []
+        for agent in agents:
+            for case in base:
+                drawn.append(
+                    EvalCase(
+                        id=f"{case.id}-{agent}",
+                        task_id=task.id,
+                        input=case.input,
+                        expected=case.expected,
+                        source=case.source,
+                        metadata={**(case.metadata or {}), "agent": agent},
+                    )
+                )
+        if drawn:
+            cases_by_task[task.id] = drawn
+    return cases_by_task
+
+
+def _attach_agent_overrides(run: dict[str, Any], tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> None:
+    from model_selector.call_groups import per_agent_overrides
+
+    results = run.get("results") or []
+    models = {}
+    for task_id, candidates in ((run.get("test_plan") or {}).get("candidates") or {}).items():
+        del task_id, candidates
+    by_task: dict[str, list] = {}
+    for row in results:
+        payload = dict(row)
+        if not payload.get("model"):
+            payload["model"] = payload.get("candidate_id")
+        by_task.setdefault(str(row.get("task_id") or ""), []).append(payload)
+    decisions = run.get("decisions") or []
+    for decision, task in zip(decisions, tasks):
+        pick = (decision.get("pick") or {}).get("model") or ""
+        decision["agent_overrides"] = per_agent_overrides(cases_by_task.get(task.id) or [], by_task.get(task.id) or [], str(pick))
+        decision["group_name"] = task.name
+        decision["agents"] = []
+        for site in task.call_sites or []:
+            agent = str(site.get("agent") or "")
+            if agent and agent not in decision["agents"]:
+                decision["agents"].append(agent)
+
+
 def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:
     from model_selector.models import EvalCase
 
@@ -1833,6 +1909,47 @@ def _shrink_cases_to_budget(
                 break
         if not removed:
             return
+
+
+def _tasks_from_groups(flow: dict[str, Any], sites) -> list[TaskSpec]:
+    groups = flow.get("groups") or []
+    if not groups:
+        return []
+    by_key = {}
+    for site in sites:
+        function = site.enclosing or site.function or ""
+        by_key[f"{site.file}:{function}:{site.line}"] = site
+    tasks = []
+    for index, group in enumerate(groups, start=1):
+        call_sites = []
+        for call in group.get("calls") or []:
+            site = by_key.get(f"{call.get('file')}:{call.get('function')}:{call.get('line')}")
+            if site is not None:
+                row = site.to_dict()
+                row["agent"] = call.get("agent")
+                call_sites.append(row)
+        name = str(group.get("name") or f"Group {index}")
+        task_type = _group_task_type(group, flow)
+        tasks.append(
+            TaskSpec(
+                id=f"group_{index}",
+                name=name,
+                task_type=task_type,
+                description=name,
+                grader=suggested_grader(task_type),
+                call_sites=call_sites,
+            )
+        )
+    return tasks
+
+
+def _group_task_type(group: dict[str, Any], flow: dict[str, Any]) -> str:
+    files = {str(call.get("file") or "") for call in group.get("calls") or []}
+    for step in flow.get("steps") or []:
+        step_files = {str(item.get("file") or "") for item in step.get("call_sites") or [] if isinstance(item, dict)}
+        if files & step_files and step.get("task_type"):
+            return str(step.get("task_type"))
+    return "classification"
 
 
 def _tasks_from_flow_steps(flow: dict[str, Any], sites) -> list[TaskSpec]:

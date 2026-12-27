@@ -136,15 +136,20 @@ def require(gate: str, summary: dict[str, Any]) -> None:
 
         from model_selector.interactive import ask_yes_no
 
-        answer = ask_yes_no(_approval_prompt(gate))
+        from model_selector.screens import CHOICE_PROMPT, print_next_steps
+
+        print_next_steps(_approval_actions(gate))
+        answer = ask_yes_no(CHOICE_PROMPT)
         if answer == "f" and gate in {"flow-send", "design-send"}:
             for item in record["summary"].get("files") or []:
                 name = item.get("file") if isinstance(item, dict) else item
                 print(f"  {name}", flush=True)
-            answer = ask_yes_no(_approval_prompt(gate))
+            print_next_steps(_approval_actions(gate))
+            answer = ask_yes_no(CHOICE_PROMPT)
         if answer == "e" and gate == "flow":
-            print(f"Edit {record['summary'].get('file')}, then type y to continue.", flush=True)
-            answer = ask_yes_no(_approval_prompt(gate))
+            print(f"Edit {record['summary'].get('file')}, then accept the list.", flush=True)
+            print_next_steps(_approval_actions(gate))
+            answer = ask_yes_no(CHOICE_PROMPT)
         if answer in {"y", "yes"}:
             state.flags.add(gate)
             _audit(gate, "approved", record["summary"], state)
@@ -161,14 +166,18 @@ def require(gate: str, summary: dict[str, Any]) -> None:
     )
 
 
-def _approval_prompt(gate: str) -> str:
+def _approval_actions(gate: str) -> list[tuple[str, str]]:
     if gate in {"flow-send", "design-send"}:
-        return "Type y to send, n to stop, or f to see the file list: "
+        return [("y", "send the code"), ("n", "stop"), ("f", "see the list of files that will be sent")]
     if gate == "flow":
-        return "Type y to continue, e to edit, n to stop: "
+        return [("y", "accept this list"), ("n", "stop")]
     if gate == "plan":
-        return "Type y to run, e to edit, n to stop: "
-    return "Type y to continue, or n to stop: "
+        return [("y", "run this test"), ("e", "edit the plan"), ("n", "stop"), ("d", "see the skipped models")]
+    return [("y", "continue"), ("n", "stop")]
+
+
+def _approval_prompt(gate: str) -> str:
+    return "Your choice: "
 
 
 def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
@@ -191,14 +200,18 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         print("Nothing is sent until you type y.", flush=True)
         return
     if gate == "flow":
-        print("Question 6 of 8: Do these steps look right?", flush=True)
-        for index, step in enumerate(summary.get("steps") or [], start=1):
-            if isinstance(step, dict):
-                print(f"{index}. {step.get('name') or step.get('id')}: {step.get('purpose') or 'No description.'}", flush=True)
-            else:
-                print(f"{index}. {step}", flush=True)
-        if summary.get("file"):
-            print(f"To change a step, edit {summary.get('file')}.", flush=True)
+        from model_selector.call_groups import review_lines
+
+        if summary.get("_reviewed"):
+            return
+        groups = summary.get("groups") or []
+        if groups:
+            agents = {call.get("agent") for group in groups for call in group.get("calls") or []}
+            call_count = sum(len(group.get("calls") or []) for group in groups)
+            for line in review_lines(groups, call_count=call_count, agent_count=len([item for item in agents if item])):
+                print(line, flush=True)
+            return
+        print("Question 6 of 8: Did I find all your model calls?", flush=True)
         return
     if gate == "plan":
         print("Question 7 of 8: Run this test?", flush=True)

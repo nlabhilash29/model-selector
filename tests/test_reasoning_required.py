@@ -114,12 +114,10 @@ def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
 
     def fake_ask(prompt, optional=False):
         order.append(prompt)
-        if prompt.startswith("Type y"):
+        if prompt.startswith("Type y") or prompt.startswith("Your choice"):
             return "n"
         if "key" in prompt.lower():
             return "test-key"
-        if prompt.startswith("Type y"):
-            return "n"
         return ""
 
     monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: True)
@@ -132,7 +130,7 @@ def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
     except RuntimeError:
         pass
     summary_at = next(i for i, item in enumerate(order) if "keep this model" in item)
-    send_at = next(i for i, item in enumerate(order) if item.startswith("Type y to send"))
+    send_at = next(i for i, item in enumerate(order) if item.startswith("Your choice"))
     assert summary_at < send_at
     assert sum(1 for item in order if "keep this model" in item) == 1
 

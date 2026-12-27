@@ -121,10 +121,16 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         pick = task.get("pick") or {}
         fallback = task.get("fallback") or {}
         evidence = task.get("evidence") or {}
-        lines += [
-            f"### {task.get('task_id')} ({task.get('task_type')})",
-            "",
-        ]
+        from model_selector.call_groups import agent_suffix
+
+        title = str(task.get("group_name") or task.get("task_id"))
+        agents = list(task.get("agents") or [])
+        heading = agent_suffix(agents, width=80, prefix=f"### {title}") if len(agents) > 1 else [f"### {title} ({task.get('task_type')})"]
+        lines += heading + [""]
+        for override in task.get("agent_overrides") or []:
+            lines.append(f"- Override for {override.get('agent')}: `{override.get('model')}` scores better for that agent")
+        if task.get("agent_overrides"):
+            lines.append("")
         evidence_targets = task.get("evidence") or {}
         lines += [
             f"- Accuracy target: {evidence_targets.get('quality_bar', task.get('accuracy_target', 'not set'))}",

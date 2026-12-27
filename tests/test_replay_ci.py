@@ -1,0 +1,199 @@
+"""Recorded replay for CI. No network and no real keys."""
+
+from __future__ import annotations
+
+import io
+import json
+import shutil
+from pathlib import Path
+
+from model_selector.call_groups import agent_suffix
+from model_selector.gates import configure
+from model_selector.interactive import ask_secret, progress
+from model_selector.modes import audit
+from model_selector.screens import next_step_lines
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "examples" / "acme-itsm" / "sample-repo"
+AGENTS = ROOT / "examples" / "three-agents"
+RECORDED = Path(__file__).resolve().parent / "fixtures" / "recorded"
+
+
+def _chat(prompt: str) -> dict:
+    if prompt.startswith("Draft the agent flow"):
+        content = {
+            "steps": [
+                {"id": "gateway-classify", "purpose": "Classify the request.", "task_type": "pick_one", "from_steps": ["gateway-classify"], "feeds": []},
+                {"id": "handover-summary", "purpose": "Summarize the handover.", "task_type": "summarization", "from_steps": ["handover-summary"], "feeds": []},
+            ],
+            "links": [],
+            "mismatches": [],
+        }
+    elif prompt.startswith("You help an engineer choose"):
+        ids = []
+        marker = "Steps: "
+        at = prompt.find(marker)
+        if at >= 0:
+            raw = prompt[at + len(marker) :]
+            end = raw.find("\nCatalog:")
+            try:
+                ids = [str(row.get("id")) for row in json.loads(raw[:end] if end >= 0 else raw)]
+            except json.JSONDecodeError:
+                ids = []
+        content = {
+            "steps": [
+                {
+                    "id": step_id,
+                    "candidates": [
+                        {"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."},
+                        {"model": "anthropic/claude-sonnet-5.6", "provider": "openrouter", "why": "A stronger model can check the harder cases."},
+                    ],
+                    "cases": [{"input": f"Example for {step_id}", "expected": "billing"}],
+                }
+                for step_id in (ids or ["group_1"])
+            ]
+        }
+    else:
+        content = {"answer": "yes"}
+    payload = json.loads((RECORDED / "chat.json").read_text(encoding="utf-8"))
+    payload["choices"][0]["message"]["content"] = json.dumps(content)
+    return payload
+
+
+def _install_replay(monkeypatch, models):
+    def fake_post(url, headers, payload, timeout=60.0):
+        prompt = payload["messages"][0]["content"]
+        if isinstance(prompt, list):
+            prompt = " ".join(str(part.get("text") or "") for part in prompt if isinstance(part, dict))
+        return _chat(str(prompt))
+
+    def blocked(*_args, **_kwargs):
+        raise AssertionError("The replay must not open a network connection.")
+
+    monkeypatch.setattr("model_selector.providers.http_util.post_json", fake_post)
+    monkeypatch.setattr("model_selector.providers.openrouter.post_json", fake_post)
+    monkeypatch.setattr("model_selector.providers.hosts.get_json", lambda *a, **k: models)
+    monkeypatch.setattr("model_selector.providers.http_util.get_json", blocked)
+    monkeypatch.setattr(
+        "model_selector.catalog.load.public_openrouter_models",
+        lambda: {
+            row["id"]: {
+                "prompt": float(row["pricing"]["prompt"]),
+                "completion": float(row["pricing"]["completion"]),
+                "context_length": row["context_length"],
+                "modality": "text",
+            }
+            for row in models["data"]
+        },
+    )
+
+
+def _drive(monkeypatch, secrets):
+    def fake_ask(prompt, optional=False):
+        if prompt.startswith("Your choice") or prompt.startswith("Type y"):
+            return "y"
+        return ""
+
+    def fake_secret(prompt):
+        secrets.append(prompt)
+        return "replay-key"
+
+    monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("model_selector.interactive.ask", fake_ask)
+    monkeypatch.setattr("model_selector.interactive.ask_secret", fake_secret)
+    monkeypatch.setattr("model_selector.firstrun.ask_secret", fake_secret, raising=False)
+    monkeypatch.setattr("model_selector.gates.stdin_is_interactive", lambda: True, raising=False)
+
+
+def _config(path: Path) -> None:
+    path.write_text(
+        "budget_usd: 1.0\n"
+        "provider: openrouter\n"
+        "targets:\n  default:\n    accuracy: 0.8\n    latency_ms: 2000\n"
+        "ranking:\n  priority: accuracy\n  limits: {accuracy: must_meet, cost: must_meet, latency: must_meet}\n",
+        encoding="utf-8",
+    )
+
+
+def test_single_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "sample-repo"
+    shutil.copytree(SAMPLE, repo)
+    config = tmp_path / "model-selector.yaml"
+    _config(config)
+    models = json.loads((RECORDED / "models.json").read_text(encoding="utf-8"))
+    secrets = []
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("MODEL_SELECTOR_REASONING_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_SELECTOR_REASONING_PROVIDER", raising=False)
+    _install_replay(monkeypatch, models)
+    _drive(monkeypatch, secrets)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("getpass.getpass", lambda prompt: secrets.append(prompt) or "replay-key")
+    hidden = ask_secret("Paste your OpenRouter key. It stays hidden and is not saved: ")
+    monkeypatch.setenv("OPENROUTER_API_KEY", hidden)
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=1.0)
+    assert secrets, "hidden key entry was not asked"
+    assert (tmp_path / "audit" / "report.md").exists()
+    flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
+    assert "groups:" in flow
+
+
+def test_multi_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
+    repos = [AGENTS / "triage", AGENTS / "access", AGENTS / "incident"]
+    config = tmp_path / "model-selector.yaml"
+    _config(config)
+    models = json.loads((RECORDED / "models.json").read_text(encoding="utf-8"))
+    secrets = []
+    monkeypatch.setenv("OPENROUTER_API_KEY", "replay-key")
+    monkeypatch.delenv("MODEL_SELECTOR_REASONING_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_SELECTOR_REASONING_PROVIDER", raising=False)
+    _install_replay(monkeypatch, models)
+    _drive(monkeypatch, secrets)
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    audit(repos, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=1.0)
+    report = (tmp_path / "audit" / "report.md").read_text(encoding="utf-8")
+    flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
+    assert "Triage" in flow and "Access" in flow and "Incident" in flow
+    assert "+ " not in report
+    assert (tmp_path / "audit" / "report.md").exists()
+
+
+def test_hidden_key_entry_uses_getpass(monkeypatch):
+    seen = []
+
+    def fake_getpass(prompt):
+        seen.append(prompt)
+        return "hidden-key"
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("getpass.getpass", fake_getpass)
+    assert ask_secret("Paste the key: ") == "hidden-key"
+    assert seen == ["Paste the key: "]
+
+
+def test_ascii_console_uses_plain_bullets(monkeypatch):
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr("sys.stdout", stream)
+    lines = next_step_lines([("y", "continue"), ("n", "stop")])
+    text = "\n".join(lines)
+    assert "•" not in text
+    assert "- Type 'y' to continue" in text
+    assert "'" in text
+
+
+def test_long_agent_list_wraps_and_names_every_agent():
+    agents = ["Triage", "Access", "Onboarding", "Offboarding", "Human Resources", "Incident", "Change"]
+    lines = agent_suffix(agents, width=36, prefix="  1. Classify the request")
+    text = "\n".join(lines)
+    assert lines[0].endswith("(7 agents)")
+    assert "+ " not in text
+    for name in agents:
+        assert name in text
+    assert len(lines) > 2
+
+
+def test_progress_spinner_falls_back_on_a_plain_console(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+    progress("Reading your code…")
+    assert "Reading your code" in capsys.readouterr().out

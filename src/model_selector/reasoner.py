@@ -150,8 +150,11 @@ def ensure_reasoning_model(
     cfg["_reasoning_provider_source"] = "answer given this run"
     from model_selector.interactive import ask_yes_no
 
+    from model_selector.screens import CHOICE_PROMPT, print_next_steps
+
     print("Save this model for next time?", flush=True)
-    save = ask_yes_no("Type y to save, or n to keep it for this run only: ")
+    print_next_steps([("y", "save it for next time"), ("n", "keep it for this run only")])
+    save = ask_yes_no(CHOICE_PROMPT)
     if save in {"y", "yes"}:
         _save_reasoning(config_path or cfg.get("_config_path"), model, provider)
     return resolve_reasoning(cfg)
