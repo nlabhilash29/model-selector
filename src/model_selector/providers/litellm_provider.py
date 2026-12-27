@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import time
 from typing import Any
@@ -190,11 +189,9 @@ def _via_litellm(candidate: Candidate, prompt: str) -> ModelOutput:
     usage = getattr(response, "usage", None)
     in_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
     out_tok = int(getattr(usage, "completion_tokens", 0) or 0)
-    parsed = None
-    try:
-        parsed = json.loads(text)
-    except Exception:
-        parsed = None
+    from model_selector.reasoner import parse_reasoning_json
+
+    parsed = parse_reasoning_json(text)
     cost = estimate_call_cost(candidate, in_tok or 400, out_tok or 80)
     cost_reported = False
     hidden = getattr(response, "_hidden_params", None) or {}

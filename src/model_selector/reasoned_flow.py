@@ -92,6 +92,7 @@ def draft_design_flow(
     from model_selector.callguard import record_approval
 
     record_approval("design-send", {"model": resolved["model"], "host": resolved["provider"]})
+    cfg["_out_dir"] = str(out_dir)
     drafted = _live_design_draft(cleaned, cfg, sites or [])
     if not drafted:
         raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
@@ -130,6 +131,7 @@ def draft_flow(
         from model_selector.gates import require
 
         require("flow-send", summary)
+        cfg["_out_dir"] = str(out_dir)
         drafted = _live_draft(packets, cfg, design_text)
         if not drafted:
             raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
@@ -361,7 +363,12 @@ def _send_summary(manifest: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
     }
 
 
-def _live_draft(packets: list[dict[str, Any]], cfg: dict[str, Any], design_text: str | None) -> dict[str, Any] | None:
+def _live_draft(
+    packets: list[dict[str, Any]],
+    cfg: dict[str, Any],
+    design_text: str | None,
+    out_dir: Path | None = None,
+) -> dict[str, Any] | None:
     from model_selector.models import Candidate, TaskSpec
     from model_selector.providers.registry import RouterProvider
 
@@ -378,9 +385,11 @@ def _live_draft(packets: list[dict[str, Any]], cfg: dict[str, Any], design_text:
         "Each link has from, to, confidence. Use only the supplied call sites.\n"
         + json.dumps({"call_sites": packets, "design": (design_text or "")[:4000]})
     )
-    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider)
+    # 512 tokens cuts off a flow of 7 to 20 call sites. 4000 leaves room for steps and links.
+    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider, max_tokens=4000)
     task = TaskSpec(id="flow", name="flow", task_type="extraction")
     last = "The reasoning model did not return a flow."
+    raw_reply = ""
     for _attempt in range(2):
         try:
             from model_selector.callguard import call_purpose
@@ -402,16 +411,12 @@ def _live_draft(packets: list[dict[str, Any]], cfg: dict[str, Any], design_text:
         if getattr(output, "error", None):
             last = str(output.error)
             continue
-        parsed = output.parsed if isinstance(output.parsed, dict) else None
-        if not parsed and output.text:
-            try:
-                parsed = json.loads(output.text)
-            except json.JSONDecodeError:
-                parsed = None
-        if isinstance(parsed, dict) and parsed.get("steps"):
+        raw_reply = str(getattr(output, "text", "") or "")
+        parsed = _flow_from_reply(output)
+        if parsed is not None:
             return parsed
         last = "The reasoning model returned output that could not be parsed."
-    raise RuntimeError(f"{last} No plan was written.")
+    _stop_unparsed_flow(last, raw_reply, cfg, out_dir)
 
 
 def _site_ref(site: CallSite) -> dict[str, Any]:
@@ -423,7 +428,12 @@ def _write_flow(path: Path, flow: dict[str, Any]) -> None:
     restrict_file(path)
 
 
-def _live_design_draft(design_text: str, cfg: dict[str, Any], sites: list[CallSite]) -> dict[str, Any] | None:
+def _live_design_draft(
+    design_text: str,
+    cfg: dict[str, Any],
+    sites: list[CallSite],
+    out_dir: Path | None = None,
+) -> dict[str, Any] | None:
     from model_selector.models import Candidate, TaskSpec
     from model_selector.providers.registry import RouterProvider
 
@@ -441,9 +451,11 @@ def _live_design_draft(design_text: str, cfg: dict[str, Any], sites: list[CallSi
         "Each link has from, to, confidence. Reconcile the design doc with any call sites.\n"
         + json.dumps({"design": design_text, "call_sites": [_site_ref(site) for site in sites]})
     )
-    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider)
+    # Same ceiling as the code-flow draft, so a reconciled design flow is not cut off.
+    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider, max_tokens=4000)
     task = TaskSpec(id="flow", name="flow", task_type="extraction")
     last = "The reasoning model did not return a flow."
+    raw_reply = ""
     for _attempt in range(2):
         try:
             from model_selector.callguard import call_purpose
@@ -465,15 +477,38 @@ def _live_design_draft(design_text: str, cfg: dict[str, Any], sites: list[CallSi
         if getattr(output, "error", None):
             last = str(output.error)
             continue
-        parsed = output.parsed if isinstance(getattr(output, "parsed", None), dict) else None
-        if not parsed and getattr(output, "text", None):
-            try:
-                parsed = json.loads(output.text)
-            except json.JSONDecodeError:
-                parsed = None
-        if isinstance(parsed, dict) and parsed.get("steps"):
+        raw_reply = str(getattr(output, "text", "") or "")
+        parsed = _flow_from_reply(output)
+        if parsed is not None:
             return parsed
         last = "The reasoning model returned output that could not be parsed."
+    _stop_unparsed_flow(last, raw_reply, cfg, out_dir)
+
+
+def _flow_from_reply(output: Any) -> dict[str, Any] | None:
+    from model_selector.reasoner import parse_reasoning_json
+
+    parsed = output.parsed if isinstance(getattr(output, "parsed", None), dict) else None
+    if not (isinstance(parsed, dict) and parsed.get("steps")):
+        parsed = parse_reasoning_json(str(getattr(output, "text", "") or ""))
+    if isinstance(parsed, dict) and parsed.get("steps"):
+        return parsed
+    return None
+
+
+def _stop_unparsed_flow(last: str, raw_reply: str, cfg: dict[str, Any], out_dir: Path | None) -> None:
+    folder = out_dir or cfg.get("_out_dir")
+    saved = ""
+    if raw_reply and folder:
+        path = Path(folder) / "flow-reply.txt"
+        safe_write_text(path, redact_text(raw_reply), scrubbed=False)
+        saved = str(path)
+    if "could not be parsed" in last and saved:
+        raise RuntimeError(
+            "The reasoning model replied in a form this tool could not read.\n"
+            f"Nothing was charged beyond that model call. The reply was saved to {saved}.\n"
+            "Try again, or pick a different reasoning model."
+        )
     raise RuntimeError(f"{last} No plan was written.")
 
 

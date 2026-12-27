@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any
 
@@ -100,19 +99,13 @@ def _from_chat(data: dict[str, Any], latency_ms: float) -> ModelOutput:
     if choices:
         text = str((choices[0].get("message") or {}).get("content") or "")
     usage = data.get("usage") or {}
-    parsed: Any = None
-    try:
-        parsed = json.loads(text)
-    except Exception:
-        parsed = None
+    from model_selector.reasoner import parse_reasoning_json
+
+    parsed = parse_reasoning_json(text)
     cost = 0.0
     cost_reported = isinstance(usage.get("cost"), (int, float))
     if cost_reported:
         cost = float(usage["cost"])
-    if parsed is None:
-        from model_selector.graders.registry import _parse_json
-
-        parsed = _parse_json(text)
     return ModelOutput(
         text=text,
         parsed=parsed,

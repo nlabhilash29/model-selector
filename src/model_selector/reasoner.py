@@ -412,7 +412,7 @@ class ProviderReasoner:
             if output.error:
                 last_error = output.error
                 continue
-            parsed = _parse_json(output.text)
+            parsed = parse_reasoning_json(output.text)
             if parsed is not None:
                 return parsed
             last_error = "The reasoning model returned output that could not be parsed."
@@ -534,21 +534,32 @@ def _candidates_from_reasoner(parsed: Any, catalog: dict[str, Any], task: TaskSp
     return out
 
 
-def _parse_json(text: str) -> Any:
+def parse_reasoning_json(text: str) -> Any:
+    """Read a reasoning-model reply that may be fenced or wrapped in prose."""
     raw = (text or "").strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```(?:json)?", "", raw).strip()
-        raw = re.sub(r"```$", "", raw).strip()
+    if not raw:
+        return None
+    fenced = re.search(r"```(?:json)?\s*(.*?)\s*```", raw, re.S | re.I)
+    if fenced:
+        raw = fenced.group(1).strip()
     try:
         return json.loads(raw)
     except Exception:
-        match = re.search(r"\{.*\}", raw, re.S)
-        if not match:
-            return None
+        pass
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(raw):
+        if char not in "{[":
+            continue
         try:
-            return json.loads(match.group(0))
-        except Exception:
-            return None
+            value, _end = decoder.raw_decode(raw[index:])
+        except json.JSONDecodeError:
+            continue
+        return value
+    return None
+
+
+def _parse_json(text: str) -> Any:
+    return parse_reasoning_json(text)
 
 
 def _same_expected_share(failed_cases: list[dict[str, Any]]) -> float:
