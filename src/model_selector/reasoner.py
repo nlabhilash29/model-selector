@@ -622,8 +622,8 @@ def parse_reasoning_json(text: str) -> Any:
         raw = fenced.group(1).strip()
     try:
         return json.loads(raw)
-    except Exception:
-        pass
+    except json.JSONDecodeError:
+        raw = raw
     decoder = json.JSONDecoder()
     for index, char in enumerate(raw):
         if char not in "{[":

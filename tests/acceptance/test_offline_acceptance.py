@@ -215,7 +215,9 @@ def test_apply_open_pr_inside_outside_and_remotes(tmp_path: Path, monkeypatch):
         out = tmp_path / ("pr-" + remote.split("/")[2])
         written = apply(decisions, out_dir=out, repo=repo, open_pr=True)
         assert written.get("merged") is False
-        if "github.com" in remote:
+        from urllib.parse import urlparse
+
+        if urlparse(remote).hostname == "github.com":
             assert "pull/1" in (written.get("pull_request") or "")
         worktree = out / "review-worktree"
         log = subprocess.run(["git", "log", "-1", "--oneline"], cwd=worktree, check=True, capture_output=True, text=True)
@@ -282,7 +284,7 @@ def test_interactive_setup_prompt_order(tmp_path: Path):
     assert 0 <= budget_at < summary_at
     assert "Which model should read your code?" in output
     assert "accuracy" in output.lower()
-    assert "Rank by accuracy first?" in output
+    assert "How should models be ranked?" in output
 
 
 def _step_token(label: str) -> str:
@@ -471,8 +473,8 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
         repo,
         timeout=240,
     )
-    assert output.count("Question 1 of 8") == 1
-    assert "Question 1 of 8" in output
+    assert output.count("Question 1 of 7") == 1
+    assert "Question 1 of 7" in output
     assert "flow needs --budget" not in output
     assert "Run this test?" in output or "run this test" in output
     assert (tmp_path / "flow" / "report.md").exists()

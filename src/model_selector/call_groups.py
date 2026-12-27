@@ -132,7 +132,7 @@ def review_lines(groups: list[dict[str, Any]], *, call_count: int, agent_count: 
     width = width or shutil.get_terminal_size((80, 24)).columns
     multi = agent_count > 1
     lines = [
-        "Question 6 of 8: Did I find all your model calls?",
+        "Question 6 of 7: Did I find all your model calls?",
         "",
     ]
     if multi:
@@ -198,10 +198,8 @@ def review_groups(
             group = groups[int(answer) - 1]
             print(f"{group.get('name')}:", flush=True)
             for call in group.get("calls") or []:
-                label = site_key(call)
-                if not call.get("found", True):
-                    label += " (not found in code)"
-                print(f"  {label}", flush=True)
+                for line in _code_view(call, repos):
+                    print(line, flush=True)
             continue
         if answer == "a":
             groups = _add_call(groups, sites, repos, cfg)
@@ -219,25 +217,85 @@ def _add_call(groups, sites, repos, cfg):
     if not raw:
         return groups
     found = _rescan(raw, repos)
+    agents = _ask_agents(groups, repos)
     if found:
         for site in found:
             sites.append(site)
-            row = _call_row(site, repos, cfg)
-            groups = _slot(groups, row)
+            for agent in agents:
+                row = _call_row(site, repos, cfg)
+                row["agent"] = agent
+                groups = _slot(groups, row)
         print(f"Added {len(found)} model call(s) from a local scan.", flush=True)
         return groups
-    row = {
-        "file": "",
-        "function": raw,
-        "line": 0,
-        "repo": "",
-        "agent": agent_name(sites[0], repos, cfg) if sites else "This agent",
-        "found": False,
-        "description": raw,
-    }
-    groups = _slot(groups, row)
+    for agent in agents:
+        row = {
+            "file": "",
+            "function": raw,
+            "line": 0,
+            "repo": "",
+            "agent": agent,
+            "found": False,
+            "description": raw,
+        }
+        groups = _slot(groups, row)
     print("Added a call that is not found in code.", flush=True)
     return groups
+
+
+def _code_view(call: dict[str, Any], repos: list[Path]) -> list[str]:
+    if not call.get("found", True):
+        return [f"  Added by you, not found in code: {call.get('description') or call.get('function')}"]
+    file_name = str(call.get("file") or "")
+    line_no = int(call.get("line") or 0)
+    path = None
+    repo = Path(str(call.get("repo") or "")) if call.get("repo") else None
+    candidates = []
+    if repo is not None:
+        candidates.append(repo / file_name)
+    for item in repos:
+        candidates.append(item / file_name)
+    for candidate in candidates:
+        if candidate.exists():
+            path = candidate
+            break
+    lines = [f"  {file_name}"]
+    if path is None or line_no <= 0:
+        return lines
+    source = path.read_text(encoding="utf-8").splitlines()
+    start = max(1, line_no - 5)
+    end = min(len(source), line_no + 5)
+    for number in range(start, end + 1):
+        lines.append(f"  {number:>4} | {source[number - 1]}")
+    return lines
+
+
+def _ask_agents(groups: list[dict[str, Any]], repos: list[Path]) -> list[str]:
+    from model_selector.interactive import ask
+
+    names = []
+    for group in groups:
+        for agent in group.get("agents") or []:
+            if agent not in names:
+                names.append(agent)
+    if not names:
+        names = [_title(repo.name) for repo in repos] or ["This agent"]
+    print("Which agent does this call belong to?", flush=True)
+    for index, name in enumerate(names, start=1):
+        print(f"  {index}. {name}", flush=True)
+    print(f"  {len(names) + 1}. a new agent", flush=True)
+    raw = ask("Type one or more numbers, separated by commas: ", optional=True).strip()
+    chosen = []
+    for part in raw.split(","):
+        part = part.strip()
+        if part.isdigit() and 1 <= int(part) <= len(names):
+            chosen.append(names[int(part) - 1])
+        elif part.isdigit() and int(part) == len(names) + 1:
+            fresh = ask("New agent name: ", optional=True).strip()
+            if fresh:
+                chosen.append(fresh)
+    if not chosen:
+        raise RuntimeError("Choose at least one agent for the added call.")
+    return chosen
 
 
 def _rescan(raw: str, repos: list[Path]) -> list[CallSite]:

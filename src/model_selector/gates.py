@@ -185,12 +185,20 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         files = summary.get("files") or []
         skipped = summary.get("skipped") or []
         path = summary.get("path") or "this project"
-        print("Question 5 of 8: Send your code for review?", flush=True)
+        print("Question 5 of 7: Send your code for review?", flush=True)
         print(
             f"To work out your agent's steps, model-selector will send your code to {summary.get('model')} through {summary.get('host')}.",
             flush=True,
         )
-        print(f"What's sent: {len(files)} files from {path} (about {summary.get('chars') or 0} characters)", flush=True)
+        chars = int(summary.get("chars") or 0)
+        kb = max(1, round(chars / 1024)) if chars else 0
+        repos = summary.get("repos") or []
+        if repos:
+            print("What's sent:", flush=True)
+            for item in repos:
+                print(f"  {item.get('files')} files from {item.get('path')} (about {item.get('kb')} KB)", flush=True)
+        else:
+            print(f"What's sent: {len(files)} files from {path} (about {kb} KB)", flush=True)
         if skipped:
             print("Left out: " + ", ".join(str(item) for item in skipped), flush=True)
         else:
@@ -211,10 +219,13 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
             for line in review_lines(groups, call_count=call_count, agent_count=len([item for item in agents if item])):
                 print(line, flush=True)
             return
-        print("Question 6 of 8: Did I find all your model calls?", flush=True)
+        print("Question 6 of 7: Did I find all your model calls?", flush=True)
         return
     if gate == "plan":
-        print("Question 7 of 8: Run this test?", flush=True)
+        print("Question 7 of 7: Run this test?", flush=True)
+        return
+    if gate == "pr":
+        print("One last step: create a pull request?", flush=True)
         return
     print("Please confirm this step.", flush=True)
 

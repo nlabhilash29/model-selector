@@ -48,7 +48,10 @@ def _chat(prompt: str) -> dict:
                         {"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."},
                         {"model": "anthropic/claude-sonnet-5.6", "provider": "openrouter", "why": "A stronger model can check the harder cases."},
                     ],
-                    "cases": [{"input": f"Example for {step_id}", "expected": "billing"}],
+                    "cases": [
+                        {"input": f"Example {index} for {step_id}", "expected": "billing" if index % 2 else "account"}
+                        for index in range(1, 21)
+                    ],
                 }
                 for step_id in (ids or ["group_1"])
             ]
@@ -107,7 +110,7 @@ def _drive(monkeypatch, secrets):
 
 def _config(path: Path) -> None:
     path.write_text(
-        "budget_usd: 1.0\n"
+        "budget_usd: 5.0\n"
         "provider: openrouter\n"
         "targets:\n  default:\n    accuracy: 0.8\n    latency_ms: 2000\n"
         "ranking:\n  priority: accuracy\n  limits: {accuracy: must_meet, cost: must_meet, latency: must_meet}\n",
@@ -132,7 +135,7 @@ def test_single_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
     hidden = ask_secret("Paste your OpenRouter key. It stays hidden and is not saved: ")
     monkeypatch.setenv("OPENROUTER_API_KEY", hidden)
     configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
-    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=1.0)
+    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
     assert secrets, "hidden key entry was not asked"
     assert (tmp_path / "audit" / "report.md").exists()
     flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
@@ -151,7 +154,7 @@ def test_multi_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
     _install_replay(monkeypatch, models)
     _drive(monkeypatch, secrets)
     configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
-    audit(repos, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=1.0)
+    audit(repos, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
     report = (tmp_path / "audit" / "report.md").read_text(encoding="utf-8")
     flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
     assert "Triage" in flow and "Access" in flow and "Incident" in flow

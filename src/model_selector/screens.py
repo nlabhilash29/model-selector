@@ -28,6 +28,8 @@ def next_step_lines(actions: list[tuple[str, str]]) -> list[str]:
             lines.append(f"  {mark} Type a number, like '2', to {text}")
         elif key == "enter":
             lines.append(f"  {mark} Press Enter to {text}")
+        elif key == "paste":
+            lines.append(f"  {mark} Paste {text}")
         else:
             lines.append(f"  {mark} Type '{key}' to {text}")
     return lines

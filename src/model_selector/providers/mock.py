@@ -313,8 +313,8 @@ def _mock_reasoning(prompt: str) -> dict[str, Any] | None:
                         "id": step_id,
                         "candidates": [candidate],
                         "cases": [
-                            {"input": f"Example request for {step_id}", "expected": "yes"},
-                            {"input": f"Another request for {step_id}", "expected": "no"},
+                            {"input": f"Example request {index} for {step_id}", "expected": "yes" if index % 2 else "no"}
+                            for index in range(1, 21)
                         ],
                     }
                     for step_id in ids

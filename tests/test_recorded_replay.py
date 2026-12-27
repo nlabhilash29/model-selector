@@ -45,7 +45,10 @@ def _chat(prompt: str) -> dict:
                         {"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."},
                         {"model": "anthropic/claude-sonnet-5.6", "provider": "openrouter", "why": "A stronger model can check the harder cases."},
                     ],
-                    "cases": [{"input": f"Example for {step_id}", "expected": "billing"}],
+                    "cases": [
+                        {"input": f"Example {index} for {step_id}", "expected": "billing" if index % 2 else "account"}
+                        for index in range(1, 21)
+                    ],
                 }
                 for step_id in ids
             ]
@@ -62,7 +65,7 @@ def test_recorded_audit_replay(tmp_path: Path, monkeypatch):
     shutil.copytree(SAMPLE, repo)
     config = tmp_path / "model-selector.yaml"
     config.write_text(
-        "budget_usd: 1.0\n"
+        "budget_usd: 5.0\n"
         "reasoning_model: anthropic/claude-sonnet-5.6\n"
         "reasoning_provider: openrouter\n"
         "provider: openrouter\n"
@@ -110,7 +113,7 @@ def test_recorded_audit_replay(tmp_path: Path, monkeypatch):
         out_dir=tmp_path / "audit",
         config_path=config,
         offline=False,
-        budget=1.0,
+        budget=5.0,
     )
     assert (tmp_path / "audit" / "report.md").exists()
     assert result
@@ -123,7 +126,7 @@ def test_replay_asks_for_the_reasoning_model_once(tmp_path: Path, monkeypatch):
     shutil.copytree(SAMPLE, repo)
     config = tmp_path / "model-selector.yaml"
     config.write_text(
-        "budget_usd: 0.20\n"
+        "budget_usd: 5.0\n"
         "provider: openrouter\n"
         "targets:\n  default:\n    accuracy: 0.8\n    latency_ms: 2000\n"
         "ranking:\n  priority: accuracy\n  limits: {accuracy: must_meet, cost: must_meet, latency: must_meet}\n",
@@ -167,7 +170,7 @@ def test_replay_asks_for_the_reasoning_model_once(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("model_selector.interactive.ask", fake_ask)
     monkeypatch.setattr("model_selector.gates.stdin_is_interactive", lambda: True, raising=False)
     configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
-    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=0.20)
+    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
     asked = [item for item in prompts if "model should read" in item.lower() or item.startswith("Reasoning model")]
     assert len(asked) <= 1
     assert not any(item.startswith("Reasoning model") for item in prompts)
@@ -179,7 +182,7 @@ def test_multi_agent_replay_groups_shared_calls(tmp_path: Path, monkeypatch):
     repos = [root / "triage", root / "access", root / "incident"]
     config = tmp_path / "model-selector.yaml"
     config.write_text(
-        "budget_usd: 1.0\n"
+        "budget_usd: 5.0\n"
         "reasoning_model: anthropic/claude-sonnet-5.6\n"
         "reasoning_provider: openrouter\n"
         "provider: openrouter\n"
@@ -214,7 +217,7 @@ def test_multi_agent_replay_groups_shared_calls(tmp_path: Path, monkeypatch):
         },
     )
     configure(flags={"flow-send", "flow", "plan", "send", "spend", "judge"}, approver="replay", audit_path=tmp_path / "approvals.jsonl")
-    audit(repos, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=1.0)
+    audit(repos, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
     flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
     assert "Classify request" in flow or "classify" in flow.lower()
     assert "Triage" in flow and "Access" in flow and "Incident" in flow

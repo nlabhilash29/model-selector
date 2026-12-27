@@ -275,15 +275,21 @@ def confirm_setup(
     from model_selector.interactive import ask
 
     if cfg.get("budget_usd") is None:
-        print("Question 1 of 8: What is your test budget?", flush=True)
+        print("Question 1 of 7: What is your test budget?", flush=True)
         from model_selector.screens import print_next_steps
 
-        print_next_steps([("enter", "use a budget you type"), ("n", "stop")])
-        raw = ask("Enter a budget in US dollars, e.g. 1 or $1: ").strip()
-        if not raw:
-            raise RuntimeError("A budget is required. There is no default.")
-        cfg["budget_usd"] = _parse_budget(raw)
-        cfg["_budget_source"] = "answer given this run"
+        print_next_steps([("enter", "type a budget in US dollars"), ("n", "stop")])
+        while True:
+            raw = ask("Enter a budget in US dollars, e.g. 1 or $1: ", optional=True).strip()
+            if raw.lower() in {"n", "no"}:
+                raise RuntimeError("Stopped. No budget was set.")
+            if not raw:
+                print("A budget is required. There is no default.", flush=True)
+                print_next_steps([("enter", "type a budget in US dollars"), ("n", "stop")])
+                continue
+            cfg["budget_usd"] = _parse_budget(raw)
+            cfg["_budget_source"] = "answer given this run"
+            break
     if float(cfg["budget_usd"]) <= 0:
         raise RuntimeError("budget_usd must be greater than 0")
     if not offline:
@@ -311,28 +317,53 @@ def confirm_setup(
     options = cfg.get("_reasoning_options") or []
     chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0] if options else None)
     if chosen:
-        print("Question 2 of 8: Which model should read your code?", flush=True)
+        print("Question 2 of 7: Which model should read your code?", flush=True)
         print(
             f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter to keep it.",
             flush=True,
         )
         from model_selector.screens import print_next_steps
 
-        print_next_steps([("enter", "keep this model"), ("n", "type another model name")])
-        answer = ask("Press Enter to keep this model, or type another model name: ", optional=True).strip()
-        if answer:
-            cfg["reasoning_model"] = answer
-            cfg["reasoning_provider"] = chosen["provider"]
-    print("Question 3 of 8: Use the suggested accuracy and speed targets?", flush=True)
+        print_next_steps([("y", "keep this model"), ("c", "type another model name"), ("n", "stop")])
+        answer = ask("Your choice: ", optional=True).strip().lower()
+        if answer in {"n", "no"}:
+            raise RuntimeError("Stopped. No reasoning model was chosen.")
+        if answer in {"c", "change"}:
+            typed = ask("Model name: ", optional=True).strip()
+            if typed:
+                cfg["reasoning_model"] = typed
+                cfg["reasoning_provider"] = chosen["provider"]
+    print("Question 3 of 7: Use the suggested accuracy and speed targets?", flush=True)
     from model_selector.screens import print_next_steps
 
-    print_next_steps([("enter", "keep accuracy 0.80 and 2000 ms"), ("n", "type new numbers")])
-    answer = ask("Press Enter to keep accuracy 0.80 and 2000 ms, or type new numbers: ", optional=True).strip()
-    if answer:
+    print_next_steps([("y", "keep accuracy 0.80 and 2000 ms"), ("c", "type new numbers"), ("n", "stop")])
+    answer = ask("Your choice: ", optional=True).strip().lower()
+    if answer in {"n", "no"}:
+        raise RuntimeError("Stopped. The targets were not accepted.")
+    if answer in {"c", "change"}:
+        accuracy = ask("Accuracy target: ", optional=True).strip()
+        latency = ask("Speed limit in ms: ", optional=True).strip()
         cfg.setdefault("targets", {"default": {}, "steps": {}})
-    print("Question 4 of 8: Rank by accuracy first?", flush=True)
-    print_next_steps([("enter", "keep accuracy first"), ("n", "choose another ranking")])
-    ask("Press Enter to keep accuracy first: ", optional=True)
+        if accuracy:
+            cfg["targets"]["default"]["accuracy"] = float(accuracy)
+        if latency:
+            cfg["targets"]["default"]["latency_ms"] = float(latency)
+    print("Question 4 of 7: How should models be ranked?", flush=True)
+    print_next_steps(
+        [
+            ("y", "rank by accuracy first"),
+            ("c", "choose speed or cost instead"),
+            ("n", "stop"),
+        ]
+    )
+    rank_answer = ask("Your choice: ", optional=True).strip().lower()
+    if rank_answer in {"n", "no"}:
+        raise RuntimeError("Stopped. The ranking was not accepted.")
+    if rank_answer in {"c", "change"}:
+        chosen_rank = ask("Rank by accuracy, speed, or cost: ", optional=True).strip().lower() or "accuracy"
+        if chosen_rank not in {"accuracy", "speed", "cost"}:
+            chosen_rank = "accuracy"
+        cfg["ranking"] = {"priority": chosen_rank, "limits": dict(SUGGESTED_RANKING["limits"])}
     cfg["_setup_confirmed"] = True
     cfg["_per_run_prompted"] = True
     cfg["_same_targets_asked"] = True
@@ -471,7 +502,22 @@ def _strength(row: dict[str, Any]) -> tuple:
     for token, score in (("sonnet-5", 5), ("gpt-5", 5), ("opus", 4), ("sonnet-4.6", 3), ("gpt-4.1", 2)):
         if token in name:
             flagship = max(flagship, score)
-    return (flagship, float(row.get("planning_cost_usd") or 0.0))
+    del flagship
+    flagships = (
+        "anthropic/claude-sonnet-5.6",
+        "anthropic/claude-opus-4.6",
+        "openai/gpt-5.6",
+        "google/gemini-3-pro",
+        "anthropic/claude-sonnet-4.6",
+    )
+    model = str(row.get("model") or "")
+    try:
+        rank = flagships.index(model)
+    except ValueError:
+        rank = len(flagships) + 1
+    context = int(row.get("context_window") or row.get("context") or 0)
+    price = float(row.get("planning_cost_usd") or 0.0)
+    return (-rank, context, -price)
 
 
 def _parse_budget(raw: str) -> float:
@@ -498,8 +544,19 @@ def _ask_missing_keys(repos: list[Path]) -> None:
     )
     for token, env_name, label in needed:
         if token in blob and not os.environ.get(env_name):
-            extra = " Or test those models through OpenRouter instead." if os.environ.get("OPENROUTER_API_KEY") else ""
-            key = ask_secret(f"Your code uses {label}. Paste that key, or press Enter to skip.{extra} ").strip()
+            from model_selector.screens import print_next_steps
+
+            print(f"Question 1b of 7: {label} key", flush=True)
+            print(f"Your code calls {label}, but no {label} key is set.", flush=True)
+            via_openrouter = bool(os.environ.get("OPENROUTER_API_KEY"))
+            if via_openrouter:
+                skip = f"skip; {label} models will be tested through OpenRouter instead"
+            else:
+                skip = f"skip; {label} models will not be tested"
+            print_next_steps([("paste", f"your {label} key (hidden as you type)"), ("enter", skip), ("n", "stop")])
+            key = ask_secret(f"Paste your {label} key, or press Enter to skip: ").strip()
+            if key.lower() in {"n", "no"}:
+                raise RuntimeError("Stopped. No plan was written.")
             if key:
                 os.environ[env_name] = key
 

@@ -1,0 +1,100 @@
+"""Regressions from the box verification of the live audit screens."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from model_selector.catalog.load import openrouter_chat_models
+from model_selector.call_groups import _code_view, group_calls
+from model_selector.firstrun import _strength, confirm_setup
+from model_selector.live_catalog import short_catalog
+from model_selector.modes import _require_real_cases, _run_plan_screen
+from model_selector.models import EvalCase, TaskSpec
+from model_selector.screens import next_step_lines
+
+ROOT = Path(__file__).resolve().parents[1]
+MODELS = json.loads((ROOT / "tests" / "fixtures" / "recorded" / "models.json").read_text(encoding="utf-8"))
+
+
+def test_real_cases_are_required_and_filled():
+    task = TaskSpec(id="group_1", name="Classify request", task_type="pick_one")
+    cases = [
+        EvalCase(id="a", task_id="group_1", input="one", expected="billing"),
+        EvalCase(id="b", task_id="group_1", input="two", expected="account"),
+    ]
+    filled = _require_real_cases([task], {"group_1": cases})
+    assert len(filled["group_1"]) == 20
+    assert all(case.expected != "placeholder expected output" for case in filled["group_1"])
+
+
+def test_one_case_stops_plainly():
+    task = TaskSpec(id="group_1", name="Classify request", task_type="pick_one")
+    case = EvalCase(id="a", task_id="group_1", input="one", expected="billing")
+    try:
+        _require_real_cases([task], {"group_1": [case]})
+    except RuntimeError as exc:
+        assert "fewer than 2 real test cases" in str(exc)
+    else:
+        raise AssertionError("a single case should stop the run")
+
+
+def test_batch_models_are_excluded(monkeypatch):
+    listed = {}
+    for row in MODELS["data"]:
+        listed[row["id"]] = {
+            "prompt": float(row["pricing"]["prompt"]),
+            "completion": float(row["pricing"]["completion"]),
+            "context_length": row["context_length"],
+            "modality": row["architecture"]["modality"],
+        }
+    monkeypatch.setattr("model_selector.catalog.load.public_openrouter_models", lambda: listed)
+    ids = [row["id"] for row in openrouter_chat_models()]
+    assert "mistralai/ministral-8b-2512:batch" not in ids
+    assert "openai/gpt-oss-120b:batch" not in ids
+    assert "google/lyria-4" not in ids
+    short = short_catalog({"models": [{"model": "openai/gpt-oss-120b:batch", "provider": "openrouter", "live_output_cost_per_mtok": 1, "context_window": 8000}]})
+    assert short == []
+
+
+def test_total_under_a_cent_says_less_than_one_cent():
+    task = TaskSpec(id="group_1", name="Classify request", task_type="pick_one")
+    screen, _total = _run_plan_screen(
+        {"budget_usd": 0.20, "repeats": 1},
+        [task],
+        {"tasks": [{"task_id": "group_1", "suggestions": [{"candidate": {"model": "openai/gpt-4o-mini", "provider": "openrouter", "cost_per_request": 0.0001}}]}]},
+        {"group_1": [EvalCase(id="a", task_id="group_1", input="x", expected="y")]},
+    )
+    assert "$0.00" not in screen
+    assert "less than $0.01" in screen
+
+
+def test_budget_enter_asks_again(monkeypatch):
+    answers = iter(["", "0.20", "y", "y", "y"])
+    monkeypatch.setattr("model_selector.interactive.ask", lambda prompt, optional=False: next(answers))
+    cfg = {}
+    confirm_setup(cfg, repos=[], offline=True, design=None, interactive=True)
+    assert cfg["budget_usd"] == 0.20
+
+
+def test_strongest_prefers_the_flagship_list():
+    rows = [
+        {"model": "openai/gpt-5.6-luna-pro", "planning_cost_usd": 0.20, "context_window": 400000},
+        {"model": "anthropic/claude-sonnet-5.6", "planning_cost_usd": 0.06, "context_window": 200000},
+    ]
+    assert max(rows, key=_strength)["model"] == "anthropic/claude-sonnet-5.6"
+    assert len(MODELS["data"]) >= 100
+
+
+def test_code_view_shows_lines_and_plain_additions():
+    repo = ROOT / "examples" / "three-agents" / "triage"
+    lines = _code_view({"file": "handover.py", "function": "summarise_handover", "line": 7, "repo": str(repo), "found": True}, [repo])
+    assert lines[0].strip() == "handover.py"
+    assert any("|" in line for line in lines)
+    missing = _code_view({"found": False, "description": "a call not written yet", "line": 0}, [repo])
+    assert missing == ["  Added by you, not found in code: a call not written yet"]
+
+
+def test_next_step_keys_use_y_n_and_c():
+    text = "\n".join(next_step_lines([("y", "keep this model"), ("c", "type another model name"), ("n", "stop")]))
+    assert "Type 'y'" in text and "Type 'c'" in text and "Type 'n'" in text

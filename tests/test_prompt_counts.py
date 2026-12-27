@@ -51,7 +51,7 @@ def _plan_args(cfg):
 
 
 def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monkeypatch):
-    prompts = _record(monkeypatch, ["2.0", "", "", "", "y", "y", "y", "y"])
+    prompts = _record(monkeypatch, ["2.0", "y", "y", "y", "y", "y", "y", "y"])
     configure(flags=set())
     cfg = {"provider": "mock"}
     confirm_setup(cfg, repos=[], offline=True, design=None, interactive=True, config_path=tmp_path / "model-selector.yaml")
@@ -61,7 +61,7 @@ def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monk
     require("pr", {"merge": False})
     assert len(prompts) == 8
     assert "budget" in prompts[0].lower() or prompts[0].startswith("Enter a budget")
-    assert "keep this model" in prompts[1]
+    assert prompts[1] == "Your choice: "
     assert prompts[4] == "Your choice: "
     assert prompts[5] == "Your choice: "
     assert prompts[6] == "Your choice: "

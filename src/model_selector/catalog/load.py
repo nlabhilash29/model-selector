@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.parse
 import urllib.request
 from copy import deepcopy
 from pathlib import Path
@@ -186,11 +187,15 @@ def public_openrouter_models() -> dict[str, dict[str, Any]]:
     global _OPENROUTER_CACHE
     if _OPENROUTER_CACHE is not None:
         return _OPENROUTER_CACHE
+    url = "https://openrouter.ai/api/v1/models"
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname != "openrouter.ai":
+        raise RuntimeError("The OpenRouter model list URL is not allowed.")
     request = urllib.request.Request(
-        "https://openrouter.ai/api/v1/models",
+        url,
         headers={"Accept": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=8.0) as response:
+    with urllib.request.urlopen(request, timeout=8.0) as response:  # nosec B310
         payload = json.loads(response.read().decode("utf-8"))
     out: dict[str, dict[str, Any]] = {}
     for row in payload.get("data") or []:
@@ -228,7 +233,8 @@ def openrouter_chat_models() -> list[dict[str, Any]]:
         modality = str(row.get("modality") or "text").lower()
         if "text" not in modality and modality not in {"", "text"}:
             continue
-        if any(token in model_id.lower() for token in ("embed", "whisper", "tts", "image", "dall-e", "lyria", "music", "audio")):
+        lowered = model_id.lower()
+        if ":batch" in lowered or any(token in lowered for token in ("embed", "whisper", "tts", "image", "dall-e", "lyria", "music", "audio")):
             continue
         if "text" not in modality and modality not in {"", "text"}:
             continue

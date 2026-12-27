@@ -135,6 +135,12 @@ def draft_flow(
 
         require("flow-send", summary)
         cfg["_out_dir"] = str(out_dir)
+        from model_selector.interactive import progress
+        from model_selector.reasoner import resolve_reasoning
+
+        model = str(resolve_reasoning(cfg).get("model") or "the reasoning model")
+        short = model.split("/")[-1]
+        progress(f"Asking {short} to map your model calls…")
         drafted = _live_draft(packets, cfg, design_text)
         if not drafted:
             raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
@@ -401,6 +407,18 @@ def _send_summary(manifest: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
     path = ""
     if files and isinstance(files[0], dict):
         path = str(files[0].get("repo") or files[0].get("file") or "")
+    grouped: dict[str, dict[str, Any]] = {}
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+        repo = str(item.get("repo") or path or "this project")
+        row = grouped.setdefault(repo, {"path": repo, "files": 0, "chars": 0})
+        row["files"] += 1
+        row["chars"] += int(item.get("chars") or 0)
+    repos = []
+    for row in grouped.values():
+        chars = int(row["chars"])
+        repos.append({"path": row["path"], "files": row["files"], "kb": max(1, round(chars / 1024)) if chars else 0})
     prompt_guess = "x" * int(manifest.get("chars") or 0)
     cost = estimate_call_usd(resolved["model"], resolved["provider"], prompt_guess, 4000)
     return {
@@ -410,6 +428,7 @@ def _send_summary(manifest: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
         "chars": manifest.get("chars") or 0,
         "skipped": manifest.get("skipped") or [],
         "path": path or "this project",
+        "repos": repos,
         "estimated_cost_usd": cost,
     }
 

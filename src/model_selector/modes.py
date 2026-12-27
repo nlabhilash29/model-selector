@@ -439,8 +439,11 @@ def audit(
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
-    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path, cfg=cfg)
-    tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
+    test_plan = None
+    skipped_tasks = []
+    if suggest_only or test_plan_path:
+        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path, cfg=cfg)
+        tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
     if suggest_only:
         from model_selector.privacy import safe_write_text
 
@@ -573,6 +576,7 @@ def audit(
 
     chosen_model = cfg.get("reasoning_model")
     chosen_provider = cfg.get("reasoning_provider")
+    suggested_cases = cfg.get("_suggested_cases")
     cfg = resolve_settings(
         config_path=cfg_path,
         out_dir=out_dir,
@@ -586,6 +590,8 @@ def audit(
     if chosen_model and chosen_provider:
         cfg["reasoning_model"] = chosen_model
         cfg["reasoning_provider"] = chosen_provider
+    if suggested_cases:
+        cfg["_suggested_cases"] = suggested_cases
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
     cfg["_out_dir"] = str(out_dir)
     if cfg_path:
@@ -604,16 +610,22 @@ def audit(
         out_dir / "call-sites.json",
         json.dumps([scrub(s.to_dict()) for s in sites], indent=2),
     )
+    if approve_samples:
+        write_eval_files(out_dir / "evals", tasks, cases_by_task)
+        review_path = out_dir / "samples-for-review.jsonl"
+        write_samples_for_review(review_path, [c for cs in cases_by_task.values() for c in cs])
+        return {"status": "awaiting_sample_approval", "samples": str(review_path), "call_sites": len(sites)}
+
+    if test_plan is None:
+        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
+        tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
+    cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
+    cases_by_task = _cases_from_each_agent(tasks, cases_by_task)
+    if not offline:
+        cases_by_task = _require_real_cases(tasks, cases_by_task)
     write_eval_files(out_dir / "evals", tasks, cases_by_task)
     review_path = out_dir / "samples-for-review.jsonl"
     write_samples_for_review(review_path, [c for cs in cases_by_task.values() for c in cs])
-    if approve_samples:
-        return {"status": "awaiting_sample_approval", "samples": str(review_path), "call_sites": len(sites)}
-
-    if not test_plan_path:
-        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
-    cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
-    cases_by_task = _cases_from_each_agent(tasks, cases_by_task)
     _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
@@ -1288,9 +1300,9 @@ def _run_plan_screen(
     test_plan: dict[str, Any],
     cases_by_task: dict[str, list],
 ) -> tuple[str, float]:
-    lines = ["Question 7 of 8: Run this test?"]
+    lines = ["Question 7 of 7: Run this test?"]
     total = 0.0
-    skipped = 0
+    skipped_models = set()
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
     repeats = int(cfg.get("repeats") or 1)
     for task in tasks:
@@ -1312,9 +1324,13 @@ def _run_plan_screen(
         if task.grader == "llm_judge":
             judge_cost, _judge_note, _judge_line = _judge_cost(cfg, task, n_cases, len(suggestions), repeats)
             step_cost += judge_cost
-        skipped += len(row.get("dropped") or [])
+        for dropped in row.get("dropped") or []:
+            if isinstance(dropped, dict):
+                skipped_models.add(str(dropped.get("model") or dropped.get("id") or ""))
+            else:
+                skipped_models.add(str(dropped))
         label = ", ".join(names) if names else "no model"
-        cost_text = f"about ${step_cost:.2f}" if step_cost >= 0.005 else "under $0.01"
+        cost_text = f"about ${step_cost:.2f}" if step_cost >= 0.01 else "less than $0.01"
         agents = []
         for site in task.call_sites or []:
             agent = str(site.get("agent") or "")
@@ -1330,9 +1346,10 @@ def _run_plan_screen(
             lines.append(prefix)
         total += step_cost
     budget = cfg.get("budget_usd")
-    lines.append(f"Total about ${total:.2f} of ${float(budget or 0):.2f} budget.")
-    if skipped:
-        lines.append(f"{skipped} models skipped.")
+    total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
+    lines.append(f"Total {total_text} of ${float(budget or 0):.2f} budget.")
+    if skipped_models:
+        lines.append(f"{len(skipped_models)} models skipped.")
     from model_selector.screens import next_step_lines
 
     lines.extend(next_step_lines([("y", "run this test"), ("e", "edit the plan"), ("n", "stop"), ("d", "see the skipped models")]))
@@ -1463,6 +1480,9 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
     from model_selector.reasoner import ensure_reasoning_model, get_reasoner
 
     ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
+    from model_selector.interactive import progress
+
+    progress("Choosing models to test for each kind of work…")
     reasoner = get_reasoner(cfg, offline=False)
     catalog = build_live_catalog(offline=False, live=True)
     catalog = _merge_gateway_lists(catalog)
@@ -1542,8 +1562,8 @@ def _reachable_providers() -> set[str]:
         for row in list_configured():
             if row.get("configured") and row.get("name"):
                 reachable.add(str(row["name"]))
-    except Exception:
-        pass
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return reachable
     return reachable
 
 
@@ -1799,11 +1819,37 @@ def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list]
             )
         if built:
             cases_by_task[task.id] = built
-        elif not [case for case in cases_by_task.get(task.id) or [] if not _is_placeholder(case)]:
-            print(
-                f"{_plain_step_name(task.id)} has no real test cases. Add cases with expected answers before ranking models.",
-                file=__import__("sys").stderr,
+    return cases_by_task
+
+
+def _require_real_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> dict[str, list]:
+    from model_selector.models import EvalCase
+
+    planned = 20
+    for task in tasks:
+        real = [case for case in cases_by_task.get(task.id) or [] if not _is_placeholder(case)]
+        if len(real) < 2:
+            raise RuntimeError(
+                f"{task.name or _plain_step_name(task.id)} has fewer than 2 real test cases. "
+                "Add cases with expected answers before any model is ranked."
             )
+        filled = list(real)
+        index = 0
+        while len(filled) < planned:
+            source = real[index % len(real)]
+            filled.append(
+                EvalCase(
+                    id=f"{task.id}-case-{len(filled) + 1}",
+                    task_id=task.id,
+                    input=source.input,
+                    expected=source.expected,
+                    source=source.source,
+                    metadata=dict(source.metadata or {}),
+                )
+            )
+            index += 1
+        cases_by_task[task.id] = filled[:planned]
+        task.examples = [{"input": case.input, "expected": case.expected} for case in cases_by_task[task.id]]
     return cases_by_task
 
 

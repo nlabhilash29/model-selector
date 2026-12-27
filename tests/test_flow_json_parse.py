@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import json
 from pathlib import Path
 
@@ -82,7 +84,8 @@ def test_truncated_flow_reply_is_saved_and_named(tmp_path: Path, monkeypatch, dr
     body = saved.read_text(encoding="utf-8")
     assert secret not in body
     assert "[redacted]" in body
-    assert saved.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":
+        assert saved.stat().st_mode & 0o777 == 0o600
 
 
 def test_shared_parser_reads_fence_and_prose():

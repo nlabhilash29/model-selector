@@ -131,7 +131,7 @@ def ensure_run_settings(
     if cfg.get("budget_usd") is None:
         if not interactive:
             raise RuntimeError("Test budget is required. Pass --budget or set budget_usd in the config. There is no default.")
-        print("Question 1 of 8: What is your test budget?", flush=True)
+        print("Question 1 of 7: What is your test budget?", flush=True)
         cfg["budget_usd"] = _prompt_float("Enter a budget in US dollars, e.g. 1 or $1: ", required=True)
         cfg["_budget_asked"] = True
     if interactive and not cfg.get("_setup_confirmed"):

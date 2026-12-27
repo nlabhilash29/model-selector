@@ -56,7 +56,7 @@ def test_add_and_move_call(monkeypatch):
     repos = [AGENTS / "access"]
     sites = scan_repo(repos[0])
     groups = group_calls(sites, repos, {})
-    answers = iter(["a", "not written yet", "y"])
+    answers = iter(["a", "not written yet", "1", "y"])
     monkeypatch.setattr("model_selector.interactive.ask", lambda prompt, optional=False: next(answers))
     updated = review_groups(groups, sites, repos, {})
     labels = [call for group in updated for call in group["calls"] if not call.get("found", True)]
