@@ -134,6 +134,18 @@ def test_apply_warns_when_a_step_matches_no_repo(tmp_path: Path, capsys):
     assert "no call site" in err
 
 
+def test_review_patch_can_match_worktree_newlines(tmp_path: Path):
+    from model_selector.modes import _patch_for_worktree
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "choose_lane.py").write_bytes(b"print('old')\n")
+    patch = tmp_path / "model-selector.patch"
+    patch.write_bytes(b"--- a/choose_lane.py\r\n+++ b/choose_lane.py\r\n@@ -1 +1 @@\r\n-print('old')\r\n+print('new')\r\n")
+    rewritten = _patch_for_worktree(patch, repo)
+    assert b"\r\n" not in rewritten.read_bytes()
+
+
 def test_apply_writes_one_patch_per_repo(tmp_path: Path):
     decisions = tmp_path / "model-decisions.yaml"
     decisions.write_text(

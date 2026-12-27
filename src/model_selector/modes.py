@@ -808,6 +808,10 @@ def _open_review_pr(repo: Path | None, out_dir: Path, written: dict[str, str]) -
                     touched.append(rel)
         applied = run_git(["apply", "--", str(patch.resolve())], cwd=repo, check=False)
         if applied.returncode != 0:
+            rewritten = _patch_for_worktree(patch, repo)
+            if rewritten != patch:
+                applied = run_git(["apply", "--", str(rewritten.resolve())], cwd=repo, check=False)
+        if applied.returncode != 0:
             detail = (applied.stderr or applied.stdout or "git apply failed").strip()
             raise RuntimeError(
                 f"The review patch did not apply on {branch}. {detail} "
@@ -939,6 +943,25 @@ def _better_changes(previous: dict[str, Any], current: dict[str, Any]) -> list[d
                     }
                 )
     return changes
+
+
+def _patch_for_worktree(patch: Path, repo: Path) -> Path:
+    """Rewrite patch newlines to match the files git checked out in the worktree."""
+    text = patch.read_bytes().decode("utf-8")
+    wants_crlf = False
+    for line in text.splitlines():
+        if line.startswith("+++ b/"):
+            target = repo / line[6:]
+            if target.exists() and b"\r\n" in target.read_bytes():
+                wants_crlf = True
+                break
+    normalized = text.replace("\r\n", "\n")
+    payload = normalized.replace("\n", "\r\n") if wants_crlf else normalized
+    if payload.encode("utf-8") == patch.read_bytes():
+        return patch
+    rewritten = patch.with_name(patch.stem + ".worktree.patch")
+    rewritten.write_bytes(payload.encode("utf-8"))
+    return rewritten
 
 
 def _attach_call_sites_many(doc: dict[str, Any], repos: list[Path], mapping: dict[str, Any] | None) -> dict[str, Any]:

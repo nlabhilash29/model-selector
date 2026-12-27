@@ -42,7 +42,8 @@ def load_provider_config() -> dict[str, Any]:
                 if isinstance(item, dict):
                     providers.append(item)
     except Exception:
-        pass
+        # A missing or unreadable project config should not hide providers.yaml.
+        providers = list(providers)
     return {"providers": providers}
 
 
