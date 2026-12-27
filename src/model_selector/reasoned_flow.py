@@ -454,6 +454,7 @@ def _live_draft(
         "Each step has id, purpose, task_type, repo, from_steps, feeds, confidence. "
         "Each link has from, to, confidence. Use only the supplied call sites. "
         "Also return groups: each group is one kind of work, with name and calls as file, function, line, and agent. "
+        "Name each group with a verb phrase that says the job, such as Classify the request. "
         "Mark a group shared when several agents use it.\n"
         + json.dumps({"call_sites": packets, "design": (design_text or "")[:4000]})
     )

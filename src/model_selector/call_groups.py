@@ -92,7 +92,10 @@ _PURPOSES = {
     "write_handover": "Summarise the handover",
     "check_access_policy": "Check the request against policy",
     "diagnose_root_cause": "Diagnose the root cause",
-    "anchor_extraction": "Extract the anchors",
+    "diagnose": "Diagnose the root cause",
+    "anchor_extraction": "Extract the person, app and goal",
+    "extract_anchors": "Extract the person, app and goal",
+    "extractAnchors": "Extract the person, app and goal",
 }
 
 
@@ -112,8 +115,10 @@ def _sentence_name(function: str, fallback: str) -> str:
         return _PURPOSES[function]
     text = (function or fallback).replace("_", " ").replace("-", " ").strip()
     if not text:
-        return "Model call"
-    return text[:1].upper() + text[1:].lower()
+        return "Handle this model call"
+    if " " not in text:
+        return f"Handle {text.lower()}"
+    return text[:1].upper() + text[1:]
 
 
 def _call_row(site: CallSite, repos: list[Path], cfg: dict[str, Any]) -> dict[str, Any]:
@@ -129,8 +134,7 @@ def _call_row(site: CallSite, repos: list[Path], cfg: dict[str, Any]) -> dict[st
 
 def _kind_name(site: CallSite) -> str:
     raw = site.enclosing or site.function or site.step or Path(site.file).stem
-    text = str(raw).replace("_", " ").replace("-", " ").strip()
-    return text[:1].upper() + text[1:] if text else "Model call"
+    return _sentence_name(str(raw), str(raw))
 
 
 def _finish_group(name: str, calls: list[dict[str, Any]]) -> dict[str, Any]:
@@ -258,7 +262,8 @@ def _add_call(groups, sites, repos, cfg):
                 row = _call_row(site, repos, cfg)
                 row["agent"] = agent
                 groups = _slot(groups, row)
-        print(f"Added {len(found)} model call(s) from a local scan.", flush=True)
+        noun = "model call" if len(found) == 1 else "model calls"
+        print(f"Added {len(found)} {noun} from a local scan.", flush=True)
         return groups
     for agent in agents:
         row = {

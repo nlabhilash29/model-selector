@@ -52,6 +52,12 @@ def test_batch_models_are_excluded(monkeypatch):
     ids = [row["id"] for row in openrouter_chat_models()]
     assert "mistralai/ministral-8b-2512:batch" not in ids
     assert "openai/gpt-oss-120b:batch" not in ids
+    from model_selector.catalog.load import plain_model_id
+
+    assert not plain_model_id("google/gemma-4-26b-a4b-it:tee")
+    assert not plain_model_id("~deepseek/deepseek-v4-flash-latest")
+    assert not plain_model_id("openai/gpt-4o:free")
+    assert plain_model_id("openai/gpt-4o-mini")
     assert "google/lyria-4" not in ids
     short = short_catalog({"models": [{"model": "openai/gpt-oss-120b:batch", "provider": "openrouter", "live_output_cost_per_mtok": 1, "context_window": 8000}]})
     assert short == []
@@ -95,6 +101,16 @@ def test_code_view_shows_lines_and_plain_additions():
     assert missing == ["  Added by you, not found in code: a call not written yet"]
 
 
+def test_stop_message_uses_real_spend(monkeypatch):
+    from model_selector import callguard
+
+    callguard.reset_calls()
+    callguard.log_call(model="openai/gpt-4o", provider="openrouter", purpose="flow", approval_id="a", cost_usd=0.04)
+    callguard.log_call(model="openai/gpt-4o", provider="openrouter", purpose="candidates", approval_id="b", cost_usd=0.0219)
+    assert abs(callguard.spent_usd() - 0.0619) < 1e-9
+    callguard.reset_calls()
+
+
 def test_realistic_reasoning_reply_keeps_distinct_cases():
     from model_selector.reasoner import _cases_by_step, parse_reasoning_json
 
@@ -117,6 +133,36 @@ def test_realistic_reasoning_reply_keeps_distinct_cases():
     assert len(cases["group_1"]) >= 2
     assert len({json.dumps(row, sort_keys=True) for row in cases["group_1"]}) >= 2
     assert len(cases["ranking"]) >= 2
+    from model_selector.case_format import case_fits, step_format
+    from model_selector.models import TaskSpec
+
+    classify = TaskSpec(
+        id="group_1",
+        name="Classify the request",
+        task_type="classification",
+        call_sites=[{"prompt": "Pick one: Service Request, Incident, Problem, or Change."}],
+    )
+    fmt = step_format(classify)
+    assert case_fits("Incident", fmt)
+    assert not case_fits("access_request", fmt)
+    extract = TaskSpec(
+        id="group_2",
+        name="Extract the person, app and goal",
+        task_type="extraction",
+        call_sites=[{"prompt": "Extract person, app, intent, and goal as JSON."}],
+    )
+    extract_fmt = step_format(extract)
+    assert case_fits({"person": "Ada", "app": "vpn", "intent": "reset", "goal": "access"}, extract_fmt)
+    assert not case_fits("mon-01", extract_fmt)
+    summary = TaskSpec(
+        id="group_3",
+        name="Summarise the handover",
+        task_type="summarization",
+        call_sites=[{"prompt": "Write a short handover summary for the human owner."}],
+    )
+    summary_fmt = step_format(summary)
+    assert case_fits("The VPN is down and the owner should call the desk.", summary_fmt)
+    assert not case_fits("B", summary_fmt)
 
 
 def test_mixed_jobs_stay_in_separate_groups():

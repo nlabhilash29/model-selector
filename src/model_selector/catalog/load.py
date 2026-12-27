@@ -226,6 +226,19 @@ def public_openrouter_models() -> dict[str, dict[str, Any]]:
     return out
 
 
+def plain_model_id(model_id: str) -> bool:
+    """True for a stable chat model id, not a variant or a moving alias."""
+    text = str(model_id or "")
+    lowered = text.lower()
+    if text.startswith("~") or lowered.endswith("-latest"):
+        return False
+    if any(lowered.endswith(suffix) for suffix in (":batch", ":free", ":beta", ":extended", ":tee")):
+        return False
+    if ":" in text.split("/")[-1]:
+        return False
+    return True
+
+
 def openrouter_chat_models() -> list[dict[str, Any]]:
     """Text chat models from the public list, with prices."""
     rows = []
@@ -234,7 +247,7 @@ def openrouter_chat_models() -> list[dict[str, Any]]:
         if "text" not in modality and modality not in {"", "text"}:
             continue
         lowered = model_id.lower()
-        if ":batch" in lowered or any(token in lowered for token in ("embed", "whisper", "tts", "image", "dall-e", "lyria", "music", "audio")):
+        if not plain_model_id(model_id) or any(token in lowered for token in ("embed", "whisper", "tts", "image", "dall-e", "lyria", "music", "audio")):
             continue
         if "text" not in modality and modality not in {"", "text"}:
             continue

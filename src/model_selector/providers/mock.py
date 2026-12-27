@@ -270,6 +270,24 @@ def _choice_probs(choices: list[str], winner: str, peak: float) -> dict[str, flo
     return probs
 
 
+def _mock_cases(steps: list, step_id: str) -> list[dict]:
+    row = next((item for item in steps if isinstance(item, dict) and str(item.get("id")) == step_id), {})
+    labels = row.get("labels") or []
+    keys = row.get("json_keys") or []
+    cases = []
+    for index in range(1, 21):
+        if labels:
+            expected = labels[index % len(labels)]
+        elif keys:
+            expected = {key: f"{key}-{index}" for key in keys}
+        elif row.get("output") == "text":
+            expected = f"A short free-text answer for case {index}."
+        else:
+            expected = "yes" if index % 2 else "no"
+        cases.append({"input": f"Example request {index} for {step_id}", "expected": expected})
+    return cases
+
+
 def _mock_reasoning(prompt: str) -> dict[str, Any] | None:
     """Free stand-in answers for reasoning prompts. Not a real plan."""
     text = prompt or ""
@@ -312,10 +330,7 @@ def _mock_reasoning(prompt: str) -> dict[str, Any] | None:
                     {
                         "id": step_id,
                         "candidates": [candidate],
-                        "cases": [
-                            {"input": f"Example request {index} for {step_id}", "expected": "yes" if index % 2 else "no"}
-                            for index in range(1, 21)
-                        ],
+                        "cases": _mock_cases(steps, step_id),
                     }
                     for step_id in ids
                 ]

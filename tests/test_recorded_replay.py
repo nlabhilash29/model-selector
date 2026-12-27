@@ -14,6 +14,33 @@ SAMPLE = ROOT / "examples" / "acme-itsm" / "sample-repo"
 RECORDED = Path(__file__).resolve().parent / "fixtures" / "recorded"
 
 
+def _cases_for(prompt: str, step_id: str) -> list[dict]:
+    marker = "Steps: "
+    at = prompt.find(marker)
+    row = {}
+    if at >= 0:
+        raw = prompt[at + len(marker) :]
+        end = raw.find("\nCatalog:")
+        try:
+            row = next(item for item in json.loads(raw[:end] if end >= 0 else raw) if str(item.get("id")) == step_id)
+        except (json.JSONDecodeError, StopIteration):
+            row = {}
+    labels = row.get("labels") or []
+    keys = row.get("json_keys") or []
+    cases = []
+    for index in range(1, 5):
+        if labels:
+            expected = labels[index % len(labels)]
+        elif keys:
+            expected = {key: f"{key}-{index}" for key in keys}
+        elif row.get("output") == "text" or "summar" in str(row.get("name") or "").lower() or "diagnos" in str(row.get("name") or "").lower():
+            expected = f"A short free-text answer for case {index}."
+        else:
+            expected = f"answer-{index}"
+        cases.append({"input": f"Example {index} for {step_id}", "expected": expected})
+    return cases
+
+
 def _chat(prompt: str) -> dict:
     if prompt.startswith("Draft the agent flow"):
         content = {
@@ -45,10 +72,7 @@ def _chat(prompt: str) -> dict:
                         {"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."},
                         {"model": "anthropic/claude-sonnet-5.6", "provider": "openrouter", "why": "A stronger model can check the harder cases."},
                     ],
-                    "cases": [
-                        {"input": f"Example {index} for {step_id}", "expected": "billing" if index % 2 else "account"}
-                        for index in range(1, 21)
-                    ],
+                    "cases": _cases_for(prompt, step_id),
                 }
                 for step_id in ids
             ]

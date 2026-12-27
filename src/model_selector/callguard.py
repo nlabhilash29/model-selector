@@ -196,6 +196,10 @@ def log_call(
         )
 
 
+def spent_usd() -> float:
+    return float(_SPENT)
+
+
 def guard_model_call(candidate: Any, *, purpose: str | None = None) -> str:
     model = str(getattr(candidate, "model", "") or "")
     provider = str(getattr(candidate, "provider", "") or "")

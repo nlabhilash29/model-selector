@@ -1276,9 +1276,11 @@ def _approve_run_plan(
                         "No model calls were made. Lower the candidate list or raise the budget, then run again."
                     )
                 continue
-            spent = float(cfg.get("_spent_usd") or 0.0)
+            from model_selector.callguard import spent_usd
+
+            spent = spent_usd()
             raise RuntimeError(
-                f"Stopped. No models were tested and nothing was spent beyond the ${spent:.2f} already used."
+                f"Stopped. No models were tested and nothing was spent beyond the ${spent:.4f} already used."
             )
         from model_selector.gates import current
 
@@ -1347,12 +1349,18 @@ def _run_plan_screen(
             lines.extend(agent_suffix(agents, width=80, prefix=prefix))
         else:
             lines.append(prefix)
+        from model_selector.case_format import judge_note, step_format
+
+        note = judge_note(step_format(task))
+        if note:
+            lines.append(note)
         total += step_cost
     budget = cfg.get("budget_usd")
     total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
     lines.append(f"Total {total_text} of ${float(budget or 0):.2f} budget.")
     if skipped_models:
-        lines.append(f"{len(skipped_models)} models skipped.")
+        noun = "model" if len(skipped_models) == 1 else "models"
+        lines.append(f"{len(skipped_models)} {noun} skipped.")
     from model_selector.screens import next_step_lines
 
     lines.extend(next_step_lines([("y", "run this test"), ("c", "change the plan"), ("n", "stop"), ("d", "see the skipped models")]))
@@ -1830,10 +1838,22 @@ def _require_real_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], c
 
     kept = []
     for task in tasks:
-        real = _distinct_cases([case for case in cases_by_task.get(task.id) or [] if not _is_placeholder(case)])
+        from model_selector.case_format import case_fits, step_format
+
+        fmt = step_format(task)
+        real = _distinct_cases(
+            [
+                case
+                for case in cases_by_task.get(task.id) or []
+                if not _is_placeholder(case) and case_fits(case.expected, fmt)
+            ]
+        )
         if len(real) < 2:
             real = _repair_short_cases(task, real, cfg)
         if real is None:
+            continue
+        real = [case for case in real if case_fits(case.expected, fmt)]
+        if len(real) < 2:
             continue
         cases_by_task[task.id] = real
         task.examples = [{"input": case.input, "expected": case.expected} for case in real]
@@ -1846,11 +1866,20 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
     from model_selector.models import EvalCase
     from model_selector.reasoner import get_reasoner
 
+    from model_selector.interactive import progress
+
+    progress("Writing more test cases…")
     reasoner = get_reasoner(cfg, offline=False)
+    from model_selector.case_format import step_format
+
+    fmt = step_format(task)
     prompt = (
         "Write 4 distinct test cases as JSON: "
         '{"cases":[{"input":"...","expected":"..."}]}. '
-        f"Step: {task.name}. Purpose: {task.description or task.name}."
+        f"Step: {task.name}. Purpose: {task.description or task.name}. "
+        f"Prompt: {fmt.get('prompt') or ''}. Output: {fmt.get('kind')}. "
+        f"Labels: {fmt.get('labels') or []}. JSON keys: {fmt.get('keys') or []}. "
+        "The expected output must use those labels, those JSON keys, or free text."
     )
     parsed = reasoner._complete_json(prompt, purpose="test cases")
     rows = []
@@ -1869,6 +1898,13 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
                 )
             )
     return built
+
+
+def _fitting_cases(task: TaskSpec, cases: list) -> list:
+    from model_selector.case_format import case_fits, step_format
+
+    fmt = step_format(task)
+    return _distinct_cases([case for case in cases if case_fits(case.expected, fmt)])
 
 
 def _distinct_cases(cases: list) -> list:
@@ -1894,11 +1930,19 @@ def _repair_short_cases(task: TaskSpec, real: list, cfg: dict[str, Any]):
         raise RuntimeError(
             f"{name} has fewer than 2 real test cases. Add cases with expected answers before any model is ranked."
         )
+    from model_selector.callguard import estimate_call_usd
+    from model_selector.reasoner import resolve_reasoning
+
+    resolved = resolve_reasoning(cfg or {})
+    model = str(resolved.get("model") or "the reasoning model").split("/")[-1]
+    cost = estimate_call_usd(resolved.get("model") or "", resolved.get("provider") or "", "cases", 800)
+    cost_text = f"about ${cost:.2f}" if cost >= 0.01 else "less than $0.01"
     while len(real) < 2:
-        print(f"Question: I could only write {count} test case for {name}.", flush=True)
+        noun = "test case" if count == 1 else "test cases"
+        print(f"Question 6b of 7: I could only write {count} {noun} for {name}.", flush=True)
         print_next_steps(
             [
-                ("r", "ask the reasoning model to write more"),
+                ("r", f"ask {model} to write more ({cost_text})"),
                 ("a", "add a case yourself"),
                 ("s", "skip this step"),
                 ("n", "stop"),
@@ -1908,6 +1952,7 @@ def _repair_short_cases(task: TaskSpec, real: list, cfg: dict[str, Any]):
         if answer in {"n", "no"}:
             raise RuntimeError("Stopped. No models were tested.")
         if answer in {"s", "skip"}:
+            print(f"Skipped. {name} won't be tested.", flush=True)
             return None
         if answer in {"a", "add"}:
             incoming = ask("Case input: ", optional=True).strip()
@@ -1922,12 +1967,12 @@ def _repair_short_cases(task: TaskSpec, real: list, cfg: dict[str, Any]):
                         source="example",
                     )
                 )
-                real = _distinct_cases(real)
+                real = _fitting_cases(task, real)
                 count = len(real)
             continue
         if answer in {"r", "retry"}:
             real.extend(_more_cases_from_model(task, cfg or {}))
-            real = _distinct_cases(real)
+            real = _fitting_cases(task, real)
             count = len(real)
             continue
         print("Type r, a, s, or n.", flush=True)
@@ -2057,12 +2102,15 @@ def _tasks_from_groups(flow: dict[str, Any], sites) -> list[TaskSpec]:
                 call_sites.append(row)
         name = str(group.get("name") or f"Group {index}")
         task_type = _group_task_type(group, flow)
+        prompt = " ".join(str(site.get("prompt") or "") for site in call_sites if site.get("prompt"))
         tasks.append(
             TaskSpec(
                 id=f"group_{index}",
                 name=name,
                 task_type=task_type,
                 description=name,
+                question=prompt,
+                prompt=prompt,
                 grader=suggested_grader(task_type),
                 call_sites=call_sites,
             )

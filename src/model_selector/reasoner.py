@@ -457,13 +457,21 @@ def _suggest_all_prompt(
 ) -> str:
     from model_selector.live_catalog import short_catalog
 
+    from model_selector.case_format import step_format
+
     steps = []
     for task in tasks:
+        fmt = step_format(task)
         steps.append(
             {
                 "id": task.id,
+                "name": task.name,
                 "type": task.task_type,
                 "about": scrub(task.description or task.question or task.name),
+                "prompt": scrub(fmt.get("prompt") or ""),
+                "output": fmt.get("kind"),
+                "labels": fmt.get("labels") or [],
+                "json_keys": fmt.get("keys") or [],
                 "limits": limits_by_task.get(task.id) or {},
             }
         )
@@ -473,6 +481,7 @@ def _suggest_all_prompt(
         "Reply with JSON only: "
         '{"steps":[{"id":"...","candidates":[{"model":"...","provider":"...","why":"..."}],"cases":[{"input":"...","expected":"..."}]}]}\n'
         "For each step, write at least 2 distinct test cases with a plausible input and the expected output. Do not repeat a case. Do not use placeholder answers.\n"
+        "The expected output must match the step: use the same labels, the same JSON keys, or free text when the step writes free text. Do not turn a free-text step into multiple choice.\n"
         "Give real reasons tied to each step. Do not use a fixed one-line slogan.\n"
         f"Steps: {json.dumps(steps, sort_keys=True)}\n"
         f"Catalog: {json.dumps(short_catalog(catalog), sort_keys=True)}\n"
@@ -493,7 +502,7 @@ def _cases_by_step(parsed: Any) -> dict[str, list[dict[str, Any]]]:
                 continue
             expected = case.get("expected", case.get("expected_output", case.get("output")))
             incoming = case.get("input", case.get("prompt"))
-            if incoming is None or expected in {None, "", "placeholder expected output"}:
+            if incoming is None or expected is None or expected == "" or expected == "placeholder expected output":
                 continue
             key = json.dumps({"input": incoming, "expected": expected}, sort_keys=True, default=str)
             if key in seen:
@@ -584,6 +593,10 @@ def _candidates_from_reasoner(parsed: Any, catalog: dict[str, Any], task: TaskSp
         model = str(row.get("model") or "")
         why = str(row.get("why") or "").strip()
         if not model or not why:
+            continue
+        from model_selector.catalog.load import plain_model_id
+
+        if not plain_model_id(model):
             continue
         catalog_row = find_catalog_model(catalog, model, row.get("provider"))
         if catalog_row is None:

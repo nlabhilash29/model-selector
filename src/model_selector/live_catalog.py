@@ -59,7 +59,9 @@ def short_catalog(catalog: dict[str, Any], *, limit: int = 30) -> list[dict[str,
         model = str(row.get("model") or row.get("id") or "")
         if not model or model == "code" or str(row.get("provider") or "") == "code":
             continue
-        if ":batch" in model.lower():
+        from model_selector.catalog.load import plain_model_id
+
+        if not plain_model_id(model):
             continue
         price_in = row.get("live_input_cost_per_mtok", row.get("input_cost_per_mtok"))
         price_out = row.get("live_output_cost_per_mtok", row.get("output_cost_per_mtok"))

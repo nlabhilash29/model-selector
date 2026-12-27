@@ -323,7 +323,7 @@ def confirm_setup(
     if chosen:
         print("Question 2 of 7: Which model should read your code?", flush=True)
         print(
-            f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}.",
+            f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter or type 'y' to keep it.",
             flush=True,
         )
         from model_selector.screens import print_next_steps
