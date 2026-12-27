@@ -75,11 +75,19 @@ def short_catalog(catalog: dict[str, Any], *, limit: int = 30) -> list[dict[str,
                 "_price": float(price_out or price_in or row.get("prior_cost_per_request") or 0.0),
             }
         )
+    from model_selector.discover import classify_model
+
     rows.sort(key=lambda item: (not item["_known"], item["_price"]))
-    chosen = rows[: max(20, min(limit, 30))] if len(rows) > 20 else rows[:limit]
-    if len(rows) > 30:
-        chosen = rows[:30]
-    return [{"id": row["id"], "price": row["price"], "context": row["context"]} for row in chosen]
+    chosen = []
+    for tier in ("small", "mid", "frontier", "decision"):
+        tier_rows = [row for row in rows if classify_model(row["id"]) == tier]
+        chosen.extend(tier_rows[:8])
+    for row in rows:
+        if len(chosen) >= min(limit, 30):
+            break
+        if row not in chosen:
+            chosen.append(row)
+    return [{"id": row["id"], "price": row["price"], "context": row["context"]} for row in chosen[: min(limit, 30)]]
 
 
 def catalog_brief(catalog: dict[str, Any]) -> list[dict[str, Any]]:

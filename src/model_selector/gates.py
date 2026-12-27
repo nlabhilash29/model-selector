@@ -176,7 +176,7 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         files = summary.get("files") or []
         skipped = summary.get("skipped") or []
         path = summary.get("path") or "this project"
-        print("Question 2 of 6: Send your code for review?", flush=True)
+        print("Question 5 of 8: Send your code for review?", flush=True)
         print(
             f"To work out your agent's steps, model-selector will send your code to {summary.get('model')} through {summary.get('host')}.",
             flush=True,
@@ -191,7 +191,7 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         print("Nothing is sent until you type y.", flush=True)
         return
     if gate == "flow":
-        print("Question 3 of 6: Do these steps look right?", flush=True)
+        print("Question 6 of 8: Do these steps look right?", flush=True)
         for index, step in enumerate(summary.get("steps") or [], start=1):
             if isinstance(step, dict):
                 print(f"{index}. {step.get('name') or step.get('id')}: {step.get('purpose') or 'No description.'}", flush=True)
@@ -201,7 +201,7 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
             print(f"To change a step, edit {summary.get('file')}.", flush=True)
         return
     if gate == "plan":
-        print("Question 4 of 6: Run this test?", flush=True)
+        print("Question 7 of 8: Run this test?", flush=True)
         return
     print("Please confirm this step.", flush=True)
 

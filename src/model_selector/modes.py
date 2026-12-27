@@ -253,6 +253,7 @@ def plan(
         for case in approved:
             cases_by_task.setdefault(case.task_id, []).append(case)
 
+    cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
     _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
@@ -570,6 +571,8 @@ def audit(
 
     from model_selector.runstate import prepare_tasks, resolve_settings
 
+    chosen_model = cfg.get("reasoning_model")
+    chosen_provider = cfg.get("reasoning_provider")
     cfg = resolve_settings(
         config_path=cfg_path,
         out_dir=out_dir,
@@ -580,6 +583,9 @@ def audit(
         resume=True,
         tasks=tasks,
     )
+    if chosen_model and chosen_provider:
+        cfg["reasoning_model"] = chosen_model
+        cfg["reasoning_provider"] = chosen_provider
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
     cfg["_out_dir"] = str(out_dir)
     if cfg_path:
@@ -606,6 +612,7 @@ def audit(
 
     if not test_plan_path:
         test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
+    cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
     _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
@@ -1277,7 +1284,7 @@ def _run_plan_screen(
     test_plan: dict[str, Any],
     cases_by_task: dict[str, list],
 ) -> tuple[str, float]:
-    lines = ["Question 4 of 6: Run this test?"]
+    lines = ["Question 7 of 8: Run this test?"]
     total = 0.0
     skipped = 0
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
@@ -1303,10 +1310,11 @@ def _run_plan_screen(
             step_cost += judge_cost
         skipped += len(row.get("dropped") or [])
         label = ", ".join(names) if names else "no model"
-        lines.append(f"{task.id}: {label}, about ${step_cost:.4f}")
+        cost_text = f"about ${step_cost:.2f}" if step_cost >= 0.005 else "under $0.01"
+        lines.append(f"{_plain_step_name(task.id)}: {label}, {cost_text}")
         total += step_cost
     budget = cfg.get("budget_usd")
-    lines.append(f"Total ${total:.4f} of ${float(budget or 0):.4f} budget.")
+    lines.append(f"Total about ${total:.2f} of ${float(budget or 0):.2f} budget.")
     if skipped:
         lines.append(f"{skipped} models skipped, type d for details")
     lines.append("Type y to run, e to edit, n to stop")
@@ -1454,11 +1462,14 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
         grouped = reasoner.suggest_candidates_for_steps(tasks, catalog, limits_by_task)
     else:
         grouped = {task.id: reasoner.suggest_candidates(task, catalog, limits_by_task[task.id]) for task in tasks}
+    cfg["_suggested_cases"] = getattr(reasoner, "last_cases", {})
     plans = []
     for task in tasks:
         suggestions = grouped.get(task.id) or []
         suggestions = _map_suggestions_to_keyed_gateways(suggestions, cfg)
         kept, dropped = _drop_unreachable(suggestions)
+        if len([item for item in kept if str((item.get("candidate") or {}).get("model") or "") != "code"]) < 2:
+            kept.extend(_fallback_candidates(task, catalog, kept))
         plans.append(
             {
                 "task_id": task.id,
@@ -1684,9 +1695,83 @@ def _ensure_case_counts(tasks: list[TaskSpec], cases_by_task: dict[str, list], c
     filled = {}
     for task in tasks:
         cases = list(cases_by_task.get(task.id) or [])
+        cases = [case for case in cases if not _is_placeholder(case)]
         cases.extend(fill_cases(task, cases, 20))
+        cases = [case for case in cases if not _is_placeholder(case)]
         filled[task.id] = cases
     return filled
+
+
+def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:
+    from model_selector.models import EvalCase
+
+    suggested = cfg.get("_suggested_cases") or {}
+    for task in tasks:
+        rows = suggested.get(task.id) or []
+        if not rows:
+            continue
+        built = []
+        for index, row in enumerate(rows, start=1):
+            built.append(
+                EvalCase(
+                    id=f"{task.id}-case-{index}",
+                    task_id=task.id,
+                    input=row.get("input"),
+                    expected=row.get("expected"),
+                    source="synthetic",
+                )
+            )
+        if built:
+            cases_by_task[task.id] = built
+        elif not [case for case in cases_by_task.get(task.id) or [] if not _is_placeholder(case)]:
+            print(
+                f"{_plain_step_name(task.id)} has no real test cases. Add cases with expected answers before ranking models.",
+                file=__import__("sys").stderr,
+            )
+    return cases_by_task
+
+
+def _is_placeholder(case: Any) -> bool:
+    expected = getattr(case, "expected", None)
+    if expected is None and isinstance(case, dict):
+        expected = case.get("expected")
+    text = str(expected or "").strip().lower()
+    return text in {"", "placeholder expected output", "unknown"}
+
+
+def _fallback_candidates(task: TaskSpec, catalog: dict[str, Any], kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from model_selector.live_catalog import short_catalog
+
+    have = {str((item.get("candidate") or {}).get("model") or item.get("model") or "") for item in kept}
+    extra = []
+    for row in short_catalog(catalog):
+        model = str(row.get("id") or "")
+        if not model or model in have:
+            continue
+        provider = "openrouter"
+        for catalog_row in catalog.get("models") or []:
+            if str(catalog_row.get("model") or "") == model and catalog_row.get("provider"):
+                provider = str(catalog_row.get("provider"))
+                break
+        extra.append(
+            {
+                "model": model,
+                "provider": provider,
+                "why": "Added so this step has more than one model to test.",
+                "candidate": {"id": f"{task.id}:{model}", "model": model, "provider": provider, "tier": "small"},
+            }
+        )
+        if len(extra) + len(have) >= 2:
+            break
+    return extra
+
+
+def _plain_step_name(task_id: str) -> str:
+    text = str(task_id).replace("_", " ").replace("-", " ")
+    parts = text.split()
+    if parts and parts[0] == "step" and len(parts) > 1 and parts[1].isdigit():
+        return f"Step {parts[1]}: {' '.join(parts[2:]).capitalize()}"
+    return text[:1].upper() + text[1:]
 
 
 def _confirm_steps_have_models(test_plan: dict[str, Any], tasks: list[TaskSpec]) -> None:
@@ -1703,7 +1788,7 @@ def _confirm_steps_have_models(test_plan: dict[str, Any], tasks: list[TaskSpec])
             and str((item.get("candidate") or {}).get("model") or item.get("model") or "") != "code"
         ]
         if not ai:
-            empty.append(task.id)
+            empty.append(_plain_step_name(task.id))
     if not empty:
         return
     print(

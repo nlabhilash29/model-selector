@@ -27,8 +27,8 @@ def _chat(prompt: str) -> dict:
     elif prompt.startswith("You help an engineer choose"):
         content = {
             "steps": [
-                {"id": "gateway-classify", "candidates": [{"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."}]},
-                {"id": "handover-summary", "candidates": [{"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."}]},
+                {"id": "gateway-classify", "candidates": [{"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."}], "cases": [{"input": "Classify this ticket", "expected": "billing"}]},
+                {"id": "handover-summary", "candidates": [{"model": "openai/gpt-4o-mini", "provider": "openrouter", "why": "A small model is enough to try first."}], "cases": [{"input": "Summarize this handover", "expected": "The request was handed over."}]},
             ]
         }
     else:
@@ -95,3 +95,61 @@ def test_recorded_audit_replay(tmp_path: Path, monkeypatch):
     )
     assert (tmp_path / "audit" / "report.md").exists()
     assert result
+    saved = (tmp_path / "audit" / "run-settings.yaml").read_text(encoding="utf-8")
+    assert "reasoning_model" in saved
+
+
+def test_replay_asks_for_the_reasoning_model_once(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "sample-repo"
+    shutil.copytree(SAMPLE, repo)
+    config = tmp_path / "model-selector.yaml"
+    config.write_text(
+        "budget_usd: 0.20\n"
+        "provider: openrouter\n"
+        "targets:\n  default:\n    accuracy: 0.8\n    latency_ms: 2000\n"
+        "ranking:\n  priority: accuracy\n  limits: {accuracy: must_meet, cost: must_meet, latency: must_meet}\n",
+        encoding="utf-8",
+    )
+    models = json.loads((RECORDED / "models.json").read_text(encoding="utf-8"))
+    prompts = []
+
+    def fake_post(url, headers, payload, timeout=60.0):
+        prompt = payload["messages"][0]["content"]
+        if isinstance(prompt, list):
+            prompt = " ".join(str(part.get("text") or "") for part in prompt if isinstance(part, dict))
+        return _chat(str(prompt))
+
+    def fake_ask(prompt, optional=False):
+        prompts.append(prompt)
+        if "budget" in prompt.lower():
+            return "0.20"
+        if prompt.startswith("Type y"):
+            return "y"
+        return ""
+
+    monkeypatch.delenv("MODEL_SELECTOR_REASONING_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_SELECTOR_REASONING_PROVIDER", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("model_selector.providers.http_util.post_json", fake_post)
+    monkeypatch.setattr("model_selector.providers.openrouter.post_json", fake_post)
+    monkeypatch.setattr("model_selector.providers.hosts.get_json", lambda *a, **k: models)
+    monkeypatch.setattr("model_selector.catalog.load.public_openrouter_models", lambda: {
+        row["id"]: {
+            "prompt": float(row["pricing"]["prompt"]),
+            "completion": float(row["pricing"]["completion"]),
+            "context_length": row["context_length"],
+            "modality": "text",
+        }
+        for row in models["data"]
+    })
+    monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("model_selector.interactive.ask", fake_ask)
+    monkeypatch.setattr("model_selector.gates.stdin_is_interactive", lambda: True, raising=False)
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=0.20)
+    asked = [item for item in prompts if "model should read" in item.lower() or item.startswith("Reasoning model")]
+    assert len(asked) <= 1
+    assert not any(item.startswith("Reasoning model") for item in prompts)
+    assert (tmp_path / "audit" / "test-plan.yaml").exists()

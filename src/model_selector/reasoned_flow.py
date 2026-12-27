@@ -156,6 +156,14 @@ def draft_flow(
     return drafted
 
 
+def _flow_label(step_id: str) -> str:
+    text = step_id.replace("_", " ").replace("-", " ").strip()
+    parts = text.split()
+    if parts and parts[0].lower() == "step" and len(parts) > 1 and parts[1].isdigit():
+        text = " ".join(parts[2:])
+    return text[:1].upper() + text[1:] if text else step_id
+
+
 def approve_flow(out_dir: Path, *, interactive_ok: bool = True, previous: list[str] | None = None) -> dict[str, Any]:
     """Require the developer to approve flow.yaml. An edited file is re-read."""
     path = Path(out_dir) / "flow.yaml"
@@ -175,7 +183,7 @@ def approve_flow(out_dir: Path, *, interactive_ok: bool = True, previous: list[s
             "steps": [
                 {
                     "id": step.get("id"),
-                    "name": str(step.get("id") or "").replace("_", " ").replace("-", " "),
+                    "name": _flow_label(str(step.get("id") or "")),
                     "purpose": step.get("purpose") or step.get("task_type") or "No description.",
                 }
                 for step in flow.get("steps") or []

@@ -274,15 +274,15 @@ def test_interactive_setup_prompt_order(tmp_path: Path):
     (repo / "model-selector.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
     output = _tty(
         ["plan", str(repo / "design.md"), "--offline", "--config", str(repo / "model-selector.yaml"), "--out", str(tmp_path / "plan")],
-        ["2.0", ""],
+        ["2.0", "", "", ""],
         repo,
     )
     budget_at = output.find("budget")
-    summary_at = output.find("Accept summary")
+    summary_at = output.find("Which model should read your code?")
     assert 0 <= budget_at < summary_at
-    assert "Gateways found in your environment" in output
-    assert "Design doc:" in output
-    assert "Must meet" in output
+    assert "Which model should read your code?" in output
+    assert "accuracy" in output.lower()
+    assert "Rank by accuracy first?" in output
 
 
 def _step_token(label: str) -> str:
@@ -453,8 +453,7 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
     from model_selector.runtime.plugin import load_plugin
 
     tasks = load_plugin(repo).tasks()
-    answers = ["y", "y", "2.0", ""]
-    answers.extend(["y", "y", "y"])
+    answers = ["y", "y", "2.0", "", "", "", "y", "y", "y", "y"]
     output = _tty(
         [
             "flow",
@@ -472,8 +471,8 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
         repo,
         timeout=240,
     )
-    assert output.count("Question 1 of 6") == 1
-    assert output.count("Accept summary") == 1
+    assert output.count("Question 1 of 8") == 1
+    assert "Question 1 of 8" in output
     assert "flow needs --budget" not in output
     assert "Run this test?" in output or "Type y to run" in output
     assert (tmp_path / "flow" / "report.md").exists()
@@ -669,7 +668,7 @@ def test_audit_without_config_file_does_not_require_config(tmp_path: Path):
     (repo / "model-selector.yaml").unlink()
     output = _tty(
         ["audit", str(repo), "--offline", "--suggest-only", "--budget", "2", "--out", str(tmp_path / "scan")],
-        [""],
+        ["", "", ""],
         repo,
     )
     assert "Config file is missing" not in output
@@ -856,7 +855,8 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
             if pending and any(
                 tail.rstrip().endswith(marker) or marker in tail.splitlines()[-1]
                 for marker in (
-                    "budget",
+                    "e.g. 1 or $1",
+                    "press enter",
                     "accept summary",
                     "type y",
                     "approve ",
@@ -958,7 +958,7 @@ def test_offline_audit_without_config_is_not_refused_on_live_cost(tmp_path: Path
             "--approver",
             "accept",
         ],
-        ["2.0", ""],
+        ["2.0", "", "", "", "y", "y"],
         repo,
         timeout=300,
     )

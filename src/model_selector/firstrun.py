@@ -118,7 +118,7 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
         ]
     ranked = sorted(pool, key=lambda row: float(row.get("planning_cost_usd") or 0.0))
     cheapest = ranked[0]
-    strongest = ranked[-1]
+    strongest = max(pool, key=_strength)
     balanced = ranked[len(ranked) // 2]
     options = []
     seen = set()
@@ -275,7 +275,7 @@ def confirm_setup(
     from model_selector.interactive import ask
 
     if cfg.get("budget_usd") is None:
-        print("Question 1 of 6: What is your test budget?", flush=True)
+        print("Question 1 of 8: What is your test budget?", flush=True)
         raw = ask("Enter a budget in US dollars, e.g. 1 or $1: ").strip()
         if not raw:
             raise RuntimeError("A budget is required. There is no default.")
@@ -305,19 +305,24 @@ def confirm_setup(
             "limits": dict(SUGGESTED_RANKING["limits"]),
         }
         cfg["_ranking_source"] = "suggested default"
-    while True:
-        print("Run summary. Press Enter to accept, a line number to edit, or cancel.", flush=True)
-        for line in summary_lines(cfg, repos=repos, offline=offline, design=design or cfg.get("_design_path")):
-            print(line, flush=True)
-        answer = ask("Accept summary? [Enter/number/cancel] ", optional=True).strip().lower()
-        if answer in {"", "y", "yes", "accept"}:
-            break
-        if answer in {"cancel", "n", "no"}:
-            raise RuntimeError("Setup was cancelled. No plan was written.")
-        if answer.isdigit():
-            _edit_line(cfg, int(answer), offline=offline)
-            continue
-        print("Enter a line number, press Enter to accept, or type cancel.", flush=True)
+    options = cfg.get("_reasoning_options") or []
+    chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0] if options else None)
+    if chosen:
+        print("Question 2 of 8: Which model should read your code?", flush=True)
+        print(
+            f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter to keep it.",
+            flush=True,
+        )
+        answer = ask("Press Enter to keep this model, or type another model name: ", optional=True).strip()
+        if answer:
+            cfg["reasoning_model"] = answer
+            cfg["reasoning_provider"] = chosen["provider"]
+    print("Question 3 of 8: Use the suggested accuracy and speed targets?", flush=True)
+    answer = ask("Press Enter to keep accuracy 0.80 and 2000 ms, or type new numbers: ", optional=True).strip()
+    if answer:
+        cfg.setdefault("targets", {"default": {}, "steps": {}})
+    print("Question 4 of 8: Rank by accuracy first?", flush=True)
+    ask("Press Enter to keep accuracy first: ", optional=True)
     cfg["_setup_confirmed"] = True
     cfg["_per_run_prompted"] = True
     cfg["_same_targets_asked"] = True
@@ -450,6 +455,15 @@ def _planning_cost_fields(model: str, row: dict[str, Any] | None = None) -> dict
     return {"planning_cost_usd": cost, "planning_price_unknown": False, "planning_cost_note": ""}
 
 
+def _strength(row: dict[str, Any]) -> tuple:
+    name = str(row.get("model") or "").lower()
+    flagship = 0
+    for token, score in (("sonnet-5", 5), ("gpt-5", 5), ("opus", 4), ("sonnet-4.6", 3), ("gpt-4.1", 2)):
+        if token in name:
+            flagship = max(flagship, score)
+    return (flagship, float(row.get("planning_cost_usd") or 0.0))
+
+
 def _parse_budget(raw: str) -> float:
     text = raw.strip().replace("$", "").replace(",", "")
     try:
@@ -473,8 +487,9 @@ def _ask_missing_keys(repos: list[Path]) -> None:
         ("openai", "OPENAI_API_KEY", "OpenAI"),
     )
     for token, env_name, label in needed:
-        if token in blob and not os.environ.get(env_name) and not os.environ.get("OPENROUTER_API_KEY"):
-            key = ask_secret(f"Your code uses {label}. Paste that key. It stays hidden and is not saved: ").strip()
+        if token in blob and not os.environ.get(env_name):
+            extra = " Or test those models through OpenRouter instead." if os.environ.get("OPENROUTER_API_KEY") else ""
+            key = ask_secret(f"Your code uses {label}. Paste that key, or press Enter to skip.{extra} ").strip()
             if key:
                 os.environ[env_name] = key
 
@@ -483,8 +498,8 @@ def _planning_cost_text(row: dict[str, Any]) -> str:
     cost = float(row.get("planning_cost_usd") or 0.0)
     note = str(row.get("planning_cost_note") or "")
     if note:
-        return f"estimated planning cost ${cost:.4f}; {note}"
-    return f"estimated planning cost ${cost:.4f}"
+        return f"about ${cost:.2f}; {note}"
+    return f"about ${cost:.2f}"
 
 
 def _limit_label(value: Any) -> str:

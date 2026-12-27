@@ -134,8 +134,13 @@ def ensure_reasoning_model(
         "No reasoning model is set. A live run needs one. Nothing is chosen for you.",
         flush=True,
     )
-    model = ask("Reasoning model: ").strip()
-    provider = ask("Reasoning provider or gateway: ").strip()
+    model = ask("Which model should read your code? ").strip()
+    provider = ""
+    while True:
+        provider = ask("Which gateway should it use, for example openrouter? ").strip().lower()
+        if provider in {"openrouter", "openai", "anthropic", "groq", "gemini", "azure", "litellm", "mock"}:
+            break
+        print("Type a gateway name, for example openrouter.", flush=True)
     if not model or not provider:
         raise RuntimeError(MISSING_REASONING)
     cfg["_reasoning_answer"] = {"model": model, "provider": provider}
@@ -143,7 +148,10 @@ def ensure_reasoning_model(
     cfg["reasoning_provider"] = provider
     cfg["_reasoning_model_source"] = "answer given this run"
     cfg["_reasoning_provider_source"] = "answer given this run"
-    save = ask("Save the reasoning model to the config? [y/N] ", optional=True).strip().lower()
+    from model_selector.interactive import ask_yes_no
+
+    print("Save this model for next time?", flush=True)
+    save = ask_yes_no("Type y to save, or n to keep it for this run only: ")
     if save in {"y", "yes"}:
         _save_reasoning(config_path or cfg.get("_config_path"), model, provider)
     return resolve_reasoning(cfg)
@@ -350,6 +358,7 @@ class ProviderReasoner:
     ) -> dict[str, list[dict[str, Any]]]:
         prompt = _suggest_all_prompt(tasks, catalog, limits_by_task)
         parsed = self._complete_json(prompt, purpose="candidate suggestion")
+        self.last_cases = _cases_by_step(parsed)
         grouped = _candidates_by_step(parsed, catalog, tasks)
         if any(grouped.get(task.id) for task in tasks):
             return grouped
@@ -458,11 +467,28 @@ def _suggest_all_prompt(
         "You help an engineer choose which models to TEST for these product steps. "
         "You do not pick the winner. Test results make the final call.\n"
         "Reply with JSON only: "
-        '{"steps":[{"id":"...","candidates":[{"model":"...","provider":"...","why":"two or three plain-English sentences"}]}]}\n'
+        '{"steps":[{"id":"...","candidates":[{"model":"...","provider":"...","why":"..."}],"cases":[{"input":"...","expected":"..."}]}]}\n'
+        "For each step, write real test cases with a plausible input and the expected output. Do not use placeholder answers.\n"
         "Give real reasons tied to each step. Do not use a fixed one-line slogan.\n"
         f"Steps: {json.dumps(steps, sort_keys=True)}\n"
         f"Catalog: {json.dumps(short_catalog(catalog), sort_keys=True)}\n"
     )
+
+
+def _cases_by_step(parsed: Any) -> dict[str, list[dict[str, Any]]]:
+    found: dict[str, list[dict[str, Any]]] = {}
+    if not isinstance(parsed, dict):
+        return found
+    for row in parsed.get("steps") or []:
+        if not isinstance(row, dict):
+            continue
+        cases = []
+        for case in row.get("cases") or []:
+            if isinstance(case, dict) and case.get("input") is not None and case.get("expected") not in {None, "", "placeholder expected output"}:
+                cases.append({"input": case.get("input"), "expected": case.get("expected")})
+        if cases:
+            found[str(row.get("id") or "")] = cases
+    return found
 
 
 def _candidates_by_step(parsed: Any, catalog: dict[str, Any], tasks: list[TaskSpec]) -> dict[str, list[dict[str, Any]]]:

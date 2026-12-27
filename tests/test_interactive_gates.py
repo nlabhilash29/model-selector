@@ -110,6 +110,7 @@ def _prompt_ready(output: str, answer: str) -> bool:
         "accuracy target for ",
         "speed limit for ",
         "budget",
+        "press enter",
         "type y",
     )
     return any(marker in tail for marker in markers)
@@ -243,7 +244,7 @@ def test_plan_ranking_and_reject_stops_before_calls(tmp_path: Path):
     assert missing.returncode != 0
     interactive = _tty(
         ["plan", str(repo / "design.md"), "--offline", "--config", str(repo / "model-selector.yaml"), "--out", str(tmp_path / "plan2")],
-        [""],
+        ["", "", ""],
         repo,
     )
     assert "Chosen priority" in interactive or "accuracy" in interactive

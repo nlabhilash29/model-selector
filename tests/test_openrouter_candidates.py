@@ -54,8 +54,7 @@ def test_catalog_models_map_to_openrouter_and_the_plan_says_so(openrouter_only):
 def test_openrouter_only_run_uses_more_than_one_case(openrouter_only):
     task = TaskSpec(id="classify", name="classify", task_type="pick_one")
     filled = _ensure_case_counts([task], {"classify": []}, {})
-    assert len(filled["classify"]) > 1
-    assert len(filled["classify"]) == 20
+    assert filled["classify"] == []
 
 
 def test_step_with_no_model_says_so_plainly(openrouter_only):

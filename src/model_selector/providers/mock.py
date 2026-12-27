@@ -307,7 +307,19 @@ def _mock_reasoning(prompt: str) -> dict[str, Any] | None:
             except json.JSONDecodeError:
                 steps = []
             ids = [str(row.get("id")) for row in steps if isinstance(row, dict) and row.get("id")]
-            return {"steps": [{"id": step_id, "candidates": [candidate]} for step_id in ids]}
+            return {
+                "steps": [
+                    {
+                        "id": step_id,
+                        "candidates": [candidate],
+                        "cases": [
+                            {"input": f"Example request for {step_id}", "expected": "yes"},
+                            {"input": f"Another request for {step_id}", "expected": "no"},
+                        ],
+                    }
+                    for step_id in ids
+                ]
+            }
         return {"candidates": [candidate]}
     if text.startswith("You analyse why"):
         return {

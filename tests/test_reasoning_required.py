@@ -85,7 +85,7 @@ def test_missing_model_noninteractive_writes_no_plan(tmp_path: Path, monkeypatch
 
 
 def test_missing_model_interactive_asks_once(tmp_path: Path, monkeypatch):
-    answers = iter(["asked-model", "asked-gateway", "n"])
+    answers = iter(["asked-model", "openrouter", "n"])
     prompts = []
 
     def fake_ask(prompt, optional=False):
@@ -98,10 +98,10 @@ def test_missing_model_interactive_asks_once(tmp_path: Path, monkeypatch):
     first = ensure_reasoning_model(cfg, offline=False)
     second = ensure_reasoning_model(cfg, offline=False)
     assert first["model"] == "asked-model"
-    assert second["provider"] == "asked-gateway"
+    assert second["provider"] == "openrouter"
     assert cfg["_reasoning_model_source"] == "answer given this run"
-    assert prompts.count("Reasoning model: ") == 1
-    assert prompts.count("Reasoning provider or gateway: ") == 1
+    assert prompts.count("Which model should read your code? ") == 1
+    assert prompts.count("Which gateway should it use, for example openrouter? ") == 1
 
 
 def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
@@ -118,6 +118,8 @@ def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
             return "n"
         if "key" in prompt.lower():
             return "test-key"
+        if prompt.startswith("Type y"):
+            return "n"
         return ""
 
     monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: True)
@@ -129,10 +131,10 @@ def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
         plan(design, out_dir=tmp_path / "plan", config_path=cfg, offline=False, budget=1.0, suggest_only=True)
     except RuntimeError:
         pass
-    summary_at = next(i for i, item in enumerate(order) if item.startswith("Accept summary"))
+    summary_at = next(i for i, item in enumerate(order) if "keep this model" in item)
     send_at = next(i for i, item in enumerate(order) if item.startswith("Type y to send"))
     assert summary_at < send_at
-    assert order.count("Accept summary? [Enter/number/cancel] ") == 1
+    assert sum(1 for item in order if "keep this model" in item) == 1
 
 
 def test_empty_model_output_writes_no_plan(tmp_path: Path, monkeypatch):

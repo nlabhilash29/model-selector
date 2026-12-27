@@ -228,7 +228,11 @@ def openrouter_chat_models() -> list[dict[str, Any]]:
         modality = str(row.get("modality") or "text").lower()
         if "text" not in modality and modality not in {"", "text"}:
             continue
-        if any(token in model_id.lower() for token in ("embed", "whisper", "tts", "image", "dall-e")):
+        if any(token in model_id.lower() for token in ("embed", "whisper", "tts", "image", "dall-e", "lyria", "music", "audio")):
+            continue
+        if "text" not in modality and modality not in {"", "text"}:
+            continue
+        if row.get("context_length") and int(row["context_length"]) < 8000:
             continue
         rows.append({"id": model_id, **row})
     return rows

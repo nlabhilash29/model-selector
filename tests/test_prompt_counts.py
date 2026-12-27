@@ -51,7 +51,7 @@ def _plan_args(cfg):
 
 
 def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monkeypatch):
-    prompts = _record(monkeypatch, ["2.0", "", "y", "y", "y", "y"])
+    prompts = _record(monkeypatch, ["2.0", "", "", "", "y", "y", "y", "y"])
     configure(flags=set())
     cfg = {"provider": "mock"}
     confirm_setup(cfg, repos=[], offline=True, design=None, interactive=True, config_path=tmp_path / "model-selector.yaml")
@@ -59,13 +59,13 @@ def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monk
     approve_flow(_flow(tmp_path))
     _approve_run_plan({**cfg, "budget_usd": 2.0, "reasoning_model": "mock-frontier", "reasoning_provider": "mock"}, **_plan_args(cfg))
     require("pr", {"merge": False})
-    assert len(prompts) == 6
+    assert len(prompts) == 8
     assert "budget" in prompts[0].lower() or prompts[0].startswith("Enter a budget")
-    assert prompts[1].startswith("Accept summary")
-    assert prompts[2].startswith("Type y to send")
-    assert prompts[3].startswith("Type y to continue")
-    assert prompts[4].startswith("Type y to run")
+    assert "keep this model" in prompts[1]
+    assert prompts[4].startswith("Type y to send")
     assert prompts[5].startswith("Type y to continue")
+    assert prompts[6].startswith("Type y to run")
+    assert prompts[7].startswith("Type y to continue")
 
 
 def test_repeat_run_asks_three_prompts_required_before_testing(tmp_path: Path, monkeypatch):
@@ -158,10 +158,10 @@ def test_run_plan_total_includes_synthetic_and_judge_costs():
         {"write": cases},
     )
     assert "openai/gpt-4o" in screen
-    assert "write:" in screen
+    assert "Write:" in screen
     # 2 cases * $0.10 benchmark, plus one synthetic generator call and judge calls.
     assert total > 0.20
-    assert f"Total ${total:.4f}" in screen
+    assert "Total about $" in screen
 
 
 def test_unknown_price_is_counted_conservatively_and_flagged():

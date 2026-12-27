@@ -44,6 +44,8 @@ def persist_settings(out_dir: Path, cfg: dict[str, Any]) -> Path:
             "per_run_prompted": bool(cfg.get("_per_run_prompted")),
             "same_targets_asked": bool(cfg.get("_same_targets_asked")),
             "ask_per_step": bool(cfg.get("_ask_per_step")),
+            "reasoning_model": cfg.get("reasoning_model"),
+            "reasoning_provider": cfg.get("reasoning_provider"),
         },
     )
     return path
@@ -105,6 +107,9 @@ def resolve_settings(
             cfg["_same_targets_asked"] = True
         if saved.get("ask_per_step"):
             cfg["_ask_per_step"] = True
+        if saved.get("reasoning_model") and not cfg.get("reasoning_model"):
+            cfg["reasoning_model"] = saved.get("reasoning_model")
+            cfg["reasoning_provider"] = saved.get("reasoning_provider")
         if resume:
             interactive = False
     if interactive is None:

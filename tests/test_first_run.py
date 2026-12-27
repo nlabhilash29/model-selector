@@ -34,7 +34,7 @@ def test_summary_lists_defaults_and_sources():
 
 
 def test_edit_asks_only_the_chosen_field(monkeypatch):
-    answers = iter(["2.0", "4", "none", ""])
+    answers = iter(["2.0", "", "", ""])
     prompts = []
 
     def fake_ask(prompt, optional=False):
@@ -45,7 +45,7 @@ def test_edit_asks_only_the_chosen_field(monkeypatch):
     cfg = {}
     confirm_setup(cfg, offline=True, interactive=True)
     assert "budget" in prompts[0].lower()
-    assert any(item.startswith("Production cost limit") for item in prompts)
+    assert any("accuracy" in item.lower() for item in prompts)
     assert not any(item.startswith("Accuracy target") for item in prompts)
     assert cfg["budget_usd"] == 2.0
     assert cfg["ranking"]["priority"] == "accuracy"
