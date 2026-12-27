@@ -101,17 +101,26 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
 
     if network_forbidden():
         raise RuntimeError("offline mode forbids network calls")
+    from model_selector.callguard import authorize_call, current_purpose
+
+    purpose = current_purpose()
+    if not purpose:
+        raise RuntimeError(
+            "A gateway call was blocked because this run has not named its purpose or approval. Nothing was sent."
+        )
+    authorize_call(model="gateway", provider="gateway", purpose=purpose)
     _check_url(url)
     delay = 1.0
     last_error = "request failed"
-    for attempt in range(3):
+    # One retry only. A further retry needs a new approval, which this helper does not grant.
+    for attempt in range(2):
         _pace(url)
         try:
             response = _send(method, url, headers, timeout, json_body=json_body, params=params)
             _mark(url)
             if response.status_code == 429 and _daily_quota_exhausted(response):
                 raise _NoRetry("provider returned HTTP 429 (daily quota exhausted)")
-            if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
+            if response.status_code in {429, 500, 502, 503, 504} and attempt < 1:
                 time.sleep(_retry_wait(response, delay))
                 delay *= 2
                 continue
@@ -135,7 +144,7 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
                 last_error = str(exc)
             else:
                 last_error = "provider request failed"
-        if attempt < 2:
+        if attempt < 1:
             time.sleep(delay)
             delay *= 2
     raise RuntimeError(last_error)

@@ -23,6 +23,47 @@ You choose the host and the models. The tool does not ship a default model for e
 
 Also set `judge_model`, `generator_model`, and the candidate list in your config when the run needs them. A live judge run stops if `judge_model` is missing.
 
+## Several repos
+
+Pass `--repo` once for each repository, or set `repos` in the config. Call sites remember which repo they came from. Apply writes one patch and one review file per repo. With `--open-pr`, each repo that has changes gets its own pull request. If `gh` is missing, that repo keeps the local branch and says so. A step that matches no call site is listed as a warning. The run continues.
+
+## Reasoned flow
+
+A live Plan or Audit needs a reasoning model. The tool does not pick one for you. Set it in one of these ways, in this order:
+
+1. `MODEL_SELECTOR_REASONING_MODEL` and `MODEL_SELECTOR_REASONING_PROVIDER`
+2. `reasoning_model` and `reasoning_provider` in `model-selector.yaml`
+3. `judge_model` and `provider`
+
+If none is set, an interactive run asks for the model and the gateway before any code or design text is sent, and offers to save the answer. A run with no terminal, or a declined answer, stops and writes no plan, no flow, no patch, and no pull request.
+
+Plan, Audit, suggest, and flow draft the ordered steps by default, for one repo or several. Pass `--no-reasoned-flow` or set `reasoned_flow: false` only when the design doc already contains YAML task blocks. Those blocks are used exactly. If there are no YAML steps, the run stops.
+
+Before a live send, approve the `design-send` or `flow-send` gate. The gate shows what will be sent, and the model and gateway that will receive it. `.env` files, key files, binary files, and gitignored files are not sent. The run writes `flow-send.json` or `design-send.json` with file names and sizes only.
+
+Then review `flow.yaml`. You can reorder, rename, merge, split, or delete steps and fix the links. Approve the `flow` gate after that. Testing does not start before this approval.
+
+The run plan lists each step's candidates and gateway, synthetic-generation cost, judge cost when the step is graded by a model, sample test cases, the estimated cost for that step, and the total against the test budget. A missing price is shown as price unknown and counted at the conservative tier floor for 400 input tokens and 80 output tokens. A reasoning model with no catalog price is shown the same way and counted at the $0.01 planning assumption. You can add or remove a candidate before you approve. That one approval covers synthetic generation, the spend cap, and every benchmark and judge call in the round. A config model with no provider stops the run and names the model. The code or doc send approval stays separate and comes before the flow review. Candidates come from each gateway that has a key, using that gateway's model list and the built-in catalog. A model whose gateway has no key is dropped and listed with the reason. Nothing is sent to a different gateway.
+
+Save repeat approvals in config so a later run does not ask again:
+
+```yaml
+preapprovals:
+  - gate: plan
+    model: your-reasoning-model
+    gateway: your-gateway
+    purpose: benchmark
+    cap: 2.0
+```
+
+Each saved row needs the gate, model, gateway, purpose, and cap. A non-interactive run uses those rows. If a call has no matching approval, the run stops and sends nothing.
+
+A first interactive run asks six times: the test budget, the summary, the code or doc send, the flow review, the run plan, and the pull request. A round pick and an over-budget pause appear only when they apply. The summary lists three reasoning models from your gateways, strongest, balanced, and cheapest, with the gateway and the estimated planning cost. The strongest is selected and saved when you accept. A repeat run with a saved config asks three times: the send, the run plan, and the pull request. The flow review is asked again only when the step ids changed. With matching `preapprovals`, a CI run asks nothing.
+
+Every call that runs is logged with model, provider, purpose, approval id, and cost. The total counts against the spend cap.
+
+If you decline the send, or the reasoning model fails, times out, or returns nothing usable, the run stops and writes no plan. `--offline` does not call a model. Its output is labeled offline test output, not a real plan. YAML task blocks in the design doc are kept exactly.
+
 ## Offline dry run
 
 ```bash

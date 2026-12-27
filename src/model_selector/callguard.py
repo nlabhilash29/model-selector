@@ -1,0 +1,166 @@
+"""Every paid or decision-changing call needs an approval from this run."""
+
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any, Iterator
+
+# One earlier gate covers every call of that kind. No per-call prompt.
+# Benchmark and judge calls need both the run-plan approval and the spend cap.
+PURPOSE_GATES = {
+    "flow drafting": {"flow-send", "design-send"},
+    "design-doc reconcile": {"design-send"},
+    "candidate suggestion": {"flow-send", "design-send"},
+    "failure analysis": {"plan", "watch"},
+    "benchmark": {"plan", "watch"},
+    "judge": {"plan", "watch"},
+    "vision": {"send"},
+    "synthetic generation": {"send", "plan"},
+    "catalog lookup": {"plan", "watch", "flow-send"},
+    "health check": {"lookup"},
+    "watch rerun": {"watch"},
+}
+PURPOSE_ALSO = {
+    "benchmark": {"spend"},
+    "judge": {"spend"},
+    "watch rerun": {"spend"},
+}
+
+_PURPOSE: ContextVar[str] = ContextVar("model_selector_purpose", default="")
+_APPROVALS: list[dict[str, Any]] = []
+_CALLS: list[dict[str, Any]] = []
+_SPENT = 0.0
+_CAP: float | None = None
+_OUT: Path | None = None
+_SEQ = 0
+
+
+def reset_calls() -> None:
+    global _SPENT, _CAP, _OUT, _SEQ
+    _APPROVALS.clear()
+    _CALLS.clear()
+    _SPENT = 0.0
+    _CAP = None
+    _OUT = None
+    _SEQ = 0
+
+
+def set_run_log(out_dir: Path | str | None) -> None:
+    global _OUT
+    _OUT = Path(out_dir) if out_dir else None
+
+
+def set_spend_cap(cap: float | None) -> None:
+    global _CAP
+    _CAP = None if cap is None else float(cap)
+
+
+def record_approval(gate: str, summary: dict[str, Any] | None = None) -> str:
+    global _SEQ
+    _SEQ += 1
+    approval_id = f"{gate}-{_SEQ}"
+    _APPROVALS.append({"id": approval_id, "gate": gate, "summary": dict(summary or {})})
+    return approval_id
+
+
+def approved_gates() -> set[str]:
+    return {str(row["gate"]) for row in _APPROVALS}
+
+
+def calls() -> list[dict[str, Any]]:
+    return list(_CALLS)
+
+
+@contextmanager
+def call_purpose(purpose: str) -> Iterator[None]:
+    token = _PURPOSE.set(purpose)
+    try:
+        yield
+    finally:
+        _PURPOSE.reset(token)
+
+
+def current_purpose() -> str:
+    return _PURPOSE.get() or ""
+
+
+def is_local_candidate(model: str, provider: str) -> bool:
+    return provider in {"mock", "code"} or str(model).startswith("mock-")
+
+
+def authorize_call(*, model: str, provider: str, purpose: str | None = None) -> str:
+    """Raise unless this run already approved a gate that covers the purpose."""
+    if is_local_candidate(model, provider):
+        return "local"
+    wanted = purpose or current_purpose()
+    if not wanted:
+        raise RuntimeError(
+            "A model call was blocked because it has no purpose and no approval. "
+            "Nothing was sent."
+        )
+    allowed = PURPOSE_GATES.get(wanted)
+    if not allowed:
+        raise RuntimeError(
+            f"A model call for {wanted} was blocked because that purpose has no approval rule. "
+            "Nothing was sent."
+        )
+    match = next((row for row in reversed(_APPROVALS) if row["gate"] in allowed), None)
+    if match is None:
+        need = " or ".join(sorted(allowed))
+        raise RuntimeError(
+            f"A {wanted} call to {model} on {provider} needs {need} approval first. "
+            "Nothing was sent."
+        )
+    also = PURPOSE_ALSO.get(wanted) or set()
+    missing = [gate for gate in sorted(also) if gate not in approved_gates()]
+    if missing:
+        raise RuntimeError(
+            f"A {wanted} call to {model} on {provider} needs {' and '.join(missing)} approval first. "
+            "Nothing was sent."
+        )
+    if _CAP is not None and _SPENT > _CAP + 1e-12:
+        raise RuntimeError(
+            f"The spend cap of ${_CAP:.4f} is already used. No further model call was sent."
+        )
+    return str(match["id"])
+
+
+def log_call(
+    *,
+    model: str,
+    provider: str,
+    purpose: str,
+    approval_id: str,
+    cost_usd: float,
+) -> None:
+    global _SPENT
+    cost = float(cost_usd or 0.0)
+    _SPENT += cost
+    row = {
+        "model": model,
+        "provider": provider,
+        "purpose": purpose,
+        "approval_id": approval_id,
+        "cost_usd": cost,
+        "spent_usd": round(_SPENT, 8),
+    }
+    _CALLS.append(row)
+    if _OUT is not None:
+        _OUT.mkdir(parents=True, exist_ok=True)
+        path = _OUT / "call-log.jsonl"
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, sort_keys=True) + "\n")
+    if _CAP is not None and _SPENT > _CAP + 1e-12:
+        raise RuntimeError(
+            f"This call brought spend to ${_SPENT:.4f}, over the cap of ${_CAP:.4f}. "
+            "No further model call was sent."
+        )
+
+
+def guard_model_call(candidate: Any, *, purpose: str | None = None) -> str:
+    model = str(getattr(candidate, "model", "") or "")
+    provider = str(getattr(candidate, "provider", "") or "")
+    return authorize_call(model=model, provider=provider, purpose=purpose)

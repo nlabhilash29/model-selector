@@ -12,7 +12,7 @@ def test_unsupported_param_is_dropped_and_retried():
 
     def send(body):
         calls.append(dict(body))
-        if "temperature" in body or "response_format" in body or "max_tokens" in body:
+        if "temperature" in body:
             raise RuntimeError("provider returned HTTP 422 unsupported temperature")
         return {"ok": True}
 

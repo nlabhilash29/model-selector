@@ -62,10 +62,15 @@ def attach_sites_to_tasks(tasks: list[Any], repo: Path, mapping: dict[str, Any] 
     mapping = mapping or {}
     used: set[tuple[str, int]] = set()
     for task in tasks:
-        if getattr(task, "call_sites", None):
-            continue
         matched = _sites_for_task(str(task.id), sites, mapping, used)
-        task.call_sites = matched
+        existing = list(getattr(task, "call_sites", None) or [])
+        known = {(str(site.get("file")), int(site.get("line") or 0), str(site.get("repo") or "")) for site in existing}
+        for site in matched:
+            key = (str(site.get("file")), int(site.get("line") or 0), str(site.get("repo") or ""))
+            if key not in known:
+                existing.append(site)
+        task.call_sites = existing
+        matched = existing
         for site in matched:
             used.add((str(site.get("file")), int(site.get("line") or 0)))
 

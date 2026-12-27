@@ -232,6 +232,23 @@ def run_flow(
         record_repo_approval(record_dir, "logs", approver=_approver(), summary={"files": len(logs), "scrubbed": True})
         steps.append("logs")
 
+    from model_selector.reasoned_flow import approve_flow, draft_flow, reasoned_flow_enabled
+    from model_selector.scanners.scan import scan_repo
+
+    cfg_for_flow = {}
+    if config_path and Path(config_path).exists():
+        from model_selector.config import load_yaml
+
+        cfg_for_flow = load_yaml(Path(config_path))
+    if reasoned_flow_enabled(cfg_for_flow, 1, None) and not offline:
+        sites = scan_repo(example)
+        draft_flow(sites, [example], cfg=cfg_for_flow, offline=False, out_dir=out_dir)
+        steps.append("flow-send")
+        approve_flow(out_dir)
+        steps.append("flow")
+    elif reasoned_flow_enabled(cfg_for_flow, 1, None) and offline:
+        print("Offline mode uses the static call-site list. No code was sent.", file=sys.stderr)
+
     plan = plugin.dry_run(offline=offline)
     print("Run plan:", file=sys.stderr)
     print(json.dumps({"estimated_cost_usd": plan.get("estimated_cost_usd"), "budget": budget}, indent=2), file=sys.stderr)
@@ -252,16 +269,40 @@ def run_flow(
         interactive=stdin_is_interactive(),
         tasks=plugin.tasks(),
     )
+    from model_selector.firstrun import confirm_setup
+
+    confirm_setup(
+        cfg,
+        repos=[Path(example)],
+        offline=offline,
+        design=str(design_path) if design_path else None,
+        interactive=stdin_is_interactive(),
+        config_path=config_path,
+    )
     try:
         policy = require_ranking(cfg)
     except RankingRequired:
-        if not stdin_is_interactive():
-            raise
-        from model_selector.loop import _prompt_ranking
+        raise
+    from model_selector.reasoner import reasoning_summary
 
-        policy = _prompt_ranking()
-    require("plan", {"estimated_cost_usd": plan.get("estimated_cost_usd"), "budget_usd": cfg.get("budget_usd"), "ranking": policy})
-    record_repo_approval(record_dir, "plan", approver=_approver(), summary={"estimated_cost_usd": plan.get("estimated_cost_usd"), "ranking": policy})
+    plan_summary = {
+        "estimated_cost_usd": plan.get("estimated_cost_usd"),
+        "budget_usd": cfg.get("budget_usd"),
+        "ranking": policy,
+        **reasoning_summary(cfg if not offline else {}),
+    }
+    if offline:
+        plan_summary.update(
+            {
+                "reasoning_model": "offline-mock",
+                "reasoning_provider": "mock",
+                "reasoning_model_source": "offline",
+                "reasoning_provider_source": "offline",
+                "notice": "Offline test output. This is not a real plan.",
+            }
+        )
+    require("plan", plan_summary)
+    record_repo_approval(record_dir, "plan", approver=_approver(), summary=plan_summary)
     steps.append("plan")
 
     if cfg.get("budget_usd") is None:

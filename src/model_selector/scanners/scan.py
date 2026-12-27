@@ -40,6 +40,7 @@ class CallSite:
     prompt_file: str | None = None
     config_file: str | None = None
     config_key: str | None = None
+    repo: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -64,6 +65,17 @@ def scan_repo(root: Path) -> list[CallSite]:
 
     sites.extend(scan_wrappers(root))
     sites.sort(key=lambda s: (s.file, s.line, s.step or ""))
+    label = str(root)
+    for site in sites:
+        site.repo = label
+    return sites
+
+
+def scan_repos(roots: list[Path]) -> list[CallSite]:
+    """Scan each repo and keep the repo path on every call site."""
+    sites: list[CallSite] = []
+    for root in roots:
+        sites.extend(scan_repo(Path(root)))
     return sites
 
 

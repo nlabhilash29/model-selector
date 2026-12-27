@@ -69,9 +69,7 @@ def find_catalog_model(catalog: dict[str, Any], model: str, provider: str | None
         if model not in ids:
             continue
         if provider and str(row.get("provider") or "") not in {provider, ""}:
-            # Allow a match on model alone when the reasoner omitted a host.
-            if provider not in {"litellm", "router", "auto"}:
-                continue
+            continue
         return row
     for row in catalog.get("models") or []:
         ids = {str(row.get("model") or ""), str(row.get("id") or "")}
@@ -85,7 +83,12 @@ def _merge_discovered(catalog: dict[str, Any]) -> dict[str, Any]:
         from model_selector.discover import classify_model
         from model_selector.providers.registry import discover_models
 
-        live = discover_models()
+        from model_selector.callguard import approved_gates, call_purpose
+
+        if not ({"plan", "watch"} & approved_gates()):
+            return catalog
+        with call_purpose("catalog lookup"):
+            live = discover_models()
     except Exception:
         return catalog
     known = {str(m.get("model")) for m in catalog.get("models") or []}

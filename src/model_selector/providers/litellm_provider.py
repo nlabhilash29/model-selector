@@ -61,28 +61,26 @@ class LiteLLMProvider(Provider):
             from model_selector.providers.registry import get_plugin
 
             return get_plugin(host).complete(candidate, task, case_input, prompt)
-        if host == "openrouter" or (
-            host in {"", "litellm", "router", "auto"}
-            and env_key("OPENROUTER_API_KEY")
-            and not _litellm_available()
-            and not env_key("LITELLM_BASE_URL")
-            and not _direct_key_for_model(candidate.model)
-        ):
+        if host == "openrouter":
             return self._openrouter.complete(candidate, task, case_input, prompt)
+        if host in {"", "router", "auto"}:
+            return ModelOutput(error="This candidate has no gateway. Nothing was rerouted.")
         return self._complete_chat(candidate, task, case_input, prompt)
 
     def complete_vision(self, candidate: Candidate, task: TaskSpec, prompt: str, data_url: str) -> ModelOutput:
         host = (candidate.provider or "").strip().lower()
-        if host in {"openrouter", "", "litellm", "router", "auto"} and env_key("OPENROUTER_API_KEY"):
+        if host == "openrouter" and env_key("OPENROUTER_API_KEY"):
             return self._openrouter.complete_vision(candidate, task, prompt, data_url)
         from model_selector.providers.registry import get_plugin
 
         try:
-            plugin = get_plugin(host or "openai")
+            if not host:
+                return ModelOutput(error="No vision provider is set. Nothing is chosen for you.")
+            plugin = get_plugin(host)
         except KeyError:
             return ModelOutput(error="configured vision host cannot send images")
         if not hasattr(plugin, "complete_vision"):
-            return ModelOutput(error=f"{host or 'openai'} cannot send images")
+            return ModelOutput(error=f"{host} cannot send images")
         return plugin.complete_vision(candidate, task, prompt, data_url)
 
     def decide(self, candidate: Candidate, task: TaskSpec, case_input: Any) -> ModelOutput:
@@ -116,8 +114,6 @@ class LiteLLMProvider(Provider):
             from model_selector.providers.registry import get_plugin
 
             return get_plugin("groq").complete(candidate, task, case_input, safe_prompt)
-        if env_key("OPENROUTER_API_KEY"):
-            return self._openrouter.complete(candidate, task, case_input, safe_prompt)
         if env_key("OPENAI_API_KEY") and candidate.model.startswith(("openai/", "gpt-")):
             model = candidate.model.split("/", 1)[-1]
             pinned = Candidate.from_dict({**candidate.to_dict(), "model": model})

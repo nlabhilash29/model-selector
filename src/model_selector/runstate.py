@@ -107,6 +107,10 @@ def resolve_settings(
             cfg["_ask_per_step"] = True
         if resume:
             interactive = False
+    if interactive is None:
+        from model_selector.interactive import stdin_is_interactive
+
+        interactive = stdin_is_interactive()
     if budget is None and cfg.get("budget_usd") is None and interactive is False:
         raise RuntimeError("Test budget is required. Pass --budget or set budget_usd in the config. There is no default.")
     ensure_run_settings(

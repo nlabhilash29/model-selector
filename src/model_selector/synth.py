@@ -163,7 +163,12 @@ def _model_synthetic(
     if generator is None:
         raise RuntimeError("generator_model is required. There is no default.")
     cand = generator
-    output = provider.complete(cand, task, {"examples": examples}, prompt)
+    from model_selector.callguard import call_purpose, guard_model_call, is_local_candidate
+
+    with call_purpose("synthetic generation"):
+        if not is_local_candidate(cand.model, cand.provider):
+            guard_model_call(cand, purpose="synthetic generation")
+        output = provider.complete(cand, task, {"examples": examples}, prompt)
     parsed = output.parsed
     if isinstance(parsed, dict) and "cases" in parsed:
         parsed = parsed["cases"]

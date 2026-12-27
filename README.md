@@ -29,6 +29,18 @@ flowchart TD
 | **Audit** | The code already calls models | The call sites, a re-test, and a patch you can review |
 | **Watch** | A choice is already live | A re-run when candidates change, and a report only if another model wins under your ranking |
 
+## Several repos and a reasoned flow
+
+Audit and Plan can take more than one repo. Repeat `--repo`, or list the repos in `model-selector.yaml`. One repo behaves as before.
+
+By default, Plan and Audit draft an ordered list of steps before testing. Each step gets a short purpose and the steps it feeds, including links across repos. A live run asks before any code or design text leaves the machine. The approval shows the files, the size, the model, and the host. Secrets and personal data are scrubbed first. You then edit `flow.yaml` and approve it before testing starts. Nothing advances on its own.
+
+A live Plan or Audit needs a reasoning model. There is no default model and no default gateway. Set `MODEL_SELECTOR_REASONING_MODEL` and `MODEL_SELECTOR_REASONING_PROVIDER`, or set `reasoning_model` and `reasoning_provider` in `model-selector.yaml`, or set `judge_model` and `provider`. If none of those is set, an interactive run asks once. A non-interactive run stops and writes no plan.
+
+If you decline the send, or the reasoning model fails or returns nothing usable, the run stops and writes no plan. `--offline` stays local and labels the result as offline test output, not a real plan. Structured YAML task blocks in a design doc stay exactly as written. `--no-reasoned-flow` means the run will use only those YAML steps. If the doc has none, the run stops.
+
+No model call runs without an approval already given in this run. A first interactive run asks six times: the test budget, the summary, the code or doc send, the flow review, the run plan, and the pull request. The summary offers three reasoning models from your gateways. The run plan lists each step's candidates, gateway, sample cases, and cost against the budget. One run-plan approval covers synthetic generation and the spend cap. A repeat run with a saved config asks three times, and asks for the flow review again only when the steps changed. A limit is **Must meet** or **Preferred**. Matching `preapprovals` let a CI run ask nothing.
+
 ## Quickstart
 
 From a fresh checkout:

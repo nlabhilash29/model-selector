@@ -21,8 +21,21 @@ def load_catalog(path: Path | None = None, *, live: bool = True) -> dict[str, An
     data["live_overlay"] = {"attempted": False, "updated": 0, "source": None, "error": None}
     data.setdefault("warnings", [])
     if live:
-        overlay_live_pricing(data)
-        refresh_from_providers(data)
+        from model_selector.callguard import approved_gates
+
+        if not ({"plan", "watch"} & approved_gates()):
+            data["live_overlay"] = {
+                "attempted": False,
+                "updated": 0,
+                "source": None,
+                "error": "Live catalog lookup was not approved.",
+            }
+            data.setdefault("warnings", []).append(
+                "Live price and model-list lookup skipped until the run plan is approved."
+            )
+        else:
+            overlay_live_pricing(data)
+            refresh_from_providers(data)
     _merge_config_models(data)
     return data
 
@@ -43,10 +56,14 @@ def _merge_config_models(catalog: dict[str, Any]) -> None:
     for item in overlay.get("models") or []:
         if not isinstance(item, dict) or not item.get("model"):
             continue
+        if not str(item.get("provider") or "").strip():
+            raise RuntimeError(
+                f"Config model {item.get('model')} has no gateway. "
+                "Set provider on that model in model-selector.yaml, for example provider: openrouter."
+            )
         row = dict(item)
         row.setdefault("id", str(row.get("model")))
         row.setdefault("class", row.get("tier") or "small")
-        row.setdefault("provider", "openai-compatible")
         row["price_source"] = "config"
         if str(row.get("model")) not in seen:
             models.append(row)

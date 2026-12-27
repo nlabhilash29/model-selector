@@ -34,6 +34,7 @@ def extract_design_with_vision(path: Path, cfg: dict[str, Any], *, offline: bool
             "purpose": "vision extraction of an architecture diagram",
             "file": path.name,
             "model": cfg.get("vision_model") or "",
+            "host": cfg.get("vision_provider") or cfg.get("provider") or "",
         },
     )
     if _OVERRIDE is not None:
@@ -43,7 +44,9 @@ def extract_design_with_vision(path: Path, cfg: dict[str, Any], *, offline: bool
     model = str(cfg.get("vision_model") or "")
     if not model:
         raise RuntimeError("Set vision_model in config before sending a diagram to a vision model.")
-    provider_name = str(cfg.get("vision_provider") or cfg.get("provider") or "litellm")
+    provider_name = str(cfg.get("vision_provider") or cfg.get("provider") or "")
+    if not provider_name:
+        raise RuntimeError("Set vision_provider or provider before sending a diagram. Nothing is chosen for you.")
     provider = get_provider(provider_name, offline=False)
     raw = path.read_bytes()
     mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}.get(

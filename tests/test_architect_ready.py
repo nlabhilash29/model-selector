@@ -24,6 +24,10 @@ class _Judge:
 def test_successful_judge_result_is_not_marked_invalid():
     task = TaskSpec(id="summary", name="summary", task_type="writing", grader="llm_judge")
     case = EvalCase(id="c1", task_id="summary", input="notes", expected="A short handover summary.")
+    from model_selector.callguard import record_approval
+
+    record_approval("plan", {})
+    record_approval("spend", {})
     score = _score_case(
         task,
         case,

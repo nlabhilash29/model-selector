@@ -48,19 +48,8 @@ def call_with_param_fallback(
         if not looks_like_unsupported_param(exc):
             raise
         named = named_unsupported_params(exc, body)
-        attempts = [named] if named else [[name] for name in OPTIONAL_PARAMS if name in body]
-        last = exc
-        for names in attempts:
-            if not names:
-                continue
-            try:
-                return send(without_params(body, names))
-            except Exception as retry_exc:  # noqa: BLE001
-                last = retry_exc
-                if not looks_like_unsupported_param(retry_exc):
-                    raise
-        # Last resort: drop every optional parameter still on the request.
-        stripped = without_params(body, [name for name in OPTIONAL_PARAMS if name in body])
-        if stripped != body:
-            return send(stripped)
-        raise last
+        # One retry only. Drop the named optional parameters, or every optional one.
+        drop = named or [name for name in OPTIONAL_PARAMS if name in body]
+        if not drop:
+            raise
+        return send(without_params(body, drop))

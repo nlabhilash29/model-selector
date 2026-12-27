@@ -131,7 +131,11 @@ def ensure_run_settings(
     if cfg.get("budget_usd") is None:
         if not interactive:
             raise RuntimeError("Test budget is required. Pass --budget or set budget_usd in the config. There is no default.")
-        cfg["budget_usd"] = _prompt_float("Test budget for this evaluation run (USD spend cap): ", required=True)
+        cfg["budget_usd"] = _prompt_float("Test budget (USD spend cap): ", required=True)
+        cfg["_budget_asked"] = True
+    if interactive and not cfg.get("_setup_confirmed"):
+        # The summary screen fills the remaining visible defaults after the user accepts them.
+        return cfg
     if float(cfg["budget_usd"]) <= 0:
         raise RuntimeError("budget_usd must be greater than 0")
     if interactive and not cfg.get("_per_run_prompted") and per_run_cost_limit is None:

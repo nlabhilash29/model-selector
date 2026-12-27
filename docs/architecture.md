@@ -31,7 +31,7 @@ Watch reloads the committed evals and the current decision file, re-runs, and em
 | `catalog/` | Versioned candidate catalog; priors, optional live gateway prices |
 | `suggest.py` | Per-task candidate suggestions and editable test plan |
 | `live_catalog.py` | Catalog view with prices and context sizes for suggestion |
-| `reasoner.py` | Configurable reasoning model for candidates and failure analysis; rule-based offline fallback |
+| `reasoner.py` | Reasoning model for flow drafting, candidates, and failure analysis. Live runs have no rule-based fallback. |
 | `loop.py` | Pre-run plan screen, hard targets, and human-in-the-loop rounds |
 | `providers/` | Mock, code rules, LiteLLM, OpenRouter chat, decision-model adapters |
 | `graders/` | Per-task metrics, calibration, threshold sweep, LLM judge hook |
@@ -45,7 +45,7 @@ Watch reloads the committed evals and the current decision file, re-runs, and em
 
 Modes never call a gateway URL directly. They ask a `Provider` to `complete` or `decide`.
 
-- Default live backend: LiteLLM (`pip install 'model-selector[litellm]'`), or a LiteLLM proxy at `LITELLM_BASE_URL`
+- Live backend: the provider you set. There is no default gateway.
 - Optional single key: OpenRouter chat completions
 - Decision models: adapter registry. The OpenRouter Decisions client posts to `https://openrouter.ai/api/v1/decisions` with whatever model slug the user chose. Other decision-model adapters can be registered.
 - Offline: mock provider with deterministic fake responses, including probabilities
@@ -66,7 +66,7 @@ Plan and audit still name the least-bad option when nothing clears the bar, and 
 4. If a step misses, pause. The reasoning model reads scrubbed failed cases and says whether the likely cause is the model, the prompt, bad test cases, or a step that should be split. It also suggests the next candidates. The developer chooses the next round. There is no auto-advance.
 5. Stop at the target, the budget cap, or max rounds.
 
-The reasoning model is configured with `reasoning_model` and `reasoning_provider`, or the matching environment variables. It is called through the provider plugin for that host. Keys stay in the environment.
+A live Plan or Audit requires a reasoning model. There is no default. The model and gateway are resolved in one place: `MODEL_SELECTOR_REASONING_MODEL` and `MODEL_SELECTOR_REASONING_PROVIDER`, then `reasoning_model` and `reasoning_provider`, then `judge_model` and `provider`. The run plan and the send approval show the chosen model, the gateway, and where each value came from. One run-plan approval and the spend cap cover every benchmark and judge call in that round. One send approval covers every reasoning call on the scrubbed code or doc. Config `preapprovals` can record the model, gateway, purpose, and cap so a repeat run does not ask again. Each call is logged with model, provider, purpose, approval id, and cost. Keys stay in the environment. Offline runs use a local mock and label the output as offline test output.
 
 ## Synthetic data honesty
 

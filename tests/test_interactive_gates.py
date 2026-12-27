@@ -97,6 +97,7 @@ def _prompt_ready(output: str, answer: str) -> bool:
         "change steps as",
         "approve ",
         "priority (accuracy",
+        "accept summary",
         "limit (hard or soft)",
         "order, comma separated",
         "pick the next round",
@@ -206,7 +207,7 @@ def test_logs_interactive_reject_and_approve(tmp_path: Path):
             "--out",
             str(tmp_path / "no"),
         ],
-        ["", "y", "n"],
+        ["n"],
         repo,
     )
     assert "not approved" in rejected.lower() or "error:" in rejected.lower()
@@ -224,7 +225,7 @@ def test_logs_interactive_reject_and_approve(tmp_path: Path):
             "--out",
             str(tmp_path / "yes"),
         ],
-        ["", "y", "y"],
+        ["y"],
         repo,
     )
     assert '"status": "ok"' in approved or "call_site_count" in approved
@@ -242,7 +243,7 @@ def test_plan_ranking_and_reject_stops_before_calls(tmp_path: Path):
     assert missing.returncode != 0
     interactive = _tty(
         ["plan", str(repo / "design.md"), "--offline", "--config", str(repo / "model-selector.yaml"), "--out", str(tmp_path / "plan2")],
-        ["", "y", "accuracy", "hard", "hard", "soft"],
+        [""],
         repo,
     )
     assert "Chosen priority" in interactive or "accuracy" in interactive

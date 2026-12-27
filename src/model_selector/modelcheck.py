@@ -53,7 +53,10 @@ def filter_listed_candidates(
         mapped = native_model_id(cand.model, cand.provider)
         if mapped != cand.model:
             cand.model = mapped
-        provider = cand.provider or "openrouter"
+        provider = cand.provider or ""
+        if not provider:
+            messages.append(f"{cand.model}: no provider is set. Nothing is chosen for you.")
+            continue
         if provider not in cache:
             cache[provider] = lookup(provider)
         listed = cache[provider]

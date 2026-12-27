@@ -78,13 +78,15 @@ def judge_host_and_model(model: str, *, anthropic_key: bool, openai_key: bool, o
             return "anthropic", native_model_id(raw, "anthropic")
         if openrouter_key:
             return "openrouter", raw if "/" in raw else f"anthropic/{raw}"
-        return "anthropic", native_model_id(raw, "anthropic")
+        raise RuntimeError("No judge gateway key is set for this Anthropic judge model.")
     if raw.startswith("openai/") or raw.startswith("gpt-"):
         if openai_key:
             return "openai", native_model_id(raw, "openai")
         if openrouter_key:
             return "openrouter", raw if raw.startswith("openai/") else f"openai/{raw}"
-        return "openai", native_model_id(raw, "openai")
+        raise RuntimeError("No judge gateway key is set for this OpenAI judge model.")
     if openrouter_key:
         return "openrouter", raw
-    return "openrouter", raw
+    raise RuntimeError(
+        "No judge gateway is configured for this judge model. Set provider, or a key for that model's host."
+    )

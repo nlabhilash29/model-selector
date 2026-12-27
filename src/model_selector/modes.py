@@ -44,12 +44,13 @@ def plan(
     confirm_yes: bool = False,
     suggest_only: bool = False,
     test_plan_path: Path | None = None,
-    repo: Path | None = None,
+    repo: Path | list[Path] | None = None,
     mapping_path: Path | None = None,
     vision: bool = False,
     confirm_steps: bool = False,
     per_step_targets: bool = False,
     per_run_cost_limit: float | None = None,
+    reason_flow: bool | None = None,
 ) -> dict[str, Any]:
     from model_selector.runstate import resolve_settings
 
@@ -61,18 +62,35 @@ def plan(
         per_run_cost_limit=per_run_cost_limit,
         per_step_targets=per_step_targets,
     )
+    cfg["_out_dir"] = str(out_dir)
+    if config_path:
+        cfg["_config_path"] = str(config_path)
+    from model_selector.callguard import set_run_log, set_spend_cap
+
+    set_run_log(out_dir)
     from model_selector.ranking import RankingRequired, require_ranking
 
+    from model_selector.firstrun import confirm_setup
+
+    from model_selector.repos import normalize_repos as _normalize_repos
+
+    confirm_setup(
+        cfg,
+        repos=_normalize_repos(repo),
+        offline=offline,
+        design=str(design_path),
+        interactive=__import__("model_selector.interactive", fromlist=["stdin_is_interactive"]).stdin_is_interactive(),
+        config_path=config_path,
+    )
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
+    from model_selector.runstate import persist_settings
+
+    persist_settings(out_dir, cfg)
     try:
         require_ranking(cfg)
     except RankingRequired:
-        import sys
-
-        if not stdin_is_interactive():
-            raise
-        from model_selector.loop import _prompt_ranking
-
-        cfg["ranking"] = _prompt_ranking()
+        raise
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
     from model_selector.gates import bind_plan
     from model_selector.planhash import hash_file, plan_hash
@@ -111,8 +129,28 @@ def plan(
         tasks=tasks,
     )
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    cfg["_out_dir"] = str(out_dir)
+    if config_path:
+        cfg["_config_path"] = str(config_path)
+    from model_selector.callguard import set_run_log, set_spend_cap
+
+    set_run_log(out_dir)
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
     if runtime_cases:
         prepare_tasks(tasks, runtime_cases, cfg, repo=Path(design_path).parent)
+    from model_selector.repos import normalize_repos
+
+    repos = normalize_repos(repo)
+    tasks = _maybe_reason_plan(
+        tasks if isinstance(tasks, list) else [],
+        design_path=design_path,
+        repos=repos,
+        cfg=cfg,
+        offline=offline,
+        out_dir=out_dir,
+        reason_flow=reason_flow,
+    )
     if not tasks:
         headings = _heading_titles(design_path)
         if headings and not confirm_steps:
@@ -122,12 +160,15 @@ def plan(
                 print(f"- {title}")
             return {"status": "awaiting_step_confirmation", "headings": headings}
         raise SystemExit(f"No tasks inferred from {design_path}")
-    if repo:
-        attach_sites_to_tasks(tasks, Path(repo), load_mapping(mapping_path) if mapping_path else None)
+    if len(repos) == 1:
+        attach_sites_to_tasks(tasks, repos[0], load_mapping(mapping_path) if mapping_path else None)
+    elif repos:
+        for item in repos:
+            attach_sites_to_tasks(tasks, item, load_mapping(mapping_path) if mapping_path else None)
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
-    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path)
+    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path, cfg=cfg)
     tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
     if suggest_only:
         return {
@@ -160,18 +201,13 @@ def plan(
 
         cases.extend([c for c in imported if steps_match(c.task_id, task.id) or c.task_id in {task.id, ""}])
         n_synth = synthetic_count(cfg)
-        if not offline and n_synth > 0:
-            from model_selector.gates import finish_dry_run, require
-
-            require("send", {"providers": [cfg.get("generator_model")], "samples": len(cases), "purpose": "synthetic generation"})
-            finish_dry_run()
         generator = None
         if cfg.get("generator_model"):
             generator = Candidate(
                 id="generator",
                 tier="small",
                 model=str(cfg.get("generator_model")),
-                provider=str(cfg.get("provider") or "litellm"),
+                provider=str(cfg.get("provider") or ""),
                 family=str(cfg.get("generator_family") or "unknown"),
             )
         synth = generate_synthetic(
@@ -216,6 +252,7 @@ def plan(
         for case in approved:
             cases_by_task.setdefault(case.task_id, []).append(case)
 
+    _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
@@ -247,7 +284,7 @@ def plan(
 
 
 def audit(
-    repo: Path,
+    repo: Path | list[Path],
     *,
     out_dir: Path,
     config_path: Path | None = None,
@@ -273,8 +310,15 @@ def audit(
     per_step_targets: bool = False,
     per_run_cost_limit: float | None = None,
     resume: bool = False,
+    reason_flow: bool | None = None,
+    design_path: Path | None = None,
 ) -> dict[str, Any]:
-    repo = Path(repo).expanduser().resolve()
+    from model_selector.repos import normalize_repos, primary_repo
+
+    repos = normalize_repos(repo)
+    repo = primary_repo(repos)
+    if repo is None:
+        raise RuntimeError("audit needs at least one repo")
     out_dir = Path(out_dir).expanduser().resolve()
     if config_path:
         cfg_path = Path(config_path).expanduser().resolve()
@@ -292,18 +336,35 @@ def audit(
         per_step_targets=per_step_targets,
         resume=resume,
     )
+    cfg["_out_dir"] = str(out_dir)
+    if cfg_path:
+        cfg["_config_path"] = str(cfg_path)
+    from model_selector.callguard import set_run_log, set_spend_cap
+
+    set_run_log(out_dir)
+    repos = normalize_repos(repos, cfg=cfg)
+    repo = primary_repo(repos) or repo
     from model_selector.ranking import RankingRequired, require_ranking
 
+    from model_selector.firstrun import confirm_setup
+
+    confirm_setup(
+        cfg,
+        repos=[Path(item) for item in repos],
+        offline=offline,
+        design=str(design_path) if design_path else None,
+        interactive=__import__("model_selector.interactive", fromlist=["stdin_is_interactive"]).stdin_is_interactive(),
+        config_path=cfg_path,
+    )
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
+    from model_selector.runstate import persist_settings
+
+    persist_settings(out_dir, cfg)
     try:
         require_ranking(cfg)
     except RankingRequired:
-        import sys
-
-        if not stdin_is_interactive():
-            raise
-        from model_selector.loop import _prompt_ranking
-
-        cfg["ranking"] = _prompt_ranking()
+        raise
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
     from model_selector.gates import bind_plan
     from model_selector.planhash import hash_file, hash_tree, plan_hash
@@ -312,7 +373,8 @@ def audit(
         plan_hash(
             {
                 "cmd": "audit",
-                "repo": str(Path(repo).resolve()),
+                "repo": str(Path(repo).resolve()) if len(repos) == 1 else None,
+                "repos": [str(path) for path in repos] if len(repos) > 1 else None,
                 "config": hash_file(cfg_path if cfg_path and Path(cfg_path).exists() else None),
                 "logs": [hash_file(p) for p in (logs or [])],
                 "evals": hash_tree(evals_dir),
@@ -326,7 +388,9 @@ def audit(
 
     if not example_has_runtime(Path(repo)):
         _write_draft_pipeline(Path(repo))
-    sites = scan_repo(repo)
+    from model_selector.scanners.scan import scan_repos
+
+    sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
     from model_selector.scanners.wrappers import declared_wrappers, manual_call_sites, scan_wrappers
 
     if declared_wrappers(cfg):
@@ -336,11 +400,40 @@ def audit(
             "No model call sites found. Declare wrappers or call_sites in model-selector.yaml.",
             file=__import__("sys").stderr,
         )
-    tasks = _tasks_from_sites(sites)
+    from model_selector.reasoned_flow import approve_flow, draft_flow, reasoned_flow_enabled, tasks_from_flow
+    from model_selector.gates import ApprovalRequired
+
+    if not reasoned_flow_enabled(cfg, len(repos), reason_flow):
+        from model_selector.reasoned_flow import YAML_ONLY
+
+        raise RuntimeError(YAML_ONLY)
+    if offline:
+        print(
+            "Offline test output. This is not a real plan. The static call-site list was used. No code was sent.",
+            file=__import__("sys").stderr,
+        )
+        tasks = _tasks_from_sites(sites)
+    else:
+        from model_selector.reasoner import ensure_reasoning_model
+
+        ensure_reasoning_model(cfg, offline=False, config_path=cfg_path)
+        try:
+            design_text = None
+            if design_path:
+                from model_selector.design import read_design
+
+                design_text = read_design(Path(design_path))
+            draft_flow(sites, repos, cfg=cfg, offline=False, design_text=design_text, out_dir=out_dir)
+            flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir))
+        except ApprovalRequired as exc:
+            if "flow-send" in str(exc) or "flow" in str(exc):
+                raise RuntimeError("The code send or flow approval was declined. No plan was written.") from exc
+            raise
+        tasks = _tasks_from_flow_steps(flow, sites)
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
-    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path)
+    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path, cfg=cfg)
     tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
     if suggest_only:
         from model_selector.privacy import safe_write_text
@@ -483,6 +576,14 @@ def audit(
         tasks=tasks,
     )
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    cfg["_out_dir"] = str(out_dir)
+    if cfg_path:
+        cfg["_config_path"] = str(cfg_path)
+    from model_selector.callguard import set_run_log, set_spend_cap
+
+    set_run_log(out_dir)
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(repo))
     out_dir.mkdir(parents=True, exist_ok=True)
     from model_selector.privacy import safe_write_text
@@ -498,7 +599,8 @@ def audit(
         return {"status": "awaiting_sample_approval", "samples": str(review_path), "call_sites": len(sites)}
 
     if not test_plan_path:
-        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None)
+        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
+    _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
@@ -536,13 +638,17 @@ def suggest(
     *,
     out_dir: Path,
     design_path: Path | None = None,
-    repo: Path | None = None,
+    repo: Path | list[Path] | None = None,
     offline: bool = False,
 ) -> dict[str, Any]:
+    from model_selector.repos import normalize_repos
+    from model_selector.scanners.scan import scan_repos
+
+    repos = normalize_repos(repo)
     if design_path:
         tasks = parse_design_file(design_path)
-    elif repo:
-        tasks = _tasks_from_sites(scan_repo(repo))
+    elif repos:
+        tasks = _tasks_from_sites(scan_repos(repos) if len(repos) > 1 else scan_repo(repos[0]))
     else:
         raise SystemExit("suggest needs a design doc or --repo")
     if not tasks and design_path:
@@ -555,7 +661,13 @@ def suggest(
             return {"status": "awaiting_step_confirmation", "headings": headings}
         raise SystemExit("No tasks found. Add explicit model-call sections, or confirm the headings.")
     out_dir.mkdir(parents=True, exist_ok=True)
-    plan_doc = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None)
+    cfg: dict[str, Any] = {"_out_dir": str(out_dir)}
+    if not offline:
+        from model_selector.config import load_config
+
+        cfg = load_config(None, offline=False)
+        cfg["_out_dir"] = str(out_dir)
+    plan_doc = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
     return {"status": "suggested", "test_plan": plan_doc["_paths"], "tasks": [t.id for t in tasks]}
 
 
@@ -606,7 +718,7 @@ def apply(
     decisions_path: Path,
     *,
     out_dir: Path,
-    repo: Path | None = None,
+    repo: Path | list[Path] | None = None,
     adapters: list[str] | None = None,
     open_pr: bool = False,
     mapping_path: Path | None = None,
@@ -618,9 +730,21 @@ def apply(
 
     decisions_path = Path(decisions_path).expanduser().resolve()
     out_dir = Path(out_dir).expanduser().resolve()
-    if repo:
-        repo = Path(repo).expanduser().resolve()
-    bind_plan(plan_hash({"cmd": "apply", "decisions": hash_file(decisions_path), "repo": str(repo) if repo else None, "open_pr": open_pr}))
+    from model_selector.repos import normalize_repos, primary_repo
+
+    repos = normalize_repos(repo)
+    repo = primary_repo(repos)
+    bind_plan(
+        plan_hash(
+            {
+                "cmd": "apply",
+                "decisions": hash_file(decisions_path),
+                "repo": str(repo) if repo and len(repos) == 1 else None,
+                "repos": [str(path) for path in repos] if len(repos) > 1 else None,
+                "open_pr": open_pr,
+            }
+        )
+    )
     doc = read_decisions(decisions_path)
     mapping = load_mapping(mapping_path) if mapping_path else None
     if mapping:
@@ -629,8 +753,11 @@ def apply(
             matched_key = next((key for key in mapping if steps_match(key, task_id)), None)
             if matched_key and matched_key != task_id:
                 mapping[task_id] = mapping[matched_key]
-    if repo:
+    if len(repos) == 1 and repo:
         doc = attach_call_sites(doc, Path(repo), mapping)
+    elif len(repos) > 1:
+        doc = _attach_call_sites_many(doc, repos, mapping)
+    _warn_unmatched_steps(doc, repos)
     preview = apply_adapters(doc, out_dir, names=adapters or ["code"], repo=repo)
     diff_path = Path(preview.get("code") or out_dir / "model-selector.patch")
     diff_lines = 0
@@ -653,9 +780,25 @@ def apply(
     )
     finish_dry_run()
     written = apply_adapters(doc, out_dir, names=adapters, repo=repo)
+    if len(repos) > 1:
+        written["repos"] = {}
+        for item in repos:
+            repo_doc = _decisions_for_repo(doc, item)
+            repo_out = Path(out_dir) / "repos" / item.name
+            written["repos"][str(item)] = apply_adapters(repo_doc, repo_out, names=adapters or ["code"], repo=item)
     if open_pr:
-        require("pr", {"repo": str(repo) if repo else None, "merge": False})
-        written["pull_request"] = _open_review_pr(repo, out_dir, written)
+        require("pr", {"repo": str(repo) if repo else None, "repos": [str(path) for path in repos], "merge": False})
+        if len(repos) <= 1:
+            written["pull_request"] = _open_review_pr(repo, out_dir, written)
+        else:
+            opened = []
+            for item in repos:
+                repo_written = (written.get("repos") or {}).get(str(item)) or {}
+                patch = Path(repo_written.get("code") or "")
+                if not patch.exists() or "--- a/" not in patch.read_text(encoding="utf-8"):
+                    continue
+                opened.append(_open_review_pr(item, Path(out_dir) / "repos" / item.name, repo_written))
+            written["pull_request"] = "\n".join(opened)
         written["merged"] = False
     return written
 
@@ -733,6 +876,10 @@ def _open_review_pr(repo: Path | None, out_dir: Path, written: dict[str, str]) -
                     touched.append(rel)
         applied = run_git(["apply", "--", str(patch.resolve())], cwd=repo, check=False)
         if applied.returncode != 0:
+            rewritten = _patch_for_worktree(patch, repo)
+            if rewritten != patch:
+                applied = run_git(["apply", "--", str(rewritten.resolve())], cwd=repo, check=False)
+        if applied.returncode != 0:
             detail = (applied.stderr or applied.stdout or "git apply failed").strip()
             raise RuntimeError(
                 f"The review patch did not apply on {branch}. {detail} "
@@ -803,7 +950,18 @@ def watch(
         )
     )
     previous = read_decisions(decisions_path) if decisions_path.exists() else {"tasks": []}
-    require("watch", {"evals": str(evals_dir), "offline": offline, "action": "discover models and re-run evals"})
+    require(
+        "watch",
+        {
+            "evals": str(evals_dir),
+            "offline": offline,
+            "action": "discover models and re-run evals",
+            "purpose": "watch rerun",
+            "model": "configured candidates",
+            "gateway": "configured providers",
+            "estimated_cost_usd": budget,
+        },
+    )
     finish_dry_run()
     discovered = _discover_for_watch(evals_dir, out_dir, offline=offline)
     result = rerun(
@@ -866,6 +1024,85 @@ def _better_changes(previous: dict[str, Any], current: dict[str, Any]) -> list[d
     return changes
 
 
+def _patch_for_worktree(patch: Path, repo: Path) -> Path:
+    """Rewrite patch newlines to match the files git checked out in the worktree."""
+    text = patch.read_bytes().decode("utf-8")
+    wants_crlf = False
+    for line in text.splitlines():
+        if line.startswith("+++ b/"):
+            target = repo / line[6:]
+            if target.exists() and b"\r\n" in target.read_bytes():
+                wants_crlf = True
+                break
+    normalized = text.replace("\r\n", "\n")
+    payload = normalized.replace("\n", "\r\n") if wants_crlf else normalized
+    if payload.encode("utf-8") == patch.read_bytes():
+        return patch
+    rewritten = patch.with_name(patch.stem + ".worktree.patch")
+    rewritten.write_bytes(payload.encode("utf-8"))
+    return rewritten
+
+
+def _attach_call_sites_many(doc: dict[str, Any], repos: list[Path], mapping: dict[str, Any] | None) -> dict[str, Any]:
+    from model_selector.mapping import _sites_for_task
+    from model_selector.scanners.scan import scan_repos
+
+    merged = dict(doc)
+    tasks = [dict(task) for task in doc.get("tasks") or []]
+    sites = [site.to_dict() for site in scan_repos(repos)]
+    mapping = mapping or {}
+    used: set[tuple[str, int, str]] = set()
+    for task in tasks:
+        matched = []
+        for site in _sites_for_task(str(task.get("task_id") or ""), sites, mapping, set()):
+            key = (str(site.get("file")), int(site.get("line") or 0), str(site.get("repo") or ""))
+            if key in used:
+                continue
+            used.add(key)
+            matched.append(site)
+        evidence = dict(task.get("evidence") or {})
+        evidence["call_sites"] = matched
+        task["evidence"] = evidence
+        task["call_sites"] = matched
+    merged["tasks"] = tasks
+    return merged
+
+
+def _decisions_for_repo(doc: dict[str, Any], repo: Path) -> dict[str, Any]:
+    label = str(Path(repo).resolve())
+    tasks = []
+    for task in doc.get("tasks") or []:
+        sites = [
+            site
+            for site in (task.get("call_sites") or (task.get("evidence") or {}).get("call_sites") or [])
+            if str(site.get("repo") or "") in {"", label}
+        ]
+        if not sites:
+            continue
+        copy = dict(task)
+        copy["call_sites"] = sites
+        evidence = dict(copy.get("evidence") or {})
+        evidence["call_sites"] = sites
+        copy["evidence"] = evidence
+        tasks.append(copy)
+    return {"tasks": tasks}
+
+
+def _warn_unmatched_steps(doc: dict[str, Any], repos: list[Path]) -> None:
+    if not repos:
+        return
+    missing = []
+    for task in doc.get("tasks") or []:
+        sites = task.get("call_sites") or (task.get("evidence") or {}).get("call_sites") or []
+        if not sites:
+            missing.append(str(task.get("task_id") or ""))
+    if missing:
+        print(
+            "Warning: these steps matched no call site in the given repos: " + ", ".join(missing),
+            file=__import__("sys").stderr,
+        )
+
+
 def _tasks_from_sites(sites) -> list[TaskSpec]:
     grouped: dict[str, TaskSpec] = {}
     for site in sites:
@@ -916,7 +1153,11 @@ def _discover_for_watch(evals_dir: Path, out_dir: Path, *, offline: bool) -> lis
     if offline:
         return []
     tasks, _cases = load_eval_files(evals_dir)
-    live = discover_models()
+    from model_selector.callguard import call_purpose
+    from model_selector.gates import require
+
+    with call_purpose("catalog lookup"):
+        live = discover_models()
     snap = snapshot_path(out_dir)
     known = load_snapshot(snap)
     added = new_candidates(live, tasks, known=known)
@@ -926,20 +1167,387 @@ def _discover_for_watch(evals_dir: Path, out_dir: Path, *, offline: bool) -> lis
     return added
 
 
+def _saved_flow_ids(out_dir: Path) -> list[str] | None:
+    path = Path(out_dir) / "saved-flow-ids.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    return [str(item) for item in data] if isinstance(data, list) else None
+
+
+def _approve_run_plan(
+    cfg: dict[str, Any],
+    *,
+    offline: bool,
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any] | None = None,
+    cases_by_task: dict[str, list] | None = None,
+) -> None:
+    """Show one run-plan screen covering candidates, synthetic samples, and the spend cap."""
+    from model_selector.gates import require
+    from model_selector.reasoner import reasoning_summary
+
+    screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+    print(screen, file=__import__("sys").stderr)
+    budget = cfg.get("budget_usd")
+    if not offline and budget is not None and total > float(budget) + 1e-12:
+        raise RuntimeError(
+            f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
+            "No model calls were made. Lower the candidate list or raise the budget, then run again."
+        )
+    summary = {
+        "tasks": [task.id for task in tasks],
+        "offline": offline,
+        "budget_usd": budget,
+        "spend_cap": budget,
+        "estimated_cost_usd": total,
+        "synthetic_generation": "included in this approval",
+        **reasoning_summary(cfg if not offline else {**cfg, "reasoning_model": "offline-mock", "reasoning_provider": "mock"}),
+    }
+    if offline:
+        summary["reasoning_model_source"] = "offline"
+        summary["reasoning_provider_source"] = "offline"
+        summary["notice"] = "Offline test output. This is not a real plan."
+        return
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if stdin_is_interactive():
+        while True:
+            answer = ask("Approve run plan? [y/N] or add/remove <step> <model> via <gateway>: ", optional=True).strip()
+            if answer.lower() in {"y", "yes"}:
+                break
+            if answer.lower().startswith(("add ", "remove ")):
+                _edit_candidates(test_plan or {}, answer)
+                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                print(screen, file=__import__("sys").stderr)
+                if budget is not None and total > float(budget) + 1e-12:
+                    raise RuntimeError(
+                        f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
+                        "No model calls were made. Lower the candidate list or raise the budget, then run again."
+                    )
+                continue
+            raise RuntimeError("The run plan was not approved. No model calls were made.")
+        from model_selector.gates import current
+
+        current().flags.add("plan")
+        from model_selector.callguard import record_approval
+
+        record_approval("plan", summary)
+    else:
+        require("plan", summary)
+    from model_selector.callguard import record_approval
+    from model_selector.gates import current
+
+    current().flags.update({"send", "spend", "judge"})
+    record_approval("send", summary)
+    record_approval("spend", summary)
+    record_approval("judge", summary)
+
+
+def _run_plan_screen(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+) -> tuple[str, float]:
+    lines = ["Run plan"]
+    total = 0.0
+    unknown = False
+    by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
+    repeats = int(cfg.get("repeats") or 1)
+    for task in tasks:
+        row = by_id.get(task.id) or {}
+        lines.append(f"Step {task.id}")
+        step_cost = 0.0
+        cases = cases_by_task.get(task.id) or task.examples or []
+        n_cases = max(1, len(cases))
+        suggestions = row.get("suggestions") or []
+        for suggestion in suggestions:
+            cand = suggestion.get("candidate") or {}
+            model = str(cand.get("model") or suggestion.get("model") or "")
+            provider = str(cand.get("provider") or suggestion.get("provider") or "")
+            unit, note = _unit_cost(model, provider, cand, suggestion)
+            cost = unit * n_cases * repeats
+            step_cost += cost
+            unknown = unknown or bool(note)
+            lines.append(f"  - {model} via {provider}: {_cost_text(cost, note)}")
+        synth_cost, synth_note, synth_line = _synthetic_cost(cfg, task, cases)
+        step_cost += synth_cost
+        unknown = unknown or bool(synth_note)
+        lines.append(f"  {synth_line}")
+        if task.grader == "llm_judge":
+            judge_cost, judge_note, judge_line = _judge_cost(cfg, task, n_cases, len(suggestions), repeats)
+            step_cost += judge_cost
+            unknown = unknown or bool(judge_note)
+            lines.append(f"  {judge_line}")
+        for dropped in row.get("dropped") or []:
+            lines.append(f"  - dropped {dropped.get('model')} via {dropped.get('provider')}: {dropped.get('reason')}")
+        for sample in cases[:2]:
+            text = sample.input if hasattr(sample, "input") else sample.get("input")
+            lines.append(f"  sample: {text}")
+        lines.append(f"  step estimate: ${step_cost:.4f}")
+        total += step_cost
+    budget = cfg.get("budget_usd")
+    flag = " Includes conservative counts for unknown prices." if unknown else ""
+    lines.append(f"Total estimate ${total:.4f} vs budget ${float(budget or 0):.4f}.{flag}")
+    return "\n".join(lines), total
+
+
+def _cost_text(cost: float, note: str) -> str:
+    if note:
+        return f"price unknown; counted as ${cost:.4f} ({note})"
+    return f"estimated ${cost:.4f}"
+
+
+def _unit_cost(model: str, provider: str, cand: dict[str, Any], suggestion: dict[str, Any]) -> tuple[float, str]:
+    from model_selector.models import Candidate
+    from model_selector.pricing import PRICE_TABLE, conservative_estimate
+
+    raw = cand.get("cost_per_request")
+    if raw is None:
+        raw = cand.get("prior_cost_per_request")
+    if raw is None:
+        raw = suggestion.get("cost_per_request")
+    if raw is None:
+        raw = suggestion.get("prior_cost_per_request")
+    if raw is not None:
+        return float(raw), ""
+    if cand.get("input_cost_per_mtok") is not None and cand.get("output_cost_per_mtok") is not None:
+        built = Candidate(
+            id=model or "candidate",
+            tier=str(cand.get("tier") or cand.get("class") or "small"),
+            model=model,
+            provider=provider,
+            input_cost_per_mtok=float(cand["input_cost_per_mtok"]),
+            output_cost_per_mtok=float(cand["output_cost_per_mtok"]),
+        )
+        return conservative_estimate(built), ""
+    if model in PRICE_TABLE or model.startswith("mock-") or provider in {"mock", "code"}:
+        built = Candidate(id=model or "candidate", tier=str(cand.get("tier") or "small"), model=model or "mock-small", provider=provider or "mock")
+        return conservative_estimate(built), ""
+    built = Candidate(
+        id=model or "candidate",
+        tier=str(cand.get("tier") or cand.get("class") or suggestion.get("class") or "frontier"),
+        model=model or "unknown",
+        provider=provider or "unknown",
+    )
+    unit = conservative_estimate(built, 400, 80)
+    return unit, "conservative tier floor for 400 input tokens and 80 output tokens"
+
+
+def _synthetic_cost(cfg: dict[str, Any], task: TaskSpec, cases: list) -> tuple[float, str, str]:
+    synthetic = [case for case in cases if getattr(case, "source", "") == "synthetic"]
+    generator = str(cfg.get("generator_model") or "")
+    provider = str(cfg.get("generator_provider") or cfg.get("provider") or "")
+    if not synthetic:
+        return 0.0, "", "synthetic generation: none on this step, $0.0000"
+    if not generator:
+        return 0.0, "", f"synthetic generation: {len(synthetic)} local template cases, $0.0000"
+    unit, note = _unit_cost(generator, provider, {}, {})
+    cost = unit * len(synthetic)
+    label = f"synthetic generation: {generator} via {provider or 'unset'}, {len(synthetic)} cases, {_cost_text(cost, note)}"
+    return cost, note, label
+
+
+def _judge_cost(cfg: dict[str, Any], task: TaskSpec, n_cases: int, n_candidates: int, repeats: int) -> tuple[float, str, str]:
+    model = str(cfg.get("judge_model") or "")
+    provider = str(cfg.get("judge_provider") or cfg.get("provider") or "")
+    calls = n_cases * max(1, n_candidates) * max(1, repeats)
+    if not model:
+        unit, note = _unit_cost("unknown-judge", provider, {"tier": "frontier"}, {})
+        cost = unit * calls
+        return cost, note, f"judge: model not set, {calls} calls, {_cost_text(cost, note)}"
+    unit, note = _unit_cost(model, provider, {}, {})
+    cost = unit * calls
+    return cost, note, f"judge: {model} via {provider or 'unset'}, {calls} calls, {_cost_text(cost, note)}"
+
+
+def _edit_candidates(test_plan: dict[str, Any], edit: str) -> None:
+    """Apply one add or remove line: remove step model, or add step model via gateway."""
+    parts = edit.split()
+    if len(parts) < 3 or parts[0] not in {"add", "remove"}:
+        raise RuntimeError("Use: remove <step> <model>   or   add <step> <model> via <gateway>")
+    action, step, model = parts[0], parts[1], parts[2]
+    for row in test_plan.get("tasks") or []:
+        if row.get("task_id") != step:
+            continue
+        suggestions = list(row.get("suggestions") or [])
+        if action == "remove":
+            row["suggestions"] = [
+                item for item in suggestions if (item.get("candidate") or {}).get("model") != model and item.get("model") != model
+            ]
+            return
+        gateway = parts[4] if len(parts) >= 5 and parts[3] == "via" else ""
+        if not gateway:
+            raise RuntimeError("Adding a candidate needs: add <step> <model> via <gateway>")
+        suggestions.append({"model": model, "provider": gateway, "candidate": {"model": model, "provider": gateway}, "why": "Added on the run plan."})
+        row["suggestions"] = suggestions
+        return
+    raise RuntimeError(f"No step named {step} is on the run plan.")
+
+
 def _prepare_test_plan(
     tasks: list[TaskSpec],
     out_dir: Path,
     *,
     offline: bool,
     test_plan_path: Path | None,
+    cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if test_plan_path:
         plan_doc = load_test_plan(test_plan_path)
+    elif offline:
+        plan_doc = suggest_for_tasks(tasks, offline=True, live=False)
+        plan_doc["offline_test_output"] = True
+        plan_doc["notice"] = "Offline test output. This is not a real plan."
+        print("Offline test output. This is not a real plan.", file=__import__("sys").stderr)
     else:
-        plan_doc = suggest_for_tasks(tasks, offline=offline, live=not offline)
+        plan_doc = _live_candidate_plan(tasks, cfg or {})
     paths = write_test_plan(out_dir, plan_doc)
     plan_doc["_paths"] = paths
     return plan_doc
+
+
+def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, Any]:
+    """Ask the reasoning model for candidates. A live run does not use the rule list."""
+    from model_selector.live_catalog import build_live_catalog
+    from model_selector.reasoner import ensure_reasoning_model, get_reasoner
+
+    ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
+    reasoner = get_reasoner(cfg, offline=False)
+    catalog = build_live_catalog(offline=False, live=True)
+    catalog = _merge_gateway_lists(catalog)
+    catalog, catalog_dropped = _filter_catalog_to_reachable(catalog)
+    plans = []
+    for task in tasks:
+        limits = {
+            "accuracy_target": task.quality_bar,
+            "max_latency_ms": task.latency_budget_ms,
+            "task_type": task.task_type,
+        }
+        suggestions = reasoner.suggest_candidates(task, catalog, limits)
+        kept, dropped = _drop_unreachable(suggestions)
+        plans.append(
+            {
+                "task_id": task.id,
+                "task_type": task.task_type,
+                "suggestions": kept,
+                "dropped": dropped + catalog_dropped,
+            }
+        )
+    return {
+        "version": 1,
+        "source": "reasoning-model",
+        "tasks": plans,
+    }
+
+
+def _merge_gateway_lists(catalog: dict[str, Any]) -> dict[str, Any]:
+    """Add each reachable gateway's model list to the built-in catalog."""
+    from model_selector.callguard import call_purpose
+    from model_selector.firstrun import found_gateways
+    from model_selector.providers.base import get_provider
+
+    models = list(catalog.get("models") or [])
+    seen = {(str(row.get("model")), str(row.get("provider"))) for row in models}
+    for gateway in found_gateways():
+        provider_name = gateway["provider"]
+        try:
+            with call_purpose("catalog lookup"):
+                listed = get_provider(provider_name, offline=False).list_models()
+        except Exception as exc:
+            models.append({"model": "", "provider": provider_name, "dropped": True, "reason": str(exc)})
+            continue
+        for row in listed or []:
+            model = str(row.get("id") or row.get("model") or "")
+            key = (model, provider_name)
+            if not model or key in seen:
+                continue
+            seen.add(key)
+            models.append({"model": model, "provider": provider_name, "class": row.get("class") or "chat"})
+    catalog = dict(catalog)
+    catalog["models"] = [row for row in models if not row.get("dropped")]
+    catalog["unreachable"] = [row for row in models if row.get("dropped")]
+    return catalog
+
+
+def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    from model_selector.firstrun import found_gateways
+
+    reachable = {row["provider"] for row in found_gateways()} | {"mock", "code"}
+    kept = []
+    dropped = []
+    for row in catalog.get("models") or []:
+        provider = str(row.get("provider") or "")
+        if provider in reachable or str(row.get("model") or "").startswith("mock-"):
+            kept.append(row)
+        else:
+            dropped.append(
+                {
+                    "model": str(row.get("model") or ""),
+                    "provider": provider,
+                    "reason": f"no key is set for gateway {provider}",
+                }
+            )
+    filtered = dict(catalog)
+    filtered["models"] = kept
+    return filtered, dropped
+
+
+def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    from model_selector.firstrun import found_gateways
+
+    reachable = {row["provider"] for row in found_gateways()} | {"mock", "code"}
+    kept = []
+    dropped = []
+    for item in suggestions:
+        cand = item.get("candidate") or {}
+        provider = str(cand.get("provider") or item.get("provider") or "")
+        model = str(cand.get("model") or item.get("model") or "")
+        if provider in reachable or model.startswith("mock-"):
+            kept.append(item)
+        else:
+            dropped.append({"model": model, "provider": provider, "reason": f"no key is set for gateway {provider}"})
+    return kept, dropped
+
+
+def _tasks_from_flow_steps(flow: dict[str, Any], sites) -> list[TaskSpec]:
+    """Build live Audit tasks from the approved flow. Call sites are attached, not guessed."""
+    grouped: dict[str, list] = {}
+    for site in sites:
+        key = slugify(site.step or Path(site.file).stem)
+        grouped.setdefault(key, []).append(site.to_dict())
+        grouped.setdefault(site.step or Path(site.file).stem, []).append(site.to_dict())
+    tasks = []
+    for step in flow.get("steps") or []:
+        step_id = str(step.get("id") or "")
+        if not step_id:
+            continue
+        members = [str(item) for item in (step.get("from_steps") or [step_id])]
+        call_sites = []
+        for member in members:
+            call_sites.extend(grouped.get(member) or grouped.get(slugify(member)) or [])
+        task_type = str(step.get("task_type") or "")
+        if not task_type:
+            raise RuntimeError(
+                f"The reasoning model did not name a task type for step {step_id}. No plan was written."
+            )
+        tasks.append(
+            TaskSpec(
+                id=step_id,
+                name=step_id,
+                task_type=task_type,
+                description=str(step.get("purpose") or ""),
+                grader=suggested_grader(task_type),
+                call_sites=call_sites,
+            )
+        )
+    if not tasks:
+        raise RuntimeError("The reasoning model returned no steps. No plan was written.")
+    return tasks
 
 
 def _keep_planned_tasks(
@@ -966,6 +1574,104 @@ def _candidates_and_why(plan_doc: dict[str, Any]) -> tuple[dict[str, list], dict
             for s in task.get("suggestions") or []
         ]
     return by_task, why
+
+
+def _maybe_reason_plan(
+    tasks: list[TaskSpec],
+    *,
+    design_path: Path,
+    repos: list[Path],
+    cfg: dict[str, Any],
+    offline: bool,
+    out_dir: Path,
+    reason_flow: bool | None,
+) -> list[TaskSpec]:
+    """Use the reasoner for a free-form doc, an explicit request, or a doc plus repos."""
+    from model_selector.design import parse_design, read_design
+    from model_selector.gates import ApprovalRequired
+    from model_selector.reasoned_flow import approve_flow, draft_design_flow, tasks_from_flow
+    from model_selector.scanners.scan import scan_repos
+
+    text = read_design(design_path)
+    structured = bool(_yaml_tasks(text))
+    from model_selector.reasoned_flow import reasoned_flow_enabled
+
+    if not reasoned_flow_enabled(cfg, len(repos), reason_flow):
+        from model_selector.design import parse_design
+        from model_selector.reasoned_flow import YAML_ONLY
+
+        yaml_tasks = _yaml_tasks(text)
+        if not yaml_tasks:
+            raise RuntimeError(YAML_ONLY)
+        print("Reasoned flow is off. Using the YAML steps from the design doc.", file=__import__("sys").stderr)
+        return yaml_tasks
+    sites = scan_repos(repos) if repos else []
+    if offline:
+        print(
+            "Offline test output. This is not a real plan. The design doc was not sent.",
+            file=__import__("sys").stderr,
+        )
+        return tasks
+    from model_selector.reasoner import ensure_reasoning_model
+
+    ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
+    try:
+        flow = draft_design_flow(
+            text,
+            cfg=cfg,
+            offline=False,
+            out_dir=out_dir,
+            sites=sites,
+            repos=repos,
+            structured=structured,
+        )
+        if not flow:
+            raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
+        approve_flow(out_dir)
+    except ApprovalRequired as exc:
+        if "design-send" in str(exc) or "flow" in str(exc):
+            raise RuntimeError("Sending the design doc or approving the flow was declined. No plan was written.") from exc
+        raise
+    if structured:
+        # Keep YAML task ids, types, choices, and examples exactly. Flow order can still change.
+        ordered = tasks_from_flow(flow, tasks)
+        by_id = {task.id: task for task in tasks}
+        kept = []
+        for task in ordered:
+            original = by_id.get(task.id)
+            kept.append(original or task)
+        return kept or tasks
+    from model_selector.models import TaskSpec as Spec
+
+    built = []
+    for step in flow.get("steps") or []:
+        step_id = str(step.get("id") or "")
+        if not step_id:
+            continue
+        task_type = str(step.get("task_type") or "")
+        if not task_type:
+            raise RuntimeError(
+                f"The reasoning model did not name a task type for step {step_id}. No plan was written."
+            )
+        built.append(
+            Spec(
+                id=step_id,
+                name=step_id,
+                task_type=task_type,
+                description=str(step.get("purpose") or ""),
+                grader=suggested_grader(task_type),
+                examples=list(step.get("examples") or []),
+            )
+        )
+    if not built:
+        raise RuntimeError("The reasoning model returned no steps. No plan was written.")
+    return built
+
+
+def _yaml_tasks(text: str) -> list[TaskSpec]:
+    from model_selector.design import _parse_yaml_blocks
+
+    return _parse_yaml_blocks(text)
 
 
 def _tasks_from_design_input(

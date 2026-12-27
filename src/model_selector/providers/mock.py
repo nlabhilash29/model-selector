@@ -202,6 +202,9 @@ class MockProvider(Provider):
         case_input: Any,
         prompt: str,
     ) -> ModelOutput:
+        reasoned = _mock_reasoning(prompt)
+        if reasoned is not None:
+            return ModelOutput(text=json.dumps(reasoned), parsed=reasoned, cost_usd=0.0, cost_reported=True)
         gold = _gold_from_input(task, case_input)
         wrong = self._is_wrong(candidate, task, case_input)
         latency = guess_latency_ms(candidate) * (
@@ -265,6 +268,72 @@ def _choice_probs(choices: list[str], winner: str, peak: float) -> dict[str, flo
     drift = round(1.0 - sum(probs.values()), 4)
     probs[winner] = round(probs[winner] + drift, 4)
     return probs
+
+
+def _mock_reasoning(prompt: str) -> dict[str, Any] | None:
+    """Free stand-in answers for reasoning prompts. Not a real plan."""
+    text = prompt or ""
+    if text.startswith("Draft the agent flow"):
+        ids = []
+        for token in ("choose-lane", "choose_lane", "needs-review", "needs_review", "extract-parcel", "extract_parcel"):
+            if token in text and token.replace("_", "-") not in {item.replace("_", "-") for item in ids}:
+                ids.append(token.replace("_", "-"))
+        if not ids:
+            ids = ["step"]
+        steps = []
+        for index, step_id in enumerate(ids):
+            steps.append(
+                {
+                    "id": step_id,
+                    "purpose": f"Handle {step_id}.",
+                    "task_type": "pick_one" if "lane" in step_id else "yes_no" if "review" in step_id else "extraction",
+                    "from_steps": [step_id],
+                    "feeds": [ids[index + 1]] if index + 1 < len(ids) else [],
+                    "confidence": 0.7,
+                }
+            )
+        return {"steps": steps, "links": [], "mismatches": []}
+    if text.startswith("You help an engineer choose"):
+        model, provider = _catalog_pick(text)
+        return {
+            "candidates": [
+                {
+                    "model": model,
+                    "provider": provider,
+                    "why": "Offline test output. This mock candidate is only for a free test run.",
+                }
+            ]
+        }
+    if text.startswith("You analyse why"):
+        return {
+            "likely_cause": "model",
+            "explanation": "Offline test output. The mock reasoner did not call a paid model.",
+            "candidates": [
+                {
+                    "model": _catalog_pick(text)[0],
+                    "provider": _catalog_pick(text)[1],
+                    "why": "Offline test output. This mock candidate is only for a free test run.",
+                }
+            ],
+        }
+    return None
+
+
+def _catalog_pick(prompt: str) -> tuple[str, str]:
+    marker = "Catalog: "
+    if marker not in prompt:
+        return "mock-small", "mock"
+    raw = prompt.split(marker, 1)[1].strip()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return "mock-small", "mock"
+    rows = data if isinstance(data, list) else data.get("models") or data.get("catalog") or []
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, dict) and row.get("model"):
+                return str(row.get("model")), str(row.get("provider") or "mock")
+    return "mock-small", "mock"
 
 
 def _gold_from_input(task: TaskSpec, case_input: Any) -> dict[str, Any]:

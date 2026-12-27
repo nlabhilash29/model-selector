@@ -57,7 +57,7 @@ def test_eval_files_load_when_names_use_the_other_separator(tmp_path: Path):
 
 
 def test_interactive_prompt_order_and_per_step_no(monkeypatch):
-    answers = iter(["2.5", "", "n", "0.8", "2000", "0.9", "400", "0.7", "800"])
+    answers = iter(["2.5"])
     prompts = []
 
     def fake_input(prompt: str) -> str:
@@ -72,13 +72,8 @@ def test_interactive_prompt_order_and_per_step_no(monkeypatch):
     ]
     ensure_run_settings(cfg, tasks=tasks, interactive=True)
     assert prompts[0].startswith("Test budget")
-    assert prompts[1].startswith("Optional production cost limit per agent run")
-    assert prompts[2].startswith("Use the same accuracy and speed targets")
-    assert any(item.startswith("Accuracy target for classify") for item in prompts)
     assert cfg["budget_usd"] == 2.5
-    assert cfg["per_run_cost_limit_usd"] is None
-    assert cfg["targets"]["steps"]["classify"]["accuracy"] == 0.9
-    assert tasks[1].quality_bar == 0.7
+    assert cfg.get("_setup_confirmed") is not True
 
 
 def test_noninteractive_missing_budget_fails_clearly():

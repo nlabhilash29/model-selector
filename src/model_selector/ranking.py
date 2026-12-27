@@ -6,14 +6,22 @@ from typing import Any
 
 PRIORITIES = ("accuracy", "speed", "cost", "custom")
 LIMITS = ("accuracy", "cost", "latency")
-HARDNESS = ("hard", "soft")
+HARDNESS = ("must_meet", "preferred")
+_LIMIT_ALIASES = {
+    "hard": "must_meet",
+    "must_meet": "must_meet",
+    "must-meet": "must_meet",
+    "must meet": "must_meet",
+    "soft": "preferred",
+    "preferred": "preferred",
+}
 
 RANKING_HELP = """Choose how this run ranks models. Nothing is selected for you.
 - accuracy: among models that meet the hard limits, higher accuracy wins. Cost, then speed, break ties.
 - speed: among models that meet the hard limits, the faster reply wins. Accuracy, then cost, break ties.
 - cost: among models that meet the hard limits, the lower cost wins. Accuracy, then speed, break ties.
 - custom: set order, for example [accuracy, cost, speed], or weights for accuracy, cost, and speed.
-Each limit is hard or soft. A hard limit rejects a model that misses it. A soft limit still allows the model, and the report flags the miss.
+Each limit is Must meet or Preferred. Must meet: a model that misses this is ruled out. Preferred: a model that misses this can still be picked; the report flags the miss.
 Accuracy and speed targets stay the numbers you set. Cost is the optional production limit per agent run, not a per-step cap. This choice does not change those numbers.
 """
 
@@ -42,13 +50,14 @@ def normalize_ranking(raw: Any) -> dict[str, Any]:
         raise RankingRequired("ranking.priority must be accuracy, speed, cost, or custom")
     limits = raw.get("limits") or {}
     if not isinstance(limits, dict):
-        raise RankingRequired("ranking.limits must say hard or soft for accuracy, cost, and latency")
+        raise RankingRequired("ranking.limits must say Must meet or Preferred for accuracy, cost, and latency")
     normalized_limits = {}
     for name in LIMITS:
         value = str(limits.get(name) or "").strip().lower()
-        if value not in HARDNESS:
-            raise RankingRequired(f"ranking.limits.{name} must be hard or soft")
-        normalized_limits[name] = value
+        mapped = _LIMIT_ALIASES.get(value)
+        if mapped not in HARDNESS:
+            raise RankingRequired(f"ranking.limits.{name} must be Must meet or Preferred")
+        normalized_limits[name] = mapped
     order = [str(item).strip().lower() for item in (raw.get("order") or [])]
     weights = raw.get("weights") or {}
     if priority == "custom" and not order and not weights:
@@ -85,7 +94,7 @@ def eligible(row: dict[str, Any], policy: dict[str, Any], misses: list[str]) -> 
     if row.get("invalid"):
         return False
     limits = policy["limits"]
-    return all(limits.get(name) != "hard" for name in misses)
+    return all(limits.get(name) != "must_meet" for name in misses)
 
 
 def sort_key(row: dict[str, Any], policy: dict[str, Any]) -> tuple:
@@ -111,10 +120,10 @@ def sort_key(row: dict[str, Any], policy: dict[str, Any]) -> tuple:
 def flag_text(misses: list[str], policy: dict[str, Any], *, max_latency: float, max_cost: float, accuracy: float) -> str:
     bits = []
     limits = policy["limits"]
-    if "latency" in misses and limits.get("latency") == "soft":
+    if "latency" in misses and limits.get("latency") == "preferred":
         bits.append(f"slower than the {max_latency:.0f} ms limit")
-    if "cost" in misses and limits.get("cost") == "soft":
+    if "cost" in misses and limits.get("cost") == "preferred":
         bits.append("over the production cost limit per agent run")
-    if "accuracy" in misses and limits.get("accuracy") == "soft":
+    if "accuracy" in misses and limits.get("accuracy") == "preferred":
         bits.append(f"below the {accuracy:.2f} accuracy target")
     return "; ".join(bits)

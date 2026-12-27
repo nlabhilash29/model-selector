@@ -87,8 +87,13 @@ def test_daily_quota_429_is_not_retried(monkeypatch):
     monkeypatch.setattr(http_util, "_send", fake_send)
     monkeypatch.setattr(http_util, "_check_url", lambda url: None)
     monkeypatch.setattr(http_util.time if hasattr(http_util, "time") else __import__("time"), "sleep", lambda s: None)
+    from model_selector.callguard import call_purpose, record_approval
+
+    record_approval("plan", {})
+    record_approval("spend", {})
     try:
-        http_util.post_json("https://api.groq.com/openai/v1/chat/completions", {}, {})
+        with call_purpose("benchmark"):
+            http_util.post_json("https://api.groq.com/openai/v1/chat/completions", {}, {})
     except RuntimeError as exc:
         assert "daily quota exhausted" in str(exc)
     else:
@@ -102,15 +107,20 @@ def test_transient_429_is_retried_with_backoff(monkeypatch):
 
     def fake_send(method, url, headers, timeout, json_body=None, params=None):
         calls.append(url)
-        if len(calls) < 3:
+        if len(calls) < 2:
             return _Resp(429, '{"error":"slow down"}', {"retry-after": "2"})
         return _Resp(200, "{}")
 
     monkeypatch.setattr(http_util, "_send", fake_send)
     monkeypatch.setattr(http_util, "_check_url", lambda url: None)
     monkeypatch.setattr(__import__("time"), "sleep", lambda s: sleeps.append(s))
-    assert http_util.post_json("https://openrouter.ai/api/v1/chat/completions", {}, {}) == {"ok": True}
-    assert len(calls) == 3
+    from model_selector.callguard import call_purpose, record_approval
+
+    record_approval("plan", {})
+    record_approval("spend", {})
+    with call_purpose("benchmark"):
+        assert http_util.post_json("https://openrouter.ai/api/v1/chat/completions", {}, {}) == {"ok": True}
+    assert len(calls) == 2
     assert any(s >= 2 for s in sleeps)
 
 

@@ -252,7 +252,7 @@ def _from_model(
         "class": model.get("class"),
         "tier": model.get("class"),
         "model": model.get("model"),
-        "provider": model.get("provider") or "litellm",
+        "provider": model.get("provider") or "",
         "family": model.get("family") or "unknown",
         "supports_decisions": bool(model.get("supports_decisions")),
         "decision_adapter": model.get("decision_adapter"),
@@ -400,13 +400,13 @@ def _keep_configured_providers(catalog: dict[str, Any]) -> dict[str, Any]:
     litellm = bool(os.environ.get("LITELLM_BASE_URL"))
     kept = []
     for model in catalog.get("models") or []:
-        provider = model.get("provider") or "litellm"
+        provider = model.get("provider") or ""
         if provider in {"code", "mock"}:
             kept.append(model)
             continue
         if provider == "groq" and not os.environ.get("GROQ_API_KEY"):
             continue
-        if provider == "anthropic" and not (os.environ.get("ANTHROPIC_API_KEY") or openrouter or litellm):
+        if provider == "anthropic" and not os.environ.get("ANTHROPIC_API_KEY"):
             continue
         if provider in {"openrouter", "openrouter-decisions"} and not openrouter:
             continue
@@ -434,11 +434,7 @@ def _keep_configured_providers(catalog: dict[str, Any]) -> dict[str, Any]:
             kept.append(model)
             continue
         if provider == "litellm":
-            if litellm or openrouter or os.environ.get("OPENAI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY"):
-                # Route chat models through OpenRouter when that is the only key.
-                if openrouter and not litellm:
-                    model = dict(model)
-                    model["provider"] = "openrouter"
+            if litellm:
                 kept.append(model)
             continue
         kept.append(model)
