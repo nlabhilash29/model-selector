@@ -68,20 +68,29 @@ def plan(
     from model_selector.callguard import set_run_log, set_spend_cap
 
     set_run_log(out_dir)
-    if cfg.get("budget_usd") is not None:
-        set_spend_cap(float(cfg["budget_usd"]))
     from model_selector.ranking import RankingRequired, require_ranking
 
+    from model_selector.firstrun import confirm_setup
+
+    from model_selector.repos import normalize_repos as _normalize_repos
+
+    confirm_setup(
+        cfg,
+        repos=_normalize_repos(repo),
+        offline=offline,
+        design=str(design_path),
+        interactive=__import__("model_selector.interactive", fromlist=["stdin_is_interactive"]).stdin_is_interactive(),
+        config_path=config_path,
+    )
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
+    from model_selector.runstate import persist_settings
+
+    persist_settings(out_dir, cfg)
     try:
         require_ranking(cfg)
     except RankingRequired:
-        import sys
-
-        if not stdin_is_interactive():
-            raise
-        from model_selector.loop import _prompt_ranking
-
-        cfg["ranking"] = _prompt_ranking()
+        raise
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
     from model_selector.gates import bind_plan
     from model_selector.planhash import hash_file, plan_hash
@@ -307,6 +316,7 @@ def audit(
     per_run_cost_limit: float | None = None,
     resume: bool = False,
     reason_flow: bool | None = None,
+    design_path: Path | None = None,
 ) -> dict[str, Any]:
     from model_selector.repos import normalize_repos, primary_repo
 
@@ -337,22 +347,29 @@ def audit(
     from model_selector.callguard import set_run_log, set_spend_cap
 
     set_run_log(out_dir)
-    if cfg.get("budget_usd") is not None:
-        set_spend_cap(float(cfg["budget_usd"]))
     repos = normalize_repos(repos, cfg=cfg)
     repo = primary_repo(repos) or repo
     from model_selector.ranking import RankingRequired, require_ranking
 
+    from model_selector.firstrun import confirm_setup
+
+    confirm_setup(
+        cfg,
+        repos=[Path(item) for item in repos],
+        offline=offline,
+        design=str(design_path) if design_path else None,
+        interactive=__import__("model_selector.interactive", fromlist=["stdin_is_interactive"]).stdin_is_interactive(),
+        config_path=cfg_path,
+    )
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
+    from model_selector.runstate import persist_settings
+
+    persist_settings(out_dir, cfg)
     try:
         require_ranking(cfg)
     except RankingRequired:
-        import sys
-
-        if not stdin_is_interactive():
-            raise
-        from model_selector.loop import _prompt_ranking
-
-        cfg["ranking"] = _prompt_ranking()
+        raise
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
     from model_selector.gates import bind_plan
     from model_selector.planhash import hash_file, hash_tree, plan_hash
@@ -406,8 +423,13 @@ def audit(
 
         ensure_reasoning_model(cfg, offline=False, config_path=cfg_path)
         try:
-            draft_flow(sites, repos, cfg=cfg, offline=False, out_dir=out_dir)
-            flow = approve_flow(out_dir)
+            design_text = None
+            if design_path:
+                from model_selector.design import read_design
+
+                design_text = read_design(Path(design_path))
+            draft_flow(sites, repos, cfg=cfg, offline=False, design_text=design_text, out_dir=out_dir)
+            flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir))
         except ApprovalRequired as exc:
             if "flow-send" in str(exc) or "flow" in str(exc):
                 raise RuntimeError("The code send or flow approval was declined. No plan was written.") from exc
@@ -1150,6 +1172,17 @@ def _discover_for_watch(evals_dir: Path, out_dir: Path, *, offline: bool) -> lis
     return added
 
 
+def _saved_flow_ids(out_dir: Path) -> list[str] | None:
+    path = Path(out_dir) / "saved-flow-ids.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    return [str(item) for item in data] if isinstance(data, list) else None
+
+
 def _approve_run_plan(cfg: dict[str, Any], *, offline: bool, tasks: list[TaskSpec]) -> None:
     """Show the run plan, including the reasoning model, and wait for approval."""
     from model_selector.gates import require
@@ -1158,6 +1191,9 @@ def _approve_run_plan(cfg: dict[str, Any], *, offline: bool, tasks: list[TaskSpe
     summary = {
         "tasks": [task.id for task in tasks],
         "offline": offline,
+        "budget_usd": cfg.get("budget_usd"),
+        "spend_cap": cfg.get("budget_usd"),
+        "synthetic_generation": "included in this approval",
         **reasoning_summary(cfg if not offline else {**cfg, "reasoning_model": "offline-mock", "reasoning_provider": "mock"}),
     }
     if offline:
@@ -1167,6 +1203,11 @@ def _approve_run_plan(cfg: dict[str, Any], *, offline: bool, tasks: list[TaskSpe
     print("Run plan:", json.dumps(summary, sort_keys=True), file=__import__("sys").stderr)
     if not offline:
         require("plan", summary)
+        from model_selector.callguard import record_approval
+
+        record_approval("send", summary)
+        record_approval("spend", summary)
+        record_approval("judge", summary)
 
 
 def _prepare_test_plan(

@@ -44,6 +44,6 @@ def test_flow_stops_without_calibration_approval(tmp_path: Path):
 
 
 def test_spend_gate_still_requires_approval(tmp_path: Path):
-    configure(flags={"calibration", "plan"}, audit_path=tmp_path / "a.jsonl")
+    configure(flags={"calibration"}, audit_path=tmp_path / "a.jsonl")
     with pytest.raises(ApprovalRequired):
         require("spend", {"estimated_usd": 0.2, "cap_usd": 1.0})

@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     p_audit = sub.add_parser("audit", help="Scan a repo, run candidates, write a report and patch")
     p_audit.add_argument("repo", type=Path, nargs="?", help="Repo to scan")
     p_audit.add_argument("--repo", dest="repos", type=Path, action="append", default=[], help="Additional repo. Repeat for several repos.")
+    p_audit.add_argument("--design", type=Path, help="Optional design doc. Extra context even when code is given.")
     p_audit.add_argument("--reason-flow", action="store_true", help="Draft an ordered flow from the scanned code")
     p_audit.add_argument("--no-reasoned-flow", action="store_true", help="Use only explicit YAML steps. Audit stops if none were written.")
     _common(p_audit)
@@ -217,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
                 test_plan_path=args.test_plan,
                 allow_unscrubbed=args.allow_unscrubbed_pii,
                 reason_flow=False if getattr(args, "no_reasoned_flow", False) else None,
+                design_path=getattr(args, "design", None),
             )
         elif args.cmd == "loop":
             result = run_loop(

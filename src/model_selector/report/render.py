@@ -100,6 +100,10 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
     ranking = run.get("ranking") or {}
     if ranking:
         lines.append(f"Chosen priority: {ranking.get('priority')}. Limits: {ranking.get('limits')}.")
+        lines.append(
+            "Must meet: a model that misses this is ruled out. "
+            "Preferred: a model that misses this can still be picked; the report flags the miss."
+        )
         lines.append("")
     for task in run.get("decisions") or []:
         evidence = task.get("evidence") or {}
@@ -339,6 +343,11 @@ def _html_results(decisions: list[dict[str, Any]]) -> str:
 
 def render_html(run: dict[str, Any], *, title: str) -> str:
     header = "".join(f"<p>{html.escape(line)}</p>" for line in _target_header_md(run) if line and not line.startswith("#"))
+    header += (
+        '<p><span title="Must meet: a model that misses this is ruled out. '
+        'Preferred: a model that misses this can still be picked; the report flags the miss.">'
+        "Must meet / Preferred</span></p>"
+    )
     cards = []
     for task in run.get("decisions") or []:
         pick = task.get("pick") or {}

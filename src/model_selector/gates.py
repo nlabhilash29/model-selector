@@ -118,7 +118,12 @@ def require(gate: str, summary: dict[str, Any]) -> None:
     if state.dry_run:
         _audit(gate, "dry-run", record["summary"], state)
         return
-    if gate in state.flags or state.approved_in_file(gate) or _preapproved(gate, record["summary"]):
+    aliases = {gate}
+    if gate in {"flow-send", "design-send"}:
+        aliases.update({"flow-send", "design-send", "send"})
+    if gate in {"send", "spend", "judge"} and "plan" in state.flags:
+        aliases.add("plan")
+    if any(item in state.flags for item in aliases) or state.approved_in_file(gate) or _preapproved(gate, record["summary"]):
         state.flags.add(gate)
         _audit(gate, "approved", record["summary"], state)
         _record_yaml(gate, "approved", record["summary"], state)

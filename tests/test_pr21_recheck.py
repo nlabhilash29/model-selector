@@ -119,8 +119,7 @@ def test_setup_prompts_are_asked_once(monkeypatch):
     }
     ensure_run_settings(cfg, interactive=True)
     ensure_run_settings(cfg, tasks=[TaskSpec(id="classify", name="classify", task_type="pick_one")], interactive=True)
-    assert sum(1 for item in prompts if item.startswith("Optional production cost limit")) == 1
-    assert sum(1 for item in prompts if item.startswith("Use the same accuracy")) == 1
+    assert prompts == []
 
 
 def test_plan_reports_steps_without_cases(tmp_path: Path, capsys):

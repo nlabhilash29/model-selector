@@ -181,12 +181,15 @@ def _plugin_for(candidate: Candidate):
     name = candidate.provider or ""
     if not name:
         raise RuntimeError("A candidate has no provider. Set provider on that candidate. Nothing is chosen for you.")
-    if name in {"litellm", "router", "auto"}:
-        name = _fallback_chat_host(candidate.model)
+    if name in {"router", "auto"}:
+        raise RuntimeError(
+            f"{candidate.model} is named on gateway {name}, which is not a concrete gateway. "
+            "Set the gateway on the run plan. Nothing was rerouted."
+        )
     try:
         return get_plugin(name)
-    except KeyError:
-        return get_plugin("openai-compatible")
+    except KeyError as exc:
+        raise RuntimeError(f"No gateway plugin is registered for {name}. Nothing was rerouted.") from exc
 
 
 def _fallback_chat_host(model: str) -> str:

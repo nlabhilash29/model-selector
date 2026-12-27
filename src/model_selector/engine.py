@@ -244,7 +244,7 @@ def run_eval(
         payload["model"] = next((c.model for c in candidates if c.id == row.candidate_id), row.candidate_id)
         results_by_task.setdefault(row.task_id, []).append(payload)
     policy = cfg.get("ranking") or {}
-    cost_hard = str(((policy.get("limits") or {}).get("cost") or "hard")) == "hard"
+    cost_hard = str(((policy.get("limits") or {}).get("cost") or "must_meet")) in {"hard", "must_meet"}
     run_cost = evaluate_run_limit(
         decision_dicts,
         results_by_task,

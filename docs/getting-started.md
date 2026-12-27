@@ -58,7 +58,7 @@ preapprovals:
 
 Each saved row needs the gate, model, gateway, purpose, and cap. A non-interactive run uses those rows. If a call has no matching approval, the run stops and sends nothing.
 
-A typical first interactive Plan run asks 17 questions when budget, targets, ranking, and the reasoning model are missing: 5 for budget and targets, 4 for ranking, 3 for the reasoning model, then design-send, flow, plan, send, and spend. A repeat run with those values and matching `preapprovals` asks 0 questions. Each question is asked at most once.
+A first interactive run asks for the test budget, then shows one summary. Press Enter to accept the summary, type a line number to edit that line, or cancel. The summary lists the gateways found, any missing-key or hard-coded-key warnings, the reasoning model, the optional design doc, the production cost limit, the shared targets, and the ranking. After that the run asks to approve the send, the flow, the run plan and spend cap, and the pull request. A repeat run with a saved config skips the budget and the summary. With matching `preapprovals`, a CI run asks nothing.
 
 Every call that runs is logged with model, provider, purpose, approval id, and cost. The total counts against the spend cap.
 

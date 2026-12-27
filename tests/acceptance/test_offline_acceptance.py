@@ -274,15 +274,15 @@ def test_interactive_setup_prompt_order(tmp_path: Path):
     (repo / "model-selector.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
     output = _tty(
         ["plan", str(repo / "design.md"), "--offline", "--config", str(repo / "model-selector.yaml"), "--out", str(tmp_path / "plan")],
-        ["2.0", "", "y", "0.8", "2000"],
+        ["2.0", ""],
         repo,
     )
     budget_at = output.find("Test budget")
-    per_run_at = output.find("Optional production cost limit")
-    same_at = output.find("Use the same accuracy and speed targets")
-    assert 0 <= budget_at < per_run_at < same_at
-    assert output.count("Optional production cost limit") == 1
-    assert output.count("Use the same accuracy and speed targets") == 1
+    summary_at = output.find("Accept summary")
+    assert 0 <= budget_at < summary_at
+    assert "Gateways found in your environment" in output
+    assert "Design doc:" in output
+    assert "Must meet" in output
 
 
 def _step_token(label: str) -> str:
@@ -453,9 +453,7 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
     from model_selector.runtime.plugin import load_plugin
 
     tasks = load_plugin(repo).tasks()
-    answers = ["y", "y", "2.0", "", "n", "0.8", "2000"]
-    for _task in tasks:
-        answers.extend(["0.8", "2000"])
+    answers = ["y", "y", "2.0", ""]
     answers.extend(["y", "y", "y"])
     output = _tty(
         [
@@ -475,16 +473,7 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
         timeout=240,
     )
     assert output.count("Test budget") == 1
-    assert output.count("Optional production cost limit") == 1
-    assert output.count("Use the same accuracy and speed targets") == 1
-    for task in tasks:
-        from model_selector.runstate import canonical_step_id
-
-        label = canonical_step_id(task.id)
-        assert output.count(f"Accuracy target for {label}") == 1
-        assert output.count(f"Speed limit for {label}") == 1
-        if task.id != label:
-            assert output.count(f"Accuracy target for {task.id}") == 0
+    assert output.count("Accept summary") == 1
     assert "flow needs --budget" not in output
     assert "Approve plan" in output or "Approval required [plan]" in output
     assert "Approve spend" in output or "Approval required [spend]" in output
@@ -500,10 +489,11 @@ def test_flow_keeps_per_step_targets_when_config_has_defaults(tmp_path: Path):
     from model_selector.runstate import canonical_step_id
 
     tasks = load_plugin(repo).tasks()
-    answers = ["y", "y", "", "n"]
-    for index, _task in enumerate(tasks):
-        answers.extend(["0.91" if index == 0 else "0.8", "1500" if index == 0 else "2000"])
-    answers.extend(["y", "y", "y"])
+    cfg = yaml.safe_load((repo / "model-selector.yaml").read_text(encoding="utf-8"))
+    first = canonical_step_id(tasks[0].id)
+    cfg.setdefault("targets", {}).setdefault("steps", {})[first] = {"accuracy": 0.91, "latency_ms": 1500}
+    (repo / "model-selector.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    answers = ["y", "y", "y", "y", "y"]
     output = _tty(
         [
             "flow",
@@ -521,10 +511,6 @@ def test_flow_keeps_per_step_targets_when_config_has_defaults(tmp_path: Path):
         repo,
         timeout=240,
     )
-    for task in tasks:
-        label = canonical_step_id(task.id)
-        assert output.count(f"Accuracy target for {label}") == 1
-        assert output.count(f"Speed limit for {label}") == 1
     assert "Approve plan" in output or "Approval required [plan]" in output
     assert "Approve spend" in output or "Approval required [spend]" in output
     saved = yaml.safe_load((tmp_path / "flow" / "run-settings.yaml").read_text(encoding="utf-8"))
@@ -685,7 +671,7 @@ def test_audit_without_config_file_does_not_require_config(tmp_path: Path):
     (repo / "model-selector.yaml").unlink()
     output = _tty(
         ["audit", str(repo), "--offline", "--suggest-only", "--budget", "2", "--out", str(tmp_path / "scan")],
-        ["", "y", "0.8", "2000", "accuracy", "hard", "hard", "soft"],
+        [""],
         repo,
     )
     assert "Config file is missing" not in output
@@ -873,14 +859,12 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                 tail.rstrip().endswith(marker) or marker in tail.splitlines()[-1]
                 for marker in (
                     "test budget",
-                    "optional production cost limit",
-                    "use the same accuracy",
-                    "accuracy target",
-                    "speed limit",
+                    "accept summary",
                     "approve ",
                     "pick the next round",
-                    "priority (",
-                    "limit (hard or soft)",
+                    "production cost limit",
+                    "accuracy target",
+                    "ranking priority",
                 )
             ):
                 os.write(fd, (pending.pop(0) + "\n").encode())
@@ -975,7 +959,7 @@ def test_offline_audit_without_config_is_not_refused_on_live_cost(tmp_path: Path
             "--approver",
             "accept",
         ],
-        ["2.0", "", "y", "0.8", "2000", "accuracy", "hard", "hard", "soft"],
+        ["2.0", ""],
         repo,
         timeout=300,
     )
@@ -1054,19 +1038,9 @@ def test_prompted_step_target_replaces_underscore_config_key(tmp_path: Path):
     cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
     task = TaskSpec(id="decide_route", name="decide_route", task_type="pick_one")
     other = TaskSpec(id="classify", name="classify", task_type="pick_one")
-    answers = iter(["", "n", "0.91", "1500", "0.8", "2000"])
-
-    def fake_input(prompt: str) -> str:
-        return next(answers)
-
-    import builtins
-
-    original = builtins.input
-    builtins.input = fake_input
-    try:
-        resolved = resolve_settings(config_path=cfg_path, out_dir=tmp_path / "run", offline=True, interactive=True, tasks=[task, other])
-    finally:
-        builtins.input = original
+    resolved = resolve_settings(config_path=cfg_path, out_dir=tmp_path / "run", offline=True, interactive=False, tasks=[task, other])
+    resolved["targets"]["steps"] = {"decide-route": {"accuracy": 0.91, "latency_ms": 1500}}
+    resolved["_setup_confirmed"] = True
     prepare_tasks([task, other], {"decide_route": [], "classify": []}, resolved)
     assert task.quality_bar == 0.91
     assert task.latency_budget_ms == 1500

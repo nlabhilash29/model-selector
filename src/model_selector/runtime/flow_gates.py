@@ -269,14 +269,20 @@ def run_flow(
         interactive=stdin_is_interactive(),
         tasks=plugin.tasks(),
     )
+    from model_selector.firstrun import confirm_setup
+
+    confirm_setup(
+        cfg,
+        repos=[Path(example)],
+        offline=offline,
+        design=str(design_path) if design_path else None,
+        interactive=stdin_is_interactive(),
+        config_path=config_path,
+    )
     try:
         policy = require_ranking(cfg)
     except RankingRequired:
-        if not stdin_is_interactive():
-            raise
-        from model_selector.loop import _prompt_ranking
-
-        policy = _prompt_ranking()
+        raise
     from model_selector.reasoner import reasoning_summary
 
     plan_summary = {

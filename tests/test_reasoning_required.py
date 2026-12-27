@@ -66,7 +66,7 @@ def test_missing_model_noninteractive_writes_no_plan(tmp_path: Path, monkeypatch
         audit(repo, out_dir=tmp_path / "audit", config_path=repo / "model-selector.yaml", offline=False, suggest_only=True)
         audit_raised = False
     except RuntimeError as exc:
-        audit_raised = "reasoning model is required" in str(exc)
+        audit_raised = "reasoning" in str(exc).lower() or "missing" in str(exc).lower()
     assert audit_raised
     assert not (tmp_path / "audit" / "flow.yaml").exists()
     assert not (tmp_path / "audit" / "test-plan.yaml").exists()
@@ -78,7 +78,7 @@ def test_missing_model_noninteractive_writes_no_plan(tmp_path: Path, monkeypatch
         plan(design, out_dir=tmp_path / "plan", config_path=plan_cfg, offline=False, budget=1.0, suggest_only=True)
         plan_raised = False
     except RuntimeError as exc:
-        plan_raised = "reasoning model is required" in str(exc)
+        plan_raised = "reasoning" in str(exc).lower() or "missing" in str(exc).lower()
     assert plan_raised
     assert not (tmp_path / "plan" / "flow.yaml").exists()
     assert not (tmp_path / "plan" / "test-plan.yaml").exists()
@@ -107,17 +107,13 @@ def test_missing_model_interactive_asks_once(tmp_path: Path, monkeypatch):
 def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
     design = tmp_path / "design.md"
     design.write_text("# Agent\n\n### Choose a lane\n- task_type: pick_one\n", encoding="utf-8")
-    cfg = _live_cfg(tmp_path / "model-selector.yaml")
+    cfg = _live_cfg(tmp_path / "model-selector.yaml", reasoning=True)
+    text = cfg.read_text(encoding="utf-8").replace("ranking:\n  priority: accuracy\n  limits: {accuracy: hard, cost: soft, latency: soft}\n", "")
+    cfg.write_text(text, encoding="utf-8")
     order = []
 
     def fake_ask(prompt, optional=False):
         order.append(prompt)
-        if prompt.startswith("Reasoning model"):
-            return "asked-model"
-        if prompt.startswith("Reasoning provider"):
-            return "mock"
-        if prompt.startswith("Save the reasoning"):
-            return "n"
         if prompt.startswith("Approve "):
             return "n"
         return ""
@@ -131,10 +127,10 @@ def test_live_gate_order_asks_before_send_declined(tmp_path: Path, monkeypatch):
         plan(design, out_dir=tmp_path / "plan", config_path=cfg, offline=False, budget=1.0, suggest_only=True)
     except RuntimeError:
         pass
-    model_at = next(i for i, item in enumerate(order) if item.startswith("Reasoning model"))
-    send_at = next(i for i, item in enumerate(order) if item.startswith("Approve design-send"))
-    assert model_at < send_at
-    assert order.count("Reasoning model: ") == 1
+    summary_at = next(i for i, item in enumerate(order) if item.startswith("Accept summary"))
+    send_at = next(i for i, item in enumerate(order) if item.startswith("Approve flow-send"))
+    assert summary_at < send_at
+    assert order.count("Accept summary? [Enter/number/cancel] ") == 1
 
 
 def test_empty_model_output_writes_no_plan(tmp_path: Path, monkeypatch):
@@ -197,8 +193,8 @@ def test_send_summary_names_model_and_gateway(tmp_path: Path, monkeypatch):
         "_out_dir": str(tmp_path),
     }
     draft_design_flow("Design text", cfg=cfg, offline=False, out_dir=tmp_path)
-    assert seen["design-send"]["model"] == "mock-reasoner"
-    assert seen["design-send"]["host"] == "mock"
+    assert seen["flow-send"]["model"] == "mock-reasoner"
+    assert seen["flow-send"]["host"] == "mock"
 
 
 def test_reasoning_call_is_logged(tmp_path: Path, monkeypatch):

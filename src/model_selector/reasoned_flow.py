@@ -77,15 +77,21 @@ def draft_design_flow(
     from model_selector.gates import require
 
     require(
-        "design-send",
+        "flow-send",
         {
             "model": resolved["model"],
             "host": resolved["provider"],
+            "purpose": "reasoning",
+            "design_doc": True,
+            "code": bool(sites),
             "chars": len(cleaned),
             "lines": cleaned.count("\n") + 1,
             "repos": [str(path) for path in (repos or [])],
         },
     )
+    from model_selector.callguard import record_approval
+
+    record_approval("design-send", {"model": resolved["model"], "host": resolved["provider"]})
     drafted = _live_design_draft(cleaned, cfg, sites or [])
     if not drafted:
         raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
@@ -145,7 +151,7 @@ def draft_flow(
     return drafted
 
 
-def approve_flow(out_dir: Path, *, interactive_ok: bool = True) -> dict[str, Any]:
+def approve_flow(out_dir: Path, *, interactive_ok: bool = True, previous: list[str] | None = None) -> dict[str, Any]:
     """Require the developer to approve flow.yaml. An edited file is re-read."""
     path = Path(out_dir) / "flow.yaml"
     if not path.exists():
@@ -153,6 +159,11 @@ def approve_flow(out_dir: Path, *, interactive_ok: bool = True) -> dict[str, Any
     from model_selector.gates import require
 
     flow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    current_ids = [str(step.get("id") or "") for step in flow.get("steps") or []]
+    if previous is not None and previous == current_ids:
+        flow["approved"] = True
+        _write_flow(path, flow)
+        return flow
     require(
         "flow",
         {
@@ -166,6 +177,8 @@ def approve_flow(out_dir: Path, *, interactive_ok: bool = True) -> dict[str, Any
     flow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     flow["approved"] = True
     _write_flow(path, flow)
+    ids = [str(step.get("id") or "") for step in flow.get("steps") or []]
+    (Path(out_dir) / "saved-flow-ids.json").write_text(json.dumps(ids), encoding="utf-8")
     return flow
 
 

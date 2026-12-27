@@ -406,7 +406,7 @@ def _keep_configured_providers(catalog: dict[str, Any]) -> dict[str, Any]:
             continue
         if provider == "groq" and not os.environ.get("GROQ_API_KEY"):
             continue
-        if provider == "anthropic" and not (os.environ.get("ANTHROPIC_API_KEY") or openrouter or litellm):
+        if provider == "anthropic" and not os.environ.get("ANTHROPIC_API_KEY"):
             continue
         if provider in {"openrouter", "openrouter-decisions"} and not openrouter:
             continue
@@ -434,11 +434,7 @@ def _keep_configured_providers(catalog: dict[str, Any]) -> dict[str, Any]:
             kept.append(model)
             continue
         if provider == "litellm":
-            if litellm or openrouter or os.environ.get("OPENAI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY"):
-                # Route chat models through OpenRouter when that is the only key.
-                if openrouter and not litellm:
-                    model = dict(model)
-                    model["provider"] = "openrouter"
+            if litellm:
                 kept.append(model)
             continue
         kept.append(model)

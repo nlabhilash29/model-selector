@@ -92,12 +92,13 @@ def run_loop(
     )
     from model_selector.ranking import RankingRequired, require_ranking
 
+    from model_selector.firstrun import confirm_setup
+
+    confirm_setup(cfg, offline=offline, interactive=stdin_is_interactive(), config_path=config_path)
     try:
         require_ranking(cfg)
     except RankingRequired:
-        if not stdin_is_interactive():
-            raise
-        cfg["ranking"] = _prompt_ranking()
+        raise
     if not cfg.get("max_rounds") and max_rounds is None:
         raise RuntimeError("max_rounds is required in the config. There is no default.")
     restrict_dir(out_dir)
@@ -211,10 +212,7 @@ def run_loop(
     try:
         policy = require_ranking(cfg)
     except RankingRequired:
-        if not stdin_is_interactive():
-            raise
-        policy = _prompt_ranking()
-        cfg["ranking"] = policy
+        raise
     plan["ranking"] = policy
     print(f"Chosen priority: {policy['priority']}. Limits: {policy['limits']}.", file=sys.stderr)
     from model_selector.gates import ApprovalRequired, current, require
@@ -675,7 +673,7 @@ def _run_round(
         evidence = decision.get("evidence") or {}
         results_for_cost[str(decision.get("task_id"))] = list(evidence.get("candidates") or [])
     policy = plan.get("ranking") or cfg.get("ranking") or {}
-    cost_hard = str(((policy.get("limits") or {}).get("cost") or "hard")) == "hard"
+    cost_hard = str(((policy.get("limits") or {}).get("cost") or "must_meet")) in {"hard", "must_meet"}
     run_cost = evaluate_run_limit(
         decisions,
         results_for_cost,
