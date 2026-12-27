@@ -759,10 +759,18 @@ def _open_review_pr(repo: Path | None, out_dir: Path, written: dict[str, str]) -
         )
     body_dir = restrict_dir(Path(out_dir) / "pr")
     body_file = safe_write_text(body_dir / "pr-body.md", body, scrubbed=True)
-    result = run_gh(
-        ["pr", "create", "--title", "Apply model-selector decisions", "--body-file", str(body_file)],
-        cwd=repo,
-    )
+    from model_selector.safesubprocess import UnsafeCommand
+
+    try:
+        result = run_gh(
+            ["pr", "create", "--title", "Apply model-selector decisions", "--body-file", str(body_file)],
+            cwd=repo,
+        )
+    except UnsafeCommand:
+        return (
+            f"Branch {branch} has the patch committed. GitHub CLI (gh) is not installed. "
+            "Install gh, or push the branch and open the pull request yourself. Nothing was pushed or merged."
+        )
     if result.returncode != 0:
         return "PR was not opened. Review the diff and apply-review.md, then open a PR yourself. Nothing was merged."
     return (result.stdout or "").strip()

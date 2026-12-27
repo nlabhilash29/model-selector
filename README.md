@@ -172,7 +172,7 @@ Folders under `examples/` are samples. Their config files contain that sample's 
 - A logged input that is truncated or invalid JSON is reported and left unscored. The tool does not invent the missing text.
 - An empty ranking or a missing expected answer is reported and left unscored.
 - Step ids match across hyphen, underscore, and case differences. An explicit `log_mapping.step_map` still wins.
-- `apply --open-pr` commits the review branch locally. A GitHub remote can open a pull request. Any other remote is left for you to open on that host. The tool never pushes a non-GitHub remote and never merges.
+- `apply --open-pr` commits the review branch locally. If the remote is GitHub and `gh` is installed, it can open a pull request. If `gh` is missing, the branch stays local and the command says to install `gh` or open the pull request yourself. Any other remote is left for you to open on that host. The tool never merges.
 - A repository `plugin.py` runs only after `--allow-plugin`.
 - Live calls need the gateway key in the environment. Offline mode needs no key.
 

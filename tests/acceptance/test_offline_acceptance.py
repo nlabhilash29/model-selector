@@ -195,6 +195,11 @@ def test_commands_offline_from_fresh_copy(tmp_path: Path):
 
 def test_apply_open_pr_inside_outside_and_remotes(tmp_path: Path, monkeypatch):
     decisions = None
+
+    def fake_gh(args, cwd):
+        return subprocess.CompletedProcess(args, 0, stdout="https://github.com/example/app/pull/1\n", stderr="")
+
+    monkeypatch.setattr("model_selector.safesubprocess.run_gh", fake_gh)
     for remote in ("https://github.com/example/app.git", "https://origin.cursor.com/example/app.git"):
         repo = _copy(tmp_path / remote.split("/")[2])
         subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
@@ -210,6 +215,8 @@ def test_apply_open_pr_inside_outside_and_remotes(tmp_path: Path, monkeypatch):
         out = tmp_path / ("pr-" + remote.split("/")[2])
         written = apply(decisions, out_dir=out, repo=repo, open_pr=True)
         assert written.get("merged") is False
+        if "github.com" in remote:
+            assert "pull/1" in (written.get("pull_request") or "")
         worktree = out / "review-worktree"
         log = subprocess.run(["git", "log", "-1", "--oneline"], cwd=worktree, check=True, capture_output=True, text=True)
         assert "Apply model-selector decisions" in log.stdout
@@ -750,6 +757,36 @@ def test_flow_twice_on_the_same_copy(tmp_path: Path):
     assert not (repo / "log-cases.jsonl").exists()
     if os.name != "nt":
         assert (tmp_path / "flow2" / "log-cases.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_apply_open_pr_without_gh_keeps_the_local_branch(tmp_path: Path, monkeypatch):
+    repo = _copy(tmp_path)
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Accept"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "accept@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/example/app.git"], cwd=repo, check=True, capture_output=True)
+    configure(flags={"logs"}, approver="accept", audit_path=tmp_path / "a.jsonl")
+    audited = audit(repo, out_dir=tmp_path / "audit", config_path=repo / "model-selector.yaml", offline=True, logs=[_logs(repo)])
+    configure(flags={"write", "pr"}, approver="accept", audit_path=tmp_path / "a.jsonl")
+
+    def missing_gh(args, cwd):
+        from model_selector.safesubprocess import UnsafeCommand
+
+        raise UnsafeCommand("gh is not installed")
+
+    monkeypatch.setattr("model_selector.safesubprocess.run_gh", missing_gh)
+    written = apply(Path(audited["decisions"]), out_dir=tmp_path / "pr", repo=repo, open_pr=True)
+    message = written.get("pull_request") or ""
+    assert written.get("merged") is False
+    assert "gh" in message.lower()
+    assert "committed" in message
+    assert "Nothing was pushed or merged" in message
+    log = subprocess.run(["git", "log", "-1", "--oneline"], cwd=tmp_path / "pr" / "review-worktree", check=True, capture_output=True, text=True)
+    assert "Apply model-selector decisions" in log.stdout
+    assert (tmp_path / "pr" / "model-selector.patch").exists()
+    assert (tmp_path / "pr" / "apply-review.md").exists()
 
 
 def test_apply_without_git_identity_says_staged_only(tmp_path: Path, monkeypatch):
