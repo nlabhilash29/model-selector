@@ -70,7 +70,7 @@ def group_calls(
             used.add(key)
         if not calls:
             continue
-        groups.append(_finish_group(str(row.get("name") or row.get("purpose") or "Model call"), calls))
+        groups.extend(_split_group(str(row.get("name") or row.get("purpose") or "Model call"), calls))
     leftovers: dict[str, list[dict[str, Any]]] = {}
     for site in sites:
         key = site_key(site)
@@ -79,8 +79,41 @@ def group_calls(
         label = _kind_name(site)
         leftovers.setdefault(label, []).append(_call_row(site, repos, cfg))
     for label, calls in leftovers.items():
-        groups.append(_finish_group(label, calls))
+        groups.extend(_split_group(label, calls))
     return groups
+
+
+_PURPOSES = {
+    "classify_request": "Classify the request",
+    "classify": "Classify the request",
+    "is_allowed": "Check the request against policy",
+    "rank_playbooks": "Rank the playbooks",
+    "summarise_handover": "Summarise the handover",
+    "write_handover": "Summarise the handover",
+    "check_access_policy": "Check the request against policy",
+    "diagnose_root_cause": "Diagnose the root cause",
+    "anchor_extraction": "Extract the anchors",
+}
+
+
+def _split_group(name: str, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_job: dict[str, list[dict[str, Any]]] = {}
+    for call in calls:
+        job = str(call.get("function") or name)
+        by_job.setdefault(job, []).append(call)
+    groups = []
+    for job, job_calls in by_job.items():
+        groups.append(_finish_group(_sentence_name(job, name), job_calls))
+    return groups
+
+
+def _sentence_name(function: str, fallback: str) -> str:
+    if function in _PURPOSES:
+        return _PURPOSES[function]
+    text = (function or fallback).replace("_", " ").replace("-", " ").strip()
+    if not text:
+        return "Model call"
+    return text[:1].upper() + text[1:].lower()
 
 
 def _call_row(site: CallSite, repos: list[Path], cfg: dict[str, Any]) -> dict[str, Any]:

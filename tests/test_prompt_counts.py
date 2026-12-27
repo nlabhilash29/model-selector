@@ -60,7 +60,7 @@ def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monk
     _approve_run_plan({**cfg, "budget_usd": 2.0, "reasoning_model": "mock-frontier", "reasoning_provider": "mock"}, **_plan_args(cfg))
     require("pr", {"merge": False})
     assert len(prompts) == 8
-    assert "budget" in prompts[0].lower() or prompts[0].startswith("Enter a budget")
+    assert "US dollars" in prompts[0]
     assert prompts[1] == "Your choice: "
     assert prompts[4] == "Your choice: "
     assert prompts[5] == "Your choice: "

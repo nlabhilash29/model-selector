@@ -132,7 +132,36 @@ def ensure_run_settings(
         if not interactive:
             raise RuntimeError("Test budget is required. Pass --budget or set budget_usd in the config. There is no default.")
         print("Question 1 of 7: What is your test budget?", flush=True)
-        cfg["budget_usd"] = _prompt_float("Enter a budget in US dollars, e.g. 1 or $1: ", required=True)
+        from model_selector.interactive import ask
+        from model_selector.screens import print_next_steps
+
+        while True:
+            print_next_steps(
+                [
+                    ("number", "set your budget"),
+                    ("n", "stop"),
+                ]
+            )
+            try:
+                raw = ask("Type a number in US dollars, like 1 or 0.50: ").strip()
+            except Exception as exc:
+                if exc.__class__.__name__ == "NoInteractiveInput":
+                    raise RuntimeError("A budget is required. No interactive input is available.") from exc
+                raise
+            if raw.lower() in {"n", "no"}:
+                raise RuntimeError("Stopped. No budget was set.")
+            if not raw:
+                print("Type a budget in US dollars. A bare Enter does not set one.", flush=True)
+                continue
+            try:
+                cfg["budget_usd"] = float(raw.replace("$", "").replace(",", ""))
+            except ValueError:
+                print("Type a number in US dollars, like 1 or 0.50.", flush=True)
+                continue
+            if cfg["budget_usd"] <= 0:
+                print("The budget must be greater than 0.", flush=True)
+                continue
+            break
         cfg["_budget_asked"] = True
     if interactive and not cfg.get("_setup_confirmed"):
         # The summary screen fills the remaining visible defaults after the user accepts them.

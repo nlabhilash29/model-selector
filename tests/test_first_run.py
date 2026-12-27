@@ -44,7 +44,7 @@ def test_edit_asks_only_the_chosen_field(monkeypatch):
     monkeypatch.setattr("model_selector.interactive.ask", fake_ask)
     cfg = {}
     confirm_setup(cfg, offline=True, interactive=True)
-    assert "budget" in prompts[0].lower()
+    assert "US dollars" in prompts[0]
     assert prompts[1:] == ["Your choice: ", "Your choice: ", "Your choice: "]
     assert not any(item.startswith("Accuracy target") for item in prompts)
     assert cfg["budget_usd"] == 2.0

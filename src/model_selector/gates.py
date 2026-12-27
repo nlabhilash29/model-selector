@@ -172,7 +172,7 @@ def _approval_actions(gate: str) -> list[tuple[str, str]]:
     if gate == "flow":
         return [("y", "accept this list"), ("n", "stop")]
     if gate == "plan":
-        return [("y", "run this test"), ("e", "edit the plan"), ("n", "stop"), ("d", "see the skipped models")]
+        return [("y", "run this test"), ("c", "change the plan"), ("n", "stop"), ("d", "see the skipped models")]
     return [("y", "continue"), ("n", "stop")]
 
 

@@ -278,16 +278,20 @@ def confirm_setup(
         print("Question 1 of 7: What is your test budget?", flush=True)
         from model_selector.screens import print_next_steps
 
-        print_next_steps([("enter", "type a budget in US dollars"), ("n", "stop")])
+        print_next_steps([("number", "set your budget"), ("n", "stop")])
         while True:
-            raw = ask("Enter a budget in US dollars, e.g. 1 or $1: ", optional=True).strip()
+            raw = ask("Type a number in US dollars, like 1 or 0.50: ").strip()
             if raw.lower() in {"n", "no"}:
                 raise RuntimeError("Stopped. No budget was set.")
             if not raw:
-                print("A budget is required. There is no default.", flush=True)
-                print_next_steps([("enter", "type a budget in US dollars"), ("n", "stop")])
+                print("Type a budget in US dollars. A bare Enter does not set one.", flush=True)
+                print_next_steps([("number", "set your budget"), ("n", "stop")])
                 continue
-            cfg["budget_usd"] = _parse_budget(raw)
+            try:
+                cfg["budget_usd"] = _parse_budget(raw)
+            except RuntimeError:
+                print("Type a number in US dollars, like 1 or 0.50.", flush=True)
+                continue
             cfg["_budget_source"] = "answer given this run"
             break
     if float(cfg["budget_usd"]) <= 0:
@@ -319,13 +323,15 @@ def confirm_setup(
     if chosen:
         print("Question 2 of 7: Which model should read your code?", flush=True)
         print(
-            f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter to keep it.",
+            f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}.",
             flush=True,
         )
         from model_selector.screens import print_next_steps
 
         print_next_steps([("y", "keep this model"), ("c", "type another model name"), ("n", "stop")])
         answer = ask("Your choice: ", optional=True).strip().lower()
+        if answer in {"", "y", "yes"}:
+            answer = "y"
         if answer in {"n", "no"}:
             raise RuntimeError("Stopped. No reasoning model was chosen.")
         if answer in {"c", "change"}:

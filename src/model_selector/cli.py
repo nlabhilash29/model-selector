@@ -383,7 +383,11 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(exc, CalibrationRequired):
             print(f"error: {safe_error(exc)}", file=sys.stderr)
             return 2
-        print(f"error: {safe_error(exc)}", file=sys.stderr)
+        message = safe_error(exc)
+        if str(message).startswith("Stopped."):
+            print(message, file=sys.stderr)
+        else:
+            print(f"error: {message}", file=sys.stderr)
         return 1
     print(json.dumps(_public_result(result), indent=2, default=str))
     return 0

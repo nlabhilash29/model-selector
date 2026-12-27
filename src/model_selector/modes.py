@@ -622,7 +622,7 @@ def audit(
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
     cases_by_task = _cases_from_each_agent(tasks, cases_by_task)
     if not offline:
-        cases_by_task = _require_real_cases(tasks, cases_by_task)
+        cases_by_task = _require_real_cases(tasks, cases_by_task, cfg)
     write_eval_files(out_dir / "evals", tasks, cases_by_task)
     review_path = out_dir / "samples-for-review.jsonl"
     write_samples_for_review(review_path, [c for cs in cases_by_task.values() for c in cs])
@@ -1259,7 +1259,7 @@ def _approve_run_plan(
                     for dropped in row.get("dropped") or []:
                         print(f"{dropped.get('model')} was skipped.", file=__import__("sys").stderr)
                 continue
-            if answer == "e":
+            if answer in {"e", "c"}:
                 edit = ask("Type add or remove, then the step and model: ", optional=True).strip()
                 if edit.lower().startswith(("add ", "remove ")):
                     _edit_candidates(test_plan or {}, edit)
@@ -1276,7 +1276,10 @@ def _approve_run_plan(
                         "No model calls were made. Lower the candidate list or raise the budget, then run again."
                     )
                 continue
-            raise RuntimeError("The run plan was not approved. No model calls were made.")
+            spent = float(cfg.get("_spent_usd") or 0.0)
+            raise RuntimeError(
+                f"Stopped. No models were tested and nothing was spent beyond the ${spent:.2f} already used."
+            )
         from model_selector.gates import current
 
         current().flags.add("plan")
@@ -1352,7 +1355,7 @@ def _run_plan_screen(
         lines.append(f"{len(skipped_models)} models skipped.")
     from model_selector.screens import next_step_lines
 
-    lines.extend(next_step_lines([("y", "run this test"), ("e", "edit the plan"), ("n", "stop"), ("d", "see the skipped models")]))
+    lines.extend(next_step_lines([("y", "run this test"), ("c", "change the plan"), ("n", "stop"), ("d", "see the skipped models")]))
     return "\n".join(lines), total
 
 
@@ -1803,7 +1806,7 @@ def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list]
 
     suggested = cfg.get("_suggested_cases") or {}
     for task in tasks:
-        rows = suggested.get(task.id) or []
+        rows = suggested.get(task.id) or suggested.get(task.name) or suggested.get(task.description) or []
         if not rows:
             continue
         built = []
@@ -1822,35 +1825,113 @@ def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list]
     return cases_by_task
 
 
-def _require_real_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> dict[str, list]:
+def _require_real_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any] | None = None) -> dict[str, list]:
     from model_selector.models import EvalCase
 
-    planned = 20
+    kept = []
     for task in tasks:
-        real = [case for case in cases_by_task.get(task.id) or [] if not _is_placeholder(case)]
+        real = _distinct_cases([case for case in cases_by_task.get(task.id) or [] if not _is_placeholder(case)])
         if len(real) < 2:
-            raise RuntimeError(
-                f"{task.name or _plain_step_name(task.id)} has fewer than 2 real test cases. "
-                "Add cases with expected answers before any model is ranked."
-            )
-        filled = list(real)
-        index = 0
-        while len(filled) < planned:
-            source = real[index % len(real)]
-            filled.append(
+            real = _repair_short_cases(task, real, cfg)
+        if real is None:
+            continue
+        cases_by_task[task.id] = real
+        task.examples = [{"input": case.input, "expected": case.expected} for case in real]
+        kept.append(task)
+    tasks[:] = kept
+    return cases_by_task
+
+
+def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
+    from model_selector.models import EvalCase
+    from model_selector.reasoner import get_reasoner
+
+    reasoner = get_reasoner(cfg, offline=False)
+    prompt = (
+        "Write 4 distinct test cases as JSON: "
+        '{"cases":[{"input":"...","expected":"..."}]}. '
+        f"Step: {task.name}. Purpose: {task.description or task.name}."
+    )
+    parsed = reasoner._complete_json(prompt, purpose="test cases")
+    rows = []
+    if isinstance(parsed, dict):
+        rows = parsed.get("cases") or []
+    built = []
+    for index, row in enumerate(rows, start=1):
+        if isinstance(row, dict) and row.get("input") is not None and row.get("expected") not in {None, ""}:
+            built.append(
                 EvalCase(
-                    id=f"{task.id}-case-{len(filled) + 1}",
+                    id=f"{task.id}-more-{index}",
                     task_id=task.id,
-                    input=source.input,
-                    expected=source.expected,
-                    source=source.source,
-                    metadata=dict(source.metadata or {}),
+                    input=row.get("input"),
+                    expected=row.get("expected"),
+                    source="synthetic",
                 )
             )
-            index += 1
-        cases_by_task[task.id] = filled[:planned]
-        task.examples = [{"input": case.input, "expected": case.expected} for case in cases_by_task[task.id]]
-    return cases_by_task
+    return built
+
+
+def _distinct_cases(cases: list) -> list:
+    seen = set()
+    distinct = []
+    for case in cases:
+        key = json.dumps({"input": case.input, "expected": case.expected}, sort_keys=True, default=str)
+        if key in seen:
+            continue
+        seen.add(key)
+        distinct.append(case)
+    return distinct
+
+
+def _repair_short_cases(task: TaskSpec, real: list, cfg: dict[str, Any]):
+    from model_selector.interactive import ask, stdin_is_interactive
+    from model_selector.models import EvalCase
+    from model_selector.screens import print_next_steps
+
+    name = task.name or _plain_step_name(task.id)
+    count = len(real)
+    if not stdin_is_interactive():
+        raise RuntimeError(
+            f"{name} has fewer than 2 real test cases. Add cases with expected answers before any model is ranked."
+        )
+    while len(real) < 2:
+        print(f"Question: I could only write {count} test case for {name}.", flush=True)
+        print_next_steps(
+            [
+                ("r", "ask the reasoning model to write more"),
+                ("a", "add a case yourself"),
+                ("s", "skip this step"),
+                ("n", "stop"),
+            ]
+        )
+        answer = ask("Your choice: ", optional=True).strip().lower()
+        if answer in {"n", "no"}:
+            raise RuntimeError("Stopped. No models were tested.")
+        if answer in {"s", "skip"}:
+            return None
+        if answer in {"a", "add"}:
+            incoming = ask("Case input: ", optional=True).strip()
+            expected = ask("Expected output: ", optional=True).strip()
+            if incoming and expected:
+                real.append(
+                    EvalCase(
+                        id=f"{task.id}-case-{len(real) + 1}",
+                        task_id=task.id,
+                        input=incoming,
+                        expected=expected,
+                        source="example",
+                    )
+                )
+                real = _distinct_cases(real)
+                count = len(real)
+            continue
+        if answer in {"r", "retry"}:
+            real.extend(_more_cases_from_model(task, cfg or {}))
+            real = _distinct_cases(real)
+            count = len(real)
+            continue
+        print("Type r, a, s, or n.", flush=True)
+    return real
 
 
 def _is_placeholder(case: Any) -> bool:

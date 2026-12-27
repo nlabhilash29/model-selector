@@ -24,7 +24,9 @@ def next_step_lines(actions: list[tuple[str, str]]) -> list[str]:
     mark = bullet()
     lines = ["Pick one of these as your next step:"]
     for key, text in actions:
-        if key == "number":
+        if key == "number" and "budget" in text:
+            lines.append(f"  {mark} Type a number in US dollars, like '1' or '0.50', to {text}")
+        elif key == "number":
             lines.append(f"  {mark} Type a number, like '2', to {text}")
         elif key == "enter":
             lines.append(f"  {mark} Press Enter to {text}")

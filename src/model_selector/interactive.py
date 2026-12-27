@@ -82,7 +82,7 @@ def ask_yes_no(prompt: str) -> str:
     """Ask until the person types y or n. A bare Enter asks again."""
     while True:
         answer = ask(prompt, optional=True).strip().lower()
-        if answer in {"y", "yes", "n", "no", "f", "e", "d"}:
+        if answer in {"y", "yes", "n", "no", "f", "e", "c", "d", "r", "a", "s"}:
             return answer
         print("Please type y or n.", flush=True)
 

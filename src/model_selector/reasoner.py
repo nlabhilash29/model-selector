@@ -405,7 +405,7 @@ class ProviderReasoner:
             provider=self.provider_name,
             family="reasoner",
             temperature=0.0,
-            max_tokens=1200,
+            max_tokens=4000 if purpose == "candidate suggestion" else 1200,
             output_mode="json",
         )
         task = TaskSpec(id="reasoner", name="reasoner", task_type="writing")
@@ -438,6 +438,7 @@ class ProviderReasoner:
             if output.error:
                 last_error = output.error
                 continue
+            _save_reasoning_reply(self.cfg, purpose, output.text)
             parsed = parse_reasoning_json(output.text)
             if parsed is not None:
                 return parsed
@@ -471,7 +472,7 @@ def _suggest_all_prompt(
         "You do not pick the winner. Test results make the final call.\n"
         "Reply with JSON only: "
         '{"steps":[{"id":"...","candidates":[{"model":"...","provider":"...","why":"..."}],"cases":[{"input":"...","expected":"..."}]}]}\n'
-        "For each step, write real test cases with a plausible input and the expected output. Do not use placeholder answers.\n"
+        "For each step, write at least 2 distinct test cases with a plausible input and the expected output. Do not repeat a case. Do not use placeholder answers.\n"
         "Give real reasons tied to each step. Do not use a fixed one-line slogan.\n"
         f"Steps: {json.dumps(steps, sort_keys=True)}\n"
         f"Catalog: {json.dumps(short_catalog(catalog), sort_keys=True)}\n"
@@ -486,11 +487,24 @@ def _cases_by_step(parsed: Any) -> dict[str, list[dict[str, Any]]]:
         if not isinstance(row, dict):
             continue
         cases = []
-        for case in row.get("cases") or []:
-            if isinstance(case, dict) and case.get("input") is not None and case.get("expected") not in {None, "", "placeholder expected output"}:
-                cases.append({"input": case.get("input"), "expected": case.get("expected")})
+        seen = set()
+        for case in row.get("cases") or row.get("test_cases") or row.get("examples") or []:
+            if not isinstance(case, dict):
+                continue
+            expected = case.get("expected", case.get("expected_output", case.get("output")))
+            incoming = case.get("input", case.get("prompt"))
+            if incoming is None or expected in {None, "", "placeholder expected output"}:
+                continue
+            key = json.dumps({"input": incoming, "expected": expected}, sort_keys=True, default=str)
+            if key in seen:
+                continue
+            seen.add(key)
+            cases.append({"input": incoming, "expected": expected})
         if cases:
             found[str(row.get("id") or "")] = cases
+            name = str(row.get("name") or row.get("step") or "")
+            if name:
+                found[name] = cases
     return found
 
 
@@ -610,6 +624,17 @@ def _candidates_from_reasoner(parsed: Any, catalog: dict[str, Any], task: TaskSp
             }
         )
     return out
+
+
+def _save_reasoning_reply(cfg: dict[str, Any], purpose: str, text: str) -> None:
+    folder = cfg.get("_out_dir")
+    if not folder or not text:
+        return
+    from model_selector.privacy import safe_write_text
+    from model_selector.secrets import redact_text
+
+    name = "suggestion-reply.txt" if purpose == "candidate suggestion" else "reasoning-reply.txt"
+    safe_write_text(Path(folder) / name, redact_text(str(text)), scrubbed=False)
 
 
 def parse_reasoning_json(text: str) -> Any:

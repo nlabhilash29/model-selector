@@ -24,7 +24,7 @@ def test_real_cases_are_required_and_filled():
         EvalCase(id="b", task_id="group_1", input="two", expected="account"),
     ]
     filled = _require_real_cases([task], {"group_1": cases})
-    assert len(filled["group_1"]) == 20
+    assert len(filled["group_1"]) == 2
     assert all(case.expected != "placeholder expected output" for case in filled["group_1"])
 
 
@@ -93,6 +93,49 @@ def test_code_view_shows_lines_and_plain_additions():
     assert any("|" in line for line in lines)
     missing = _code_view({"found": False, "description": "a call not written yet", "line": 0}, [repo])
     assert missing == ["  Added by you, not found in code: a call not written yet"]
+
+
+def test_realistic_reasoning_reply_keeps_distinct_cases():
+    from model_selector.reasoner import _cases_by_step, parse_reasoning_json
+
+    reply = """Here is the plan:
+```json
+{"steps":[
+  {"id":"group_1","name":"Rank the playbooks","cases":[
+    {"input":"Rank playbooks for a VPN outage","expected":"network, access, hardware"},
+    {"input":"Rank playbooks for a locked account","expected":"access, network, hardware"}
+  ]},
+  {"id":"ranking","name":"ranking","cases":[
+    {"input":"Rank the laptop request playbooks","expected":"hardware first"},
+    {"input":"Rank the phishing playbooks","expected":"security first"}
+  ]}
+]}
+```
+"""
+    parsed = parse_reasoning_json(reply)
+    cases = _cases_by_step(parsed)
+    assert len(cases["group_1"]) >= 2
+    assert len({json.dumps(row, sort_keys=True) for row in cases["group_1"]}) >= 2
+    assert len(cases["ranking"]) >= 2
+
+
+def test_mixed_jobs_stay_in_separate_groups():
+    from model_selector.scanners.scan import scan_repo
+
+    repo = ROOT / "examples" / "acme-itsm" / "sample-repo"
+    sites = scan_repo(repo)
+    groups = group_calls(
+        sites,
+        [repo],
+        {},
+        [{"name": "classification", "calls": [site.to_dict() | {"function": site.enclosing or site.function} for site in sites]}],
+    )
+    names = [group["name"] for group in groups]
+    assert "Classify the request" in names
+    assert "Check the request against policy" in names
+    assert "classification" not in names
+    functions = [{call["function"] for call in group["calls"]} for group in groups]
+    assert all(len(item) == 1 for item in functions)
 
 
 def test_next_step_keys_use_y_n_and_c():

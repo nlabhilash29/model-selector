@@ -858,6 +858,7 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                 tail.rstrip().endswith(marker) or marker in tail.splitlines()[-1]
                 for marker in (
                     "e.g. 1 or $1",
+                    "like 1 or 0.50",
                     "press enter",
                     "accept summary",
                     "type y",
