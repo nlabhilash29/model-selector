@@ -37,6 +37,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "vision_provider": "",
     # Ranking is a user choice. There is no default priority or limit policy.
     "ranking": None,
+    # Reasoned flow is off for a single repo so an ordinary audit stays unchanged.
+    # Several repos turn it on. The user can set reasoned_flow, send_code,
+    # flow_context_chars, and flow_max_chars.
+    "reasoned_flow": False,
+    "send_code": True,
+    "flow_context_chars": 1200,
+    "flow_max_chars": 24000,
+    "flow_exclude": [],
+    "repos": [],
     "offline_candidates": [
         {
             "id": "code",

@@ -23,6 +23,20 @@ You choose the host and the models. The tool does not ship a default model for e
 
 Also set `judge_model`, `generator_model`, and the candidate list in your config when the run needs them. A live judge run stops if `judge_model` is missing.
 
+## Several repos
+
+Pass `--repo` once for each repository, or set `repos` in the config. Call sites remember which repo they came from. Apply writes one patch and one review file per repo. With `--open-pr`, each repo that has changes gets its own pull request. If `gh` is missing, that repo keeps the local branch and says so. A step that matches no call site is listed as a warning. The run continues.
+
+## Reasoned flow
+
+`--reason-flow` asks the reasoning model to draft the ordered steps. The same draft is used when a design doc is free-form, or when a design doc and repos are both given. The draft lists mismatches between the doc and the code.
+
+Before a live send, approve the `design-send` or `flow-send` gate. The gate shows what will be sent, to which model and host. `.env` files, key files, binary files, and gitignored files are not sent. The run writes `flow-send.json` or `design-send.json` with file names and sizes only.
+
+Then review `flow.yaml`. You can reorder, rename, merge, split, or delete steps and fix the links. Approve the `flow` gate after that. Testing does not start before this approval.
+
+Offline mode, a declined send, or a missing reasoning model falls back to the static scan or the rule-based design parser. The command says which fallback it used. YAML task blocks in the design doc are kept exactly.
+
 ## Offline dry run
 
 ```bash

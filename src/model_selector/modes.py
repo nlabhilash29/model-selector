@@ -44,12 +44,13 @@ def plan(
     confirm_yes: bool = False,
     suggest_only: bool = False,
     test_plan_path: Path | None = None,
-    repo: Path | None = None,
+    repo: Path | list[Path] | None = None,
     mapping_path: Path | None = None,
     vision: bool = False,
     confirm_steps: bool = False,
     per_step_targets: bool = False,
     per_run_cost_limit: float | None = None,
+    reason_flow: bool | None = None,
 ) -> dict[str, Any]:
     from model_selector.runstate import resolve_settings
 
@@ -113,6 +114,18 @@ def plan(
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
     if runtime_cases:
         prepare_tasks(tasks, runtime_cases, cfg, repo=Path(design_path).parent)
+    from model_selector.repos import normalize_repos
+
+    repos = normalize_repos(repo)
+    tasks = _maybe_reason_plan(
+        tasks if isinstance(tasks, list) else [],
+        design_path=design_path,
+        repos=repos,
+        cfg=cfg,
+        offline=offline,
+        out_dir=out_dir,
+        reason_flow=reason_flow,
+    )
     if not tasks:
         headings = _heading_titles(design_path)
         if headings and not confirm_steps:
@@ -122,8 +135,11 @@ def plan(
                 print(f"- {title}")
             return {"status": "awaiting_step_confirmation", "headings": headings}
         raise SystemExit(f"No tasks inferred from {design_path}")
-    if repo:
-        attach_sites_to_tasks(tasks, Path(repo), load_mapping(mapping_path) if mapping_path else None)
+    if len(repos) == 1:
+        attach_sites_to_tasks(tasks, repos[0], load_mapping(mapping_path) if mapping_path else None)
+    elif repos:
+        for item in repos:
+            attach_sites_to_tasks(tasks, item, load_mapping(mapping_path) if mapping_path else None)
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
@@ -247,7 +263,7 @@ def plan(
 
 
 def audit(
-    repo: Path,
+    repo: Path | list[Path],
     *,
     out_dir: Path,
     config_path: Path | None = None,
@@ -273,8 +289,14 @@ def audit(
     per_step_targets: bool = False,
     per_run_cost_limit: float | None = None,
     resume: bool = False,
+    reason_flow: bool | None = None,
 ) -> dict[str, Any]:
-    repo = Path(repo).expanduser().resolve()
+    from model_selector.repos import normalize_repos, primary_repo
+
+    repos = normalize_repos(repo)
+    repo = primary_repo(repos)
+    if repo is None:
+        raise RuntimeError("audit needs at least one repo")
     out_dir = Path(out_dir).expanduser().resolve()
     if config_path:
         cfg_path = Path(config_path).expanduser().resolve()
@@ -292,6 +314,8 @@ def audit(
         per_step_targets=per_step_targets,
         resume=resume,
     )
+    repos = normalize_repos(repos, cfg=cfg)
+    repo = primary_repo(repos) or repo
     from model_selector.ranking import RankingRequired, require_ranking
 
     try:
@@ -312,7 +336,8 @@ def audit(
         plan_hash(
             {
                 "cmd": "audit",
-                "repo": str(Path(repo).resolve()),
+                "repo": str(Path(repo).resolve()) if len(repos) == 1 else None,
+                "repos": [str(path) for path in repos] if len(repos) > 1 else None,
                 "config": hash_file(cfg_path if cfg_path and Path(cfg_path).exists() else None),
                 "logs": [hash_file(p) for p in (logs or [])],
                 "evals": hash_tree(evals_dir),
@@ -326,7 +351,9 @@ def audit(
 
     if not example_has_runtime(Path(repo)):
         _write_draft_pipeline(Path(repo))
-    sites = scan_repo(repo)
+    from model_selector.scanners.scan import scan_repos
+
+    sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
     from model_selector.scanners.wrappers import declared_wrappers, manual_call_sites, scan_wrappers
 
     if declared_wrappers(cfg):
@@ -337,6 +364,19 @@ def audit(
             file=__import__("sys").stderr,
         )
     tasks = _tasks_from_sites(sites)
+    from model_selector.reasoned_flow import approve_flow, draft_flow, reasoned_flow_enabled, tasks_from_flow
+    from model_selector.gates import ApprovalRequired
+
+    if reasoned_flow_enabled(cfg, len(repos), reason_flow):
+        try:
+            draft_flow(sites, repos, cfg=cfg, offline=offline, out_dir=out_dir)
+            flow = approve_flow(out_dir)
+            tasks = tasks_from_flow(flow, tasks)
+        except ApprovalRequired as exc:
+            if "flow-send" in str(exc) or "flow-send" in str(getattr(exc, "args", "")):
+                print("Flow send was not approved. Using the static call-site list.", file=__import__("sys").stderr)
+            else:
+                raise
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
@@ -536,13 +576,17 @@ def suggest(
     *,
     out_dir: Path,
     design_path: Path | None = None,
-    repo: Path | None = None,
+    repo: Path | list[Path] | None = None,
     offline: bool = False,
 ) -> dict[str, Any]:
+    from model_selector.repos import normalize_repos
+    from model_selector.scanners.scan import scan_repos
+
+    repos = normalize_repos(repo)
     if design_path:
         tasks = parse_design_file(design_path)
-    elif repo:
-        tasks = _tasks_from_sites(scan_repo(repo))
+    elif repos:
+        tasks = _tasks_from_sites(scan_repos(repos) if len(repos) > 1 else scan_repo(repos[0]))
     else:
         raise SystemExit("suggest needs a design doc or --repo")
     if not tasks and design_path:
@@ -606,7 +650,7 @@ def apply(
     decisions_path: Path,
     *,
     out_dir: Path,
-    repo: Path | None = None,
+    repo: Path | list[Path] | None = None,
     adapters: list[str] | None = None,
     open_pr: bool = False,
     mapping_path: Path | None = None,
@@ -618,9 +662,21 @@ def apply(
 
     decisions_path = Path(decisions_path).expanduser().resolve()
     out_dir = Path(out_dir).expanduser().resolve()
-    if repo:
-        repo = Path(repo).expanduser().resolve()
-    bind_plan(plan_hash({"cmd": "apply", "decisions": hash_file(decisions_path), "repo": str(repo) if repo else None, "open_pr": open_pr}))
+    from model_selector.repos import normalize_repos, primary_repo
+
+    repos = normalize_repos(repo)
+    repo = primary_repo(repos)
+    bind_plan(
+        plan_hash(
+            {
+                "cmd": "apply",
+                "decisions": hash_file(decisions_path),
+                "repo": str(repo) if repo and len(repos) == 1 else None,
+                "repos": [str(path) for path in repos] if len(repos) > 1 else None,
+                "open_pr": open_pr,
+            }
+        )
+    )
     doc = read_decisions(decisions_path)
     mapping = load_mapping(mapping_path) if mapping_path else None
     if mapping:
@@ -629,8 +685,11 @@ def apply(
             matched_key = next((key for key in mapping if steps_match(key, task_id)), None)
             if matched_key and matched_key != task_id:
                 mapping[task_id] = mapping[matched_key]
-    if repo:
+    if len(repos) == 1 and repo:
         doc = attach_call_sites(doc, Path(repo), mapping)
+    elif len(repos) > 1:
+        doc = _attach_call_sites_many(doc, repos, mapping)
+    _warn_unmatched_steps(doc, repos)
     preview = apply_adapters(doc, out_dir, names=adapters or ["code"], repo=repo)
     diff_path = Path(preview.get("code") or out_dir / "model-selector.patch")
     diff_lines = 0
@@ -653,9 +712,25 @@ def apply(
     )
     finish_dry_run()
     written = apply_adapters(doc, out_dir, names=adapters, repo=repo)
+    if len(repos) > 1:
+        written["repos"] = {}
+        for item in repos:
+            repo_doc = _decisions_for_repo(doc, item)
+            repo_out = Path(out_dir) / "repos" / item.name
+            written["repos"][str(item)] = apply_adapters(repo_doc, repo_out, names=adapters or ["code"], repo=item)
     if open_pr:
-        require("pr", {"repo": str(repo) if repo else None, "merge": False})
-        written["pull_request"] = _open_review_pr(repo, out_dir, written)
+        require("pr", {"repo": str(repo) if repo else None, "repos": [str(path) for path in repos], "merge": False})
+        if len(repos) <= 1:
+            written["pull_request"] = _open_review_pr(repo, out_dir, written)
+        else:
+            opened = []
+            for item in repos:
+                repo_written = (written.get("repos") or {}).get(str(item)) or {}
+                patch = Path(repo_written.get("code") or "")
+                if not patch.exists() or "--- a/" not in patch.read_text(encoding="utf-8"):
+                    continue
+                opened.append(_open_review_pr(item, Path(out_dir) / "repos" / item.name, repo_written))
+            written["pull_request"] = "\n".join(opened)
         written["merged"] = False
     return written
 
@@ -866,6 +941,66 @@ def _better_changes(previous: dict[str, Any], current: dict[str, Any]) -> list[d
     return changes
 
 
+def _attach_call_sites_many(doc: dict[str, Any], repos: list[Path], mapping: dict[str, Any] | None) -> dict[str, Any]:
+    from model_selector.mapping import _sites_for_task
+    from model_selector.scanners.scan import scan_repos
+
+    merged = dict(doc)
+    tasks = [dict(task) for task in doc.get("tasks") or []]
+    sites = [site.to_dict() for site in scan_repos(repos)]
+    mapping = mapping or {}
+    used: set[tuple[str, int, str]] = set()
+    for task in tasks:
+        matched = []
+        for site in _sites_for_task(str(task.get("task_id") or ""), sites, mapping, set()):
+            key = (str(site.get("file")), int(site.get("line") or 0), str(site.get("repo") or ""))
+            if key in used:
+                continue
+            used.add(key)
+            matched.append(site)
+        evidence = dict(task.get("evidence") or {})
+        evidence["call_sites"] = matched
+        task["evidence"] = evidence
+        task["call_sites"] = matched
+    merged["tasks"] = tasks
+    return merged
+
+
+def _decisions_for_repo(doc: dict[str, Any], repo: Path) -> dict[str, Any]:
+    label = str(Path(repo).resolve())
+    tasks = []
+    for task in doc.get("tasks") or []:
+        sites = [
+            site
+            for site in (task.get("call_sites") or (task.get("evidence") or {}).get("call_sites") or [])
+            if str(site.get("repo") or "") in {"", label}
+        ]
+        if not sites:
+            continue
+        copy = dict(task)
+        copy["call_sites"] = sites
+        evidence = dict(copy.get("evidence") or {})
+        evidence["call_sites"] = sites
+        copy["evidence"] = evidence
+        tasks.append(copy)
+    return {"tasks": tasks}
+
+
+def _warn_unmatched_steps(doc: dict[str, Any], repos: list[Path]) -> None:
+    if not repos:
+        return
+    missing = []
+    for task in doc.get("tasks") or []:
+        sites = task.get("call_sites") or (task.get("evidence") or {}).get("call_sites") or []
+        if not sites:
+            missing.append(str(task.get("task_id") or ""))
+    if missing:
+        print(
+            "Warning: these steps matched no call site in the given repos: " + ", ".join(missing),
+            file=__import__("sys").stderr,
+        )
+
+
 def _tasks_from_sites(sites) -> list[TaskSpec]:
     grouped: dict[str, TaskSpec] = {}
     for site in sites:
@@ -966,6 +1101,80 @@ def _candidates_and_why(plan_doc: dict[str, Any]) -> tuple[dict[str, list], dict
             for s in task.get("suggestions") or []
         ]
     return by_task, why
+
+
+def _maybe_reason_plan(
+    tasks: list[TaskSpec],
+    *,
+    design_path: Path,
+    repos: list[Path],
+    cfg: dict[str, Any],
+    offline: bool,
+    out_dir: Path,
+    reason_flow: bool | None,
+) -> list[TaskSpec]:
+    """Use the reasoner for a free-form doc, an explicit request, or a doc plus repos."""
+    from model_selector.design import parse_design, read_design
+    from model_selector.gates import ApprovalRequired
+    from model_selector.reasoned_flow import approve_flow, draft_design_flow, tasks_from_flow
+    from model_selector.scanners.scan import scan_repos
+
+    text = read_design(design_path)
+    structured = bool(parse_design(text))
+    wanted = bool(reason_flow) or bool(cfg.get("reasoned_flow")) or bool(repos) or not structured
+    if not wanted:
+        return tasks
+    sites = scan_repos(repos) if repos else []
+    try:
+        flow = draft_design_flow(
+            text,
+            cfg=cfg,
+            offline=offline,
+            out_dir=out_dir,
+            sites=sites,
+            repos=repos,
+            structured=structured,
+        )
+        if not flow:
+            return tasks
+        approve_flow(out_dir)
+    except ApprovalRequired as exc:
+        if "design-send" in str(exc):
+            print("Sending the design doc was not approved. Using the rule-based design parser.", file=__import__("sys").stderr)
+            return tasks
+        raise
+    if structured:
+        # Keep YAML task ids, types, choices, and examples exactly. Flow order can still change.
+        ordered = tasks_from_flow(flow, tasks)
+        by_id = {task.id: task for task in tasks}
+        kept = []
+        for task in ordered:
+            original = by_id.get(task.id)
+            kept.append(original or task)
+        return kept or tasks
+    drafted = tasks_from_flow(flow, tasks)
+    if drafted:
+        return drafted
+    from model_selector.infer import infer_task_type, suggested_grader
+    from model_selector.models import TaskSpec as Spec
+
+    built = []
+    for step in flow.get("steps") or []:
+        step_id = str(step.get("id") or "")
+        if not step_id:
+            continue
+        task_type = infer_task_type(str(step.get("purpose") or step_id))
+        built.append(
+            Spec(
+                id=step_id,
+                name=step_id,
+                task_type=task_type,
+                description=str(step.get("purpose") or ""),
+                grader=suggested_grader(task_type),
+                examples=list(step.get("examples") or []),
+            )
+        )
+    return built or tasks
 
 
 def _tasks_from_design_input(

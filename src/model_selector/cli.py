@@ -23,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_suggest = sub.add_parser("suggest", help="Propose candidates and write an editable test plan")
     p_suggest.add_argument("design", type=Path, nargs="?", help="Design doc")
-    p_suggest.add_argument("--repo", type=Path, help="Repo to scan instead of a design doc")
+    p_suggest.add_argument("--repo", type=Path, action="append", help="Repo to scan. Repeat for several repos.")
     p_suggest.add_argument("--out", type=Path, default=Path(".model-selector/suggest"))
     p_suggest.add_argument("--offline", action="store_true")
     _gates(p_suggest)
@@ -36,13 +36,16 @@ def main(argv: list[str] | None = None) -> int:
     p_plan.add_argument("--samples-approved", type=Path, help="Reviewed samples JSONL with approved=true")
     p_plan.add_argument("--suggest-only", action="store_true", help="Stop after writing the test plan")
     p_plan.add_argument("--test-plan", type=Path, help="Edited test-plan.yaml to run instead of a fresh suggestion")
-    p_plan.add_argument("--repo", type=Path, help="Repo to scan so plan decisions include call sites")
+    p_plan.add_argument("--repo", type=Path, action="append", help="Repo to scan. Repeat for several repos.")
+    p_plan.add_argument("--reason-flow", action="store_true", help="Draft an ordered flow from the scanned code")
     p_plan.add_argument("--map", dest="mapping", type=Path, help="Optional design-to-code mapping YAML")
     p_plan.add_argument("--vision", action="store_true", help="Send a raster diagram to the configured vision model after the send gate")
     p_plan.add_argument("--confirm-steps", action="store_true", help="Accept vision-extracted steps and continue the plan")
 
     p_audit = sub.add_parser("audit", help="Scan a repo, run candidates, write a report and patch")
-    p_audit.add_argument("repo", type=Path)
+    p_audit.add_argument("repo", type=Path, nargs="?", help="Repo to scan")
+    p_audit.add_argument("--repo", dest="repos", type=Path, action="append", default=[], help="Additional repo. Repeat for several repos.")
+    p_audit.add_argument("--reason-flow", action="store_true", help="Draft an ordered flow from the scanned code")
     _common(p_audit)
     p_audit.add_argument("--logs", type=Path, action="append", default=[], help="JSONL/CSV input dump (repeatable)")
     p_audit.add_argument("--evals", type=Path)
@@ -82,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     p_flow = sub.add_parser("flow", help="Ordered approval flow: calibration, data, plan, spend, rounds, PR")
     p_flow.add_argument("design", type=Path, nargs="?", help="Design doc")
     p_flow.add_argument("--example", type=Path, help="Runtime example directory")
-    p_flow.add_argument("--repo", type=Path, help="Repo that receives the review PR")
+    p_flow.add_argument("--repo", type=Path, action="append", help="Repo that receives the review PR. Repeat for several repos.")
     p_flow.add_argument("--logs", type=Path, action="append", default=[])
     p_flow.add_argument("--open-pr", action="store_true", help="Open a reviewable PR. Never merges.")
     _common(p_flow)
@@ -99,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     p_apply = sub.add_parser("apply", help="Write gateway configs and a code patch from model-decisions.yaml")
     p_apply.add_argument("decisions", type=Path)
     p_apply.add_argument("--out", type=Path, default=Path("adapters"))
-    p_apply.add_argument("--repo", type=Path)
+    p_apply.add_argument("--repo", type=Path, action="append", help="Repo to patch. Repeat for several repos.")
     p_apply.add_argument("--adapter", action="append", dest="adapters")
     p_apply.add_argument("--map", dest="mapping", type=Path, help="Optional design-to-code mapping YAML")
     p_apply.add_argument("--open-pr", action="store_true", help="Open a reviewable PR. Never merges.")
@@ -130,10 +133,10 @@ def main(argv: list[str] | None = None) -> int:
     p_hash.add_argument("--decisions", type=Path)
     p_hash.add_argument("--config", type=Path)
     p_hash.add_argument("--design", type=Path)
-    p_hash.add_argument("--repo", type=Path)
+    p_hash.add_argument("--repo", type=Path, action="append")
 
     args = parser.parse_args(argv)
-    for name in ("design", "repo", "out", "config", "evals", "logs", "example", "decisions", "mapping", "test_plan", "next_round"):
+    for name in ("design", "repo", "repos", "out", "config", "evals", "logs", "example", "decisions", "mapping", "test_plan", "next_round"):
         value = getattr(args, name, None)
         if isinstance(value, Path):
             setattr(args, name, value.expanduser().resolve())
@@ -180,10 +183,14 @@ def main(argv: list[str] | None = None) -> int:
                 mapping_path=args.mapping,
                 vision=args.vision,
                 confirm_steps=args.confirm_steps,
+                reason_flow=True if getattr(args, "reason_flow", False) else None,
             )
         elif args.cmd == "audit":
+            repos = [item for item in ([args.repo] if args.repo else []) + list(args.repos or []) if item]
+            if not repos:
+                raise RuntimeError("audit needs a repo path or --repo")
             result = audit(
-                args.repo,
+                repos[0] if len(repos) == 1 else repos,
                 out_dir=args.out,
                 config_path=args.config,
                 offline=args.offline,
@@ -206,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
                 suggest_only=args.suggest_only,
                 test_plan_path=args.test_plan,
                 allow_unscrubbed=args.allow_unscrubbed_pii,
+                reason_flow=True if getattr(args, "reason_flow", False) else None,
             )
         elif args.cmd == "loop":
             result = run_loop(
@@ -321,9 +329,11 @@ def main(argv: list[str] | None = None) -> int:
                     "offline": False,
                 }
             elif args.repo:
+                repos = args.repo if isinstance(args.repo, list) else [args.repo]
                 payload = {
                     "cmd": "audit",
-                    "repo": str(args.repo.resolve()),
+                    "repo": str(repos[0].resolve()) if len(repos) == 1 else None,
+                    "repos": [str(path.resolve()) for path in repos] if len(repos) > 1 else None,
                     "config": hash_file(args.config),
                     "logs": [],
                     "evals": hash_tree(args.evals),

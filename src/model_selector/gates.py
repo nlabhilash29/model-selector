@@ -19,7 +19,7 @@ from model_selector.secrets import redact_mapping
 # Ordered developer gates. calibration and plan run before any model call.
 # logs is data-access. spend is the hard cap. round is the between-rounds pick.
 # pr is the final reviewable pull request. Nothing auto-merges.
-GATES = ("calibration", "logs", "plan", "send", "spend", "judge", "round", "write", "pr", "watch")
+GATES = ("calibration", "logs", "design-send", "flow-send", "flow", "plan", "send", "spend", "judge", "round", "write", "pr", "watch")
 APPROVAL_MAX_AGE = timedelta(hours=24)
 
 
