@@ -25,11 +25,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "synthetic_per_example": 2,
     "max_error_rate": 0.25,
     "estimate_safety_margin": 1.5,
-    "generator_family": "openai",
-    "judge_family": "anthropic",
+    "generator_family": "",
+    "judge_family": "",
     "judge_model": "",
     "generator_model": "",
-    "provider": "litellm",
+    "provider": "",
     # Live candidates are not hardcoded per tier. They come from the user's
     # config, the reasoning-model suggester, and the gateway model list.
     "candidates": [],
@@ -44,6 +44,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "flow_max_chars": 24000,
     "flow_exclude": [],
     "repos": [],
+    # Saved gate approvals for repeat and CI runs. Each row names gate, model, gateway, purpose, and cap.
+    "preapprovals": [],
     "offline_candidates": [
         {
             "id": "code",
@@ -154,6 +156,9 @@ def load_config(path: Path | None = None, offline: bool = False) -> dict[str, An
         cfg["generator_family"] = "openai"
     validate_config(cfg)
     _apply_scrub_allowlist(cfg, config_path)
+    from model_selector.gates import set_preapprovals
+
+    set_preapprovals(cfg.get("preapprovals") or [])
     return cfg
 
 

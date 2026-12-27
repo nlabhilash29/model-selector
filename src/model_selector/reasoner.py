@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any, Protocol
 
 from model_selector.live_catalog import catalog_brief, find_catalog_model
@@ -41,6 +42,172 @@ class Reasoner(Protocol):
         ...
 
 
+MISSING_REASONING = (
+    "A reasoning model is required for a live Plan or Audit. "
+    "Set MODEL_SELECTOR_REASONING_MODEL and MODEL_SELECTOR_REASONING_PROVIDER, "
+    "or set reasoning_model and reasoning_provider in model-selector.yaml, "
+    "or set judge_model and provider. Nothing is chosen for you. No plan was written."
+)
+
+
+def resolve_reasoning(cfg: dict[str, Any] | None = None) -> dict[str, str]:
+    """Pick the reasoning model and gateway the same way everywhere.
+
+    Order: environment variables, then reasoning_* in config, then judge_model
+    and provider. Empty means the developer has not chosen one.
+    """
+    cfg = cfg or {}
+    answered = cfg.get("_reasoning_answer") if isinstance(cfg.get("_reasoning_answer"), dict) else {}
+    model, model_source = _first_set(
+        (os.environ.get("MODEL_SELECTOR_REASONING_MODEL"), "env var MODEL_SELECTOR_REASONING_MODEL"),
+        (cfg.get("reasoning_model"), "config reasoning_model"),
+        (cfg.get("judge_model"), "judge_model"),
+        (answered.get("model"), "answer given this run"),
+    )
+    provider, provider_source = _first_set(
+        (os.environ.get("MODEL_SELECTOR_REASONING_PROVIDER"), "env var MODEL_SELECTOR_REASONING_PROVIDER"),
+        (cfg.get("reasoning_provider"), "config reasoning_provider"),
+        (cfg.get("provider"), "config provider"),
+        (answered.get("provider"), "answer given this run"),
+    )
+    return {
+        "model": model,
+        "provider": provider,
+        "model_source": model_source,
+        "provider_source": provider_source,
+    }
+
+
+def _first_set(*pairs: tuple[Any, str]) -> tuple[str, str]:
+    for value, source in pairs:
+        text = str(value or "").strip()
+        if text:
+            return text, source
+    return "", ""
+
+
+def reasoning_summary(cfg: dict[str, Any] | None = None) -> dict[str, str]:
+    cfg = cfg or {}
+    resolved = resolve_reasoning(cfg)
+    return {
+        "reasoning_model": resolved["model"],
+        "reasoning_provider": resolved["provider"],
+        "reasoning_model_source": str(cfg.get("_reasoning_model_source") or resolved["model_source"]),
+        "reasoning_provider_source": str(cfg.get("_reasoning_provider_source") or resolved["provider_source"]),
+    }
+
+
+def ensure_reasoning_model(
+    cfg: dict[str, Any],
+    *,
+    offline: bool,
+    config_path: Path | None = None,
+) -> dict[str, str]:
+    """Require a reasoning model before a live plan, audit, or suggestion.
+
+    Interactive runs ask once. Non-interactive runs, and a declined answer, stop.
+    """
+    if offline:
+        return {
+            "model": "offline-mock",
+            "provider": "mock",
+            "model_source": "offline",
+            "provider_source": "offline",
+        }
+    resolved = resolve_reasoning(cfg)
+    if resolved["model"] and resolved["provider"]:
+        cfg["reasoning_model"] = resolved["model"]
+        cfg["reasoning_provider"] = resolved["provider"]
+        if not cfg.get("_reasoning_model_source"):
+            cfg["_reasoning_model_source"] = resolved["model_source"]
+        if not cfg.get("_reasoning_provider_source"):
+            cfg["_reasoning_provider_source"] = resolved["provider_source"]
+        return resolved
+    if cfg.get("_reasoning_asked"):
+        raise RuntimeError(MISSING_REASONING)
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if not stdin_is_interactive():
+        raise RuntimeError(MISSING_REASONING)
+    cfg["_reasoning_asked"] = True
+    print(
+        "No reasoning model is set. A live run needs one. Nothing is chosen for you.",
+        flush=True,
+    )
+    model = ask("Reasoning model: ").strip()
+    provider = ask("Reasoning provider or gateway: ").strip()
+    if not model or not provider:
+        raise RuntimeError(MISSING_REASONING)
+    cfg["_reasoning_answer"] = {"model": model, "provider": provider}
+    cfg["reasoning_model"] = model
+    cfg["reasoning_provider"] = provider
+    cfg["_reasoning_model_source"] = "answer given this run"
+    cfg["_reasoning_provider_source"] = "answer given this run"
+    save = ask("Save the reasoning model to the config? [y/N] ", optional=True).strip().lower()
+    if save in {"y", "yes"}:
+        _save_reasoning(config_path or cfg.get("_config_path"), model, provider)
+    return resolve_reasoning(cfg)
+
+
+def _save_reasoning(config_path: Any, model: str, provider: str) -> None:
+    if not config_path:
+        print("No config file was given, so the reasoning model was not saved.", flush=True)
+        return
+    path = Path(config_path)
+    from model_selector.config import dump_yaml, load_yaml
+
+    data = load_yaml(path) if path.exists() else {}
+    if not isinstance(data, dict):
+        data = {}
+    data["reasoning_model"] = model
+    data["reasoning_provider"] = provider
+    dump_yaml(path, data)
+    print(f"Saved reasoning_model and reasoning_provider to {path}.", flush=True)
+
+
+def log_reasoning_call(
+    cfg: dict[str, Any] | None,
+    *,
+    purpose: str,
+    model: str,
+    provider: str,
+    cost_usd: float,
+    ok: bool,
+) -> None:
+    """Record one reasoning call in the run log and the run manifest."""
+    cfg = cfg or {}
+    out = cfg.get("_out_dir")
+    if not out:
+        return
+    folder = Path(out)
+    folder.mkdir(parents=True, exist_ok=True)
+    row = {
+        "purpose": purpose,
+        "model": model,
+        "provider": provider,
+        "cost_usd": float(cost_usd or 0.0),
+        "ok": bool(ok),
+    }
+    log_path = folder / "reasoning-calls.jsonl"
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, sort_keys=True) + "\n")
+    manifest_path = folder / "reasoning-manifest.json"
+    manifest: dict[str, Any] = {"calls": []}
+    if manifest_path.exists():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                manifest = loaded
+        except json.JSONDecodeError:
+            manifest = {"calls": []}
+    calls = list(manifest.get("calls") or [])
+    calls.append(row)
+    manifest["calls"] = calls
+    manifest["reasoning_model"] = model
+    manifest["reasoning_provider"] = provider
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+
 def get_reasoner(
     cfg: dict[str, Any] | None = None,
     *,
@@ -52,23 +219,14 @@ def get_reasoner(
     if offline:
         return OfflineReasoner()
     cfg = cfg or {}
-    model = (
-        os.environ.get("MODEL_SELECTOR_REASONING_MODEL")
-        or cfg.get("reasoning_model")
-        or cfg.get("judge_model")
-        or "anthropic/claude-sonnet-4.6"
-    )
-    provider = (
-        os.environ.get("MODEL_SELECTOR_REASONING_PROVIDER")
-        or cfg.get("reasoning_provider")
-        or cfg.get("provider")
-        or "litellm"
-    )
-    return ProviderReasoner(model=str(model), provider=str(provider), fallback=OfflineReasoner())
+    resolved = resolve_reasoning(cfg)
+    if not resolved["model"] or not resolved["provider"]:
+        raise RuntimeError(MISSING_REASONING)
+    return ProviderReasoner(model=resolved["model"], provider=resolved["provider"], cfg=cfg)
 
 
 class OfflineReasoner:
-    """Rule-based fallback. Used offline and when the reasoning model cannot be reached."""
+    """Rule-based offline test helper. Live runs do not use this."""
 
     def suggest_candidates(
         self,
@@ -163,12 +321,12 @@ class OfflineReasoner:
 
 
 class ProviderReasoner:
-    """Ask a configured reasoning model. Falls back to the rule-based list on failure."""
+    """Ask the configured reasoning model. A failed or empty answer stops the run."""
 
-    def __init__(self, *, model: str, provider: str, fallback: Reasoner | None = None) -> None:
+    def __init__(self, *, model: str, provider: str, cfg: dict[str, Any] | None = None) -> None:
         self.model = model
         self.provider_name = provider
-        self.fallback = fallback or OfflineReasoner()
+        self.cfg = cfg or {}
 
     def suggest_candidates(
         self,
@@ -177,11 +335,13 @@ class ProviderReasoner:
         limits: dict[str, Any],
     ) -> list[dict[str, Any]]:
         prompt = _suggest_prompt(task, catalog, limits)
-        parsed = self._complete_json(prompt)
+        parsed = self._complete_json(prompt, purpose="candidate suggestion")
         rows = _candidates_from_reasoner(parsed, catalog, task)
         if rows:
             return rows
-        return self.fallback.suggest_candidates(task, catalog, limits)
+        raise RuntimeError(
+            "The reasoning model returned no usable candidates. No plan was written."
+        )
 
     def analyse_failures(
         self,
@@ -192,11 +352,13 @@ class ProviderReasoner:
         limits: dict[str, Any],
     ) -> dict[str, Any]:
         prompt = _analyse_prompt(task, failed_cases, results, catalog, limits)
-        parsed = self._complete_json(prompt)
+        parsed = self._complete_json(prompt, purpose="failure analysis")
         if isinstance(parsed, dict) and parsed.get("likely_cause") in CAUSE_LABELS:
             nxt = _candidates_from_reasoner(parsed, catalog, task) or parsed.get("next_candidates") or []
             if not nxt:
-                nxt = self.fallback.suggest_candidates(task, catalog, limits)[:3]
+                raise RuntimeError(
+                    "The reasoning model returned no next candidates. The round was not advanced."
+                )
             return {
                 "likely_cause": parsed.get("likely_cause"),
                 "explanation": str(parsed.get("explanation") or "").strip()
@@ -204,9 +366,11 @@ class ProviderReasoner:
                 "next_candidates": nxt,
                 "source": "reasoning-model",
             }
-        return self.fallback.analyse_failures(task, failed_cases, results, catalog, limits)
+        raise RuntimeError(
+            "The reasoning model returned nothing usable for failure analysis. The round was not advanced."
+        )
 
-    def _complete_json(self, prompt: str) -> Any:
+    def _complete_json(self, prompt: str, *, purpose: str) -> Any:
         provider = get_provider(self.provider_name, offline=False)
         candidate = Candidate(
             id="reasoner",
@@ -219,10 +383,40 @@ class ProviderReasoner:
             output_mode="json",
         )
         task = TaskSpec(id="reasoner", name="reasoner", task_type="writing")
-        output = provider.complete(candidate, task, {"prompt": "selection"}, prompt)
-        if output.error:
-            return None
-        return _parse_json(output.text)
+        last_error = "The reasoning model returned nothing."
+        for _attempt in range(2):
+            try:
+                from model_selector.callguard import call_purpose
+
+                with call_purpose(purpose):
+                    output = provider.complete(candidate, task, {"prompt": "selection"}, prompt)
+            except Exception as exc:  # noqa: BLE001 — surface a plain stop after one retry
+                last_error = str(exc) or last_error
+                log_reasoning_call(
+                    self.cfg,
+                    purpose=purpose,
+                    model=self.model,
+                    provider=self.provider_name,
+                    cost_usd=0.0,
+                    ok=False,
+                )
+                continue
+            log_reasoning_call(
+                self.cfg,
+                purpose=purpose,
+                model=self.model,
+                provider=self.provider_name,
+                cost_usd=float(output.cost_usd or 0.0),
+                ok=not output.error and bool(output.text),
+            )
+            if output.error:
+                last_error = output.error
+                continue
+            parsed = _parse_json(output.text)
+            if parsed is not None:
+                return parsed
+            last_error = "The reasoning model returned output that could not be parsed."
+        raise RuntimeError(f"{last_error} No plan was written.")
 
 
 def _suggest_prompt(task: TaskSpec, catalog: dict[str, Any], limits: dict[str, Any]) -> str:
@@ -313,7 +507,7 @@ def _candidates_from_reasoner(parsed: Any, catalog: dict[str, Any], task: TaskSp
             "class": klass,
             "tier": klass,
             "model": catalog_row.get("model"),
-            "provider": row.get("provider") or catalog_row.get("provider") or "litellm",
+            "provider": row.get("provider") or catalog_row.get("provider") or "",
             "family": catalog_row.get("family") or "unknown",
             "supports_decisions": bool(catalog_row.get("supports_decisions")),
             "output_mode": "json" if task.structured_output else "text",

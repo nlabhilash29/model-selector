@@ -131,15 +131,19 @@ class GenericPipeline:
         missing = unapproved_steps(plan["calibration"])
         if require_calibration and missing:
             raise CalibrationRequired("Unapproved calibration steps are not run: " + ", ".join(missing[:12]))
-        provider = get_provider(offline=offline)
+        provider = get_provider("mock" if offline else None, offline=offline)
         tasks = {t.id: t for t in self.tasks()}
         per_step = {}
         for task_id, task in tasks.items():
+            if not offline:
+                raise RuntimeError(
+                    "A live runtime run needs a model and provider on each step. Nothing is chosen for you."
+                )
             cand = Candidate(
-                id="offline" if offline else "live",
+                id="offline",
                 tier="small",
-                model="mock-small" if offline else "",
-                provider="mock" if offline else "litellm",
+                model="mock-small",
+                provider="mock",
             )
             scores = []
             for case in self.cases().get(task_id) or []:

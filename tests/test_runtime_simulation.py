@@ -100,6 +100,10 @@ def test_judge_failure_is_loud_not_overlap():
 
     task = TaskSpec(id="ho", name="ho", task_type="summarization", grader="llm_judge")
     case = EvalCase(id="c1", task_id="ho", input="notes", expected={"text": "Handover summary text here."})
+    from model_selector.callguard import record_approval
+
+    record_approval("plan", {})
+    record_approval("spend", {})
     score = _score_case(
         task,
         case,

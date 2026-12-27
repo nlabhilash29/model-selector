@@ -85,7 +85,12 @@ def _merge_discovered(catalog: dict[str, Any]) -> dict[str, Any]:
         from model_selector.discover import classify_model
         from model_selector.providers.registry import discover_models
 
-        live = discover_models()
+        from model_selector.callguard import approved_gates, call_purpose
+
+        if not ({"plan", "watch"} & approved_gates()):
+            return catalog
+        with call_purpose("catalog lookup"):
+            live = discover_models()
     except Exception:
         return catalog
     known = {str(m.get("model")) for m in catalog.get("models") or []}

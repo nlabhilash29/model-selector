@@ -19,7 +19,7 @@ from model_selector.secrets import redact_mapping
 # Ordered developer gates. calibration and plan run before any model call.
 # logs is data-access. spend is the hard cap. round is the between-rounds pick.
 # pr is the final reviewable pull request. Nothing auto-merges.
-GATES = ("calibration", "logs", "design-send", "flow-send", "flow", "plan", "send", "spend", "judge", "round", "write", "pr", "watch")
+GATES = ("calibration", "logs", "design-send", "flow-send", "flow", "plan", "send", "spend", "judge", "lookup", "round", "write", "pr", "watch")
 APPROVAL_MAX_AGE = timedelta(hours=24)
 
 
@@ -83,6 +83,10 @@ def configure(
 ) -> ApprovalState:
     global _STATE
     _reject_env_bypass()
+    from model_selector.callguard import reset_calls
+
+    reset_calls()
+    set_preapprovals([])
     _STATE = ApprovalState(
         flags=set(flags or []),
         approvals_file=approvals_file,
@@ -114,9 +118,13 @@ def require(gate: str, summary: dict[str, Any]) -> None:
     if state.dry_run:
         _audit(gate, "dry-run", record["summary"], state)
         return
-    if gate in state.flags or state.approved_in_file(gate):
+    if gate in state.flags or state.approved_in_file(gate) or _preapproved(gate, record["summary"]):
+        state.flags.add(gate)
         _audit(gate, "approved", record["summary"], state)
         _record_yaml(gate, "approved", record["summary"], state)
+        from model_selector.callguard import record_approval
+
+        record_approval(gate, record["summary"])
         return
     from model_selector.interactive import stdin_is_interactive
 
@@ -125,8 +133,12 @@ def require(gate: str, summary: dict[str, Any]) -> None:
 
         answer = ask(f"Approve {gate}? [y/N] ", optional=True).strip().lower()
         if answer in {"y", "yes"}:
+            state.flags.add(gate)
             _audit(gate, "approved", record["summary"], state)
             _record_yaml(gate, "approved", record["summary"], state)
+            from model_selector.callguard import record_approval
+
+            record_approval(gate, record["summary"])
             return
         _audit(gate, "denied", record["summary"], state)
         raise ApprovalRequired(f"Gate {gate} was not approved. Nothing further was done.")
@@ -135,6 +147,34 @@ def require(gate: str, summary: dict[str, Any]) -> None:
         f"Gate {gate} needs explicit approval. Re-run with --approve-{gate} "
         f"or a reviewed approvals file bound to this plan hash. A blanket yes is not accepted."
     )
+
+
+_PREAPPROVALS: list[dict[str, Any]] = []
+
+
+def set_preapprovals(rows: list[dict[str, Any]] | None) -> None:
+    """Load saved gate approvals from config. Repeat and CI runs use these."""
+    global _PREAPPROVALS
+    _PREAPPROVALS = [row for row in (rows or []) if isinstance(row, dict)]
+
+
+def _preapproved(gate: str, summary: dict[str, Any]) -> bool:
+    for row in _PREAPPROVALS:
+        if str(row.get("gate") or "") != gate:
+            continue
+        if not row.get("model") or not row.get("gateway") or not row.get("purpose") or row.get("cap") is None:
+            continue
+        model = str(summary.get("reasoning_model") or summary.get("model") or summary.get("judge_model") or "")
+        gateway = str(summary.get("reasoning_provider") or summary.get("host") or summary.get("gateway") or summary.get("judge_provider") or "")
+        if model and model != str(row.get("model")):
+            continue
+        if gateway and gateway != str(row.get("gateway")):
+            continue
+        cap = summary.get("cap_usd", summary.get("budget_usd", summary.get("estimated_cost_usd")))
+        if cap is not None and float(cap) > float(row.get("cap")) + 1e-12:
+            continue
+        return True
+    return False
 
 
 def finish_dry_run() -> None:

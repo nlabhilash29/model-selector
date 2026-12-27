@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     p_plan.add_argument("--test-plan", type=Path, help="Edited test-plan.yaml to run instead of a fresh suggestion")
     p_plan.add_argument("--repo", type=Path, action="append", help="Repo to scan. Repeat for several repos.")
     p_plan.add_argument("--reason-flow", action="store_true", help="Draft an ordered flow from the design doc and code")
-    p_plan.add_argument("--no-reasoned-flow", action="store_true", help="Skip the reasoned flow and use the rule-based parser")
+    p_plan.add_argument("--no-reasoned-flow", action="store_true", help="Use only the YAML steps written in the design doc")
     p_plan.add_argument("--map", dest="mapping", type=Path, help="Optional design-to-code mapping YAML")
     p_plan.add_argument("--vision", action="store_true", help="Send a raster diagram to the configured vision model after the send gate")
     p_plan.add_argument("--confirm-steps", action="store_true", help="Accept vision-extracted steps and continue the plan")
@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("repo", type=Path, nargs="?", help="Repo to scan")
     p_audit.add_argument("--repo", dest="repos", type=Path, action="append", default=[], help="Additional repo. Repeat for several repos.")
     p_audit.add_argument("--reason-flow", action="store_true", help="Draft an ordered flow from the scanned code")
-    p_audit.add_argument("--no-reasoned-flow", action="store_true", help="Skip the reasoned flow and use the static call-site list")
+    p_audit.add_argument("--no-reasoned-flow", action="store_true", help="Use only explicit YAML steps. Audit stops if none were written.")
     _common(p_audit)
     p_audit.add_argument("--logs", type=Path, action="append", default=[], help="JSONL/CSV input dump (repeatable)")
     p_audit.add_argument("--evals", type=Path)
@@ -126,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     prov_sub.add_parser("list")
     p_test = prov_sub.add_parser("test")
     p_test.add_argument("name")
+    _gates(p_test)
 
     p_clean = sub.add_parser("clean-data", help="Delete locally stored pulled records")
     p_clean.add_argument("--yes-clean", action="store_true", help="Required. Deletes .model-selector/data")
@@ -290,7 +291,21 @@ def main(argv: list[str] | None = None) -> int:
             elif args.prov_cmd == "list":
                 result = {"providers": list_configured()}
             else:
-                result = test_provider(args.name)
+                from model_selector.gates import require
+
+                require(
+                    "lookup",
+                    {
+                        "purpose": "health check",
+                        "model": "gateway model list",
+                        "gateway": args.name,
+                        "estimated_cost_usd": 0.0,
+                    },
+                )
+                from model_selector.callguard import call_purpose
+
+                with call_purpose("health check"):
+                    result = test_provider(args.name)
                 print(json.dumps(_public_result(result), indent=2, default=str))
                 return 0 if result.get("ok") else 1
         elif args.cmd == "report":
@@ -397,7 +412,7 @@ def _gates(p: argparse.ArgumentParser) -> None:
 
 
 def _configure_gates(args: argparse.Namespace) -> None:
-    flags = {gate for gate in GATES if getattr(args, f"approve_{gate}", False)}
+    flags = {gate for gate in GATES if getattr(args, "approve_" + gate.replace("-", "_"), False)}
     configure(
         flags=flags,
         approvals_file=getattr(args, "approvals", None),

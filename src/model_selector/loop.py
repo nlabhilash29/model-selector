@@ -16,7 +16,7 @@ from model_selector.interactive import stdin_is_interactive
 from model_selector.live_catalog import build_live_catalog
 from model_selector.models import Candidate, EvalCase, TaskSpec
 from model_selector.privacy import restrict_dir, restrict_file, safe_write_text
-from model_selector.reasoner import Reasoner, get_reasoner
+from model_selector.reasoner import Reasoner, get_reasoner, resolve_reasoning
 from model_selector.report.render import write_report
 from model_selector.synth import cases_from_examples, generate_synthetic
 from model_selector.workspace import write_eval_files
@@ -179,6 +179,11 @@ def run_loop(
     preview_cases = cfg.get("_runtime_cases") or _preview_cases(tasks, evals_dir=evals_dir)
     preview_cases = prepare_tasks(tasks, preview_cases, cfg, repo=runtime_dir)
     catalog = build_live_catalog(offline=offline, live=not offline)
+    if not offline:
+        from model_selector.reasoner import ensure_reasoning_model
+
+        cfg["_out_dir"] = str(out_dir)
+        ensure_reasoning_model(cfg, offline=False, config_path=config_path)
     active_reasoner = get_reasoner(cfg, offline=offline, override=reasoner)
     # Plan estimates use the examples already in the design. Extra synthetic cases
     # are generated only after the developer approves the plan.
@@ -218,7 +223,28 @@ def run_loop(
         if approve_plan:
             current().flags.add("plan")
         if approve_plan or stdin_is_interactive():
-            require("plan", {"priority": policy.get("priority"), "limits": policy.get("limits"), "max_rounds": plan.get("max_rounds")})
+            from model_selector.reasoner import reasoning_summary
+
+            require(
+                "plan",
+                {
+                    "priority": policy.get("priority"),
+                    "limits": policy.get("limits"),
+                    "max_rounds": plan.get("max_rounds"),
+                    **reasoning_summary(cfg if not offline else {}),
+                    **(
+                        {
+                            "reasoning_model": "offline-mock",
+                            "reasoning_provider": "mock",
+                            "reasoning_model_source": "offline",
+                            "reasoning_provider_source": "offline",
+                            "notice": "Offline test output. This is not a real plan.",
+                        }
+                        if offline
+                        else {}
+                    ),
+                },
+            )
         else:
             raise ApprovalRequired("plan")
     except ApprovalRequired:
@@ -336,9 +362,11 @@ def build_selection_plan(
         "targets": cfg.get("targets"),
         "offline": offline,
         "reasoning": {
-            "model": cfg.get("reasoning_model") or ("offline-fallback" if offline else "configured"),
-            "provider": cfg.get("reasoning_provider") or cfg.get("provider"),
-            "fallback": "rule-based",
+            "model": "offline-mock" if offline else resolve_reasoning(cfg)["model"],
+            "provider": "mock" if offline else resolve_reasoning(cfg)["provider"],
+            "model_source": "offline" if offline else (cfg.get("_reasoning_model_source") or ""),
+            "provider_source": "offline" if offline else (cfg.get("_reasoning_provider_source") or ""),
+            "fallback": "offline-test-only" if offline else "none",
         },
         "steps": steps,
         "priors_notice": (
@@ -350,8 +378,14 @@ def build_selection_plan(
 
 
 def render_plan_screen(plan: dict[str, Any]) -> str:
+    reasoning = plan.get("reasoning") or {}
     lines = [
         "Selection plan (nothing runs until you approve it)",
+        (
+            f"Reasoning model: {reasoning.get('model')} ({reasoning.get('provider')}), "
+            f"model from {reasoning.get('model_source') or 'unset'}, "
+            f"provider from {reasoning.get('provider_source') or 'unset'}"
+        ),
         f"Max rounds: {plan.get('max_rounds')}",
         f"Test budget: ${float(plan.get('test_budget_usd') or plan.get('loop_budget_usd') or 0):.4f}",
         (

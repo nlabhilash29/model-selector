@@ -252,7 +252,7 @@ def _from_model(
         "class": model.get("class"),
         "tier": model.get("class"),
         "model": model.get("model"),
-        "provider": model.get("provider") or "litellm",
+        "provider": model.get("provider") or "",
         "family": model.get("family") or "unknown",
         "supports_decisions": bool(model.get("supports_decisions")),
         "decision_adapter": model.get("decision_adapter"),
@@ -400,7 +400,7 @@ def _keep_configured_providers(catalog: dict[str, Any]) -> dict[str, Any]:
     litellm = bool(os.environ.get("LITELLM_BASE_URL"))
     kept = []
     for model in catalog.get("models") or []:
-        provider = model.get("provider") or "litellm"
+        provider = model.get("provider") or ""
         if provider in {"code", "mock"}:
             kept.append(model)
             continue

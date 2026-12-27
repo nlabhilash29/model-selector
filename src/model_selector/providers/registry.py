@@ -127,26 +127,61 @@ class RouterProvider(Provider):
             "decisions",
         }:
             return self.decide(candidate, task, case_input)
+        from model_selector.callguard import current_purpose, guard_model_call, log_call
+
+        approval_id = guard_model_call(candidate)
         plugin = _plugin_for(candidate)
-        return plugin.complete(candidate, task, case_input, prompt)
+        output = plugin.complete(candidate, task, case_input, prompt)
+        log_call(
+            model=candidate.model,
+            provider=candidate.provider,
+            purpose=current_purpose() or "benchmark",
+            approval_id=approval_id,
+            cost_usd=float(output.cost_usd or 0.0),
+        )
+        return output
 
     def complete_vision(self, candidate: Candidate, task: TaskSpec, prompt: str, data_url: str) -> ModelOutput:
-        plugin = _plugin_for(candidate)
-        if not hasattr(plugin, "complete_vision"):
-            return ModelOutput(error=f"{plugin.name} cannot send images")
-        return plugin.complete_vision(candidate, task, prompt, data_url)
+        from model_selector.callguard import call_purpose, guard_model_call, log_call
+
+        with call_purpose("vision"):
+            approval_id = guard_model_call(candidate, purpose="vision")
+            plugin = _plugin_for(candidate)
+            if not hasattr(plugin, "complete_vision"):
+                return ModelOutput(error=f"{plugin.name} cannot send images")
+            output = plugin.complete_vision(candidate, task, prompt, data_url)
+            log_call(
+                model=candidate.model,
+                provider=candidate.provider,
+                purpose="vision",
+                approval_id=approval_id,
+                cost_usd=float(output.cost_usd or 0.0),
+            )
+            return output
 
     def decide(self, candidate: Candidate, task: TaskSpec, case_input: Any) -> ModelOutput:
         if candidate.provider == "mock" or str(candidate.model).startswith("mock-"):
             return self._mock.decide(candidate, task, case_input)
+        from model_selector.callguard import current_purpose, guard_model_call, log_call
         from model_selector.providers.decisions import decide_with_adapter
 
-        return decide_with_adapter(candidate, task, case_input)
+        approval_id = guard_model_call(candidate)
+        output = decide_with_adapter(candidate, task, case_input)
+        log_call(
+            model=candidate.model,
+            provider=candidate.provider,
+            purpose=current_purpose() or "benchmark",
+            approval_id=approval_id,
+            cost_usd=float(output.cost_usd or 0.0),
+        )
+        return output
 
 
 def _plugin_for(candidate: Candidate):
-    name = candidate.provider or "openai"
-    if name in {"litellm", "router", "auto", ""}:
+    name = candidate.provider or ""
+    if not name:
+        raise RuntimeError("A candidate has no provider. Set provider on that candidate. Nothing is chosen for you.")
+    if name in {"litellm", "router", "auto"}:
         name = _fallback_chat_host(candidate.model)
     try:
         return get_plugin(name)
@@ -184,7 +219,12 @@ def _fallback_chat_host(model: str) -> str:
         return "litellm"
     if os.environ.get("OPENROUTER_API_KEY"):
         return "openrouter"
-    return preferred or "openai"
+    if preferred:
+        return preferred
+    raise RuntimeError(
+        "The candidate provider is a router name, and no host key is set for that model. "
+        "Set the candidate provider to the gateway that should receive the call."
+    )
 
 
 def list_configured() -> list[dict[str, Any]]:
@@ -214,6 +254,14 @@ def add_provider(name: str, kind: str, **fields: Any) -> dict[str, Any]:
 
 
 def test_provider(name: str) -> dict[str, Any]:
+    from model_selector.callguard import authorize_call, call_purpose
+
+    with call_purpose("health check"):
+        authorize_call(model="gateway model list", provider=name, purpose="health check")
+        return _test_provider(name)
+
+
+def _test_provider(name: str) -> dict[str, Any]:
     plugin = get_plugin(name)
     try:
         result = plugin.test_connection()
@@ -226,6 +274,15 @@ def test_provider(name: str) -> dict[str, Any]:
 
 def discover_models() -> list[dict[str, Any]]:
     """List models from every configured provider. Failures are recorded, not raised."""
+    from model_selector.callguard import authorize_call, call_purpose, current_purpose
+
+    purpose = current_purpose() or "catalog lookup"
+    with call_purpose(purpose):
+        authorize_call(model="gateway model list", provider="gateway", purpose=purpose)
+        return _discover_models()
+
+
+def _discover_models() -> list[dict[str, Any]]:
     found = []
     names = [row["name"] for row in list_configured() if row.get("configured")]
     if not names:

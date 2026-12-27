@@ -27,7 +27,7 @@ _CALL = re.compile(r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(""")
 
 
 def reasoned_flow_enabled(cfg: dict[str, Any], repo_count: int, flag: bool | None = None) -> bool:
-    """On by default for one repo or many. Opt out with reasoned_flow: false."""
+    """On by default. Off means the developer will supply explicit YAML steps."""
     del repo_count
     if flag is False:
         return False
@@ -36,6 +36,12 @@ def reasoned_flow_enabled(cfg: dict[str, Any], repo_count: int, flag: bool | Non
     if "reasoned_flow" in cfg and cfg.get("reasoned_flow") is False:
         return False
     return True
+
+
+YAML_ONLY = (
+    "Reasoned flow is off. This run uses only the YAML steps you wrote in the design doc. "
+    "No YAML steps were found, so no plan was written. Add YAML task blocks, or leave reasoned flow on."
+)
 
 
 def draft_design_flow(
@@ -48,14 +54,17 @@ def draft_design_flow(
     repos: list[Path] | None = None,
     structured: bool = False,
 ) -> dict[str, Any] | None:
-    """Draft a flow from a design doc. None means use the rule-based parser."""
-    model = str(cfg.get("reasoning_model") or "")
+    """Draft a flow from a design doc. A live run stops if the reasoner cannot draft one."""
     if offline:
-        print("Offline mode uses the rule-based design parser. The design doc was not sent.", flush=True)
+        print(
+            "Offline test output. This is not a real plan. The design doc was not sent.",
+            flush=True,
+        )
         return None
-    if not model:
-        print("No reasoning model is configured. Using the rule-based design parser.", flush=True)
-        return None
+    from model_selector.reasoner import ensure_reasoning_model, resolve_reasoning
+
+    ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
+    resolved = resolve_reasoning(cfg)
     cleaned = redact_text(scrub(design_text or ""))
     limit = int(cfg.get("flow_max_chars") or 24000)
     cleaned = cleaned[:limit]
@@ -70,8 +79,8 @@ def draft_design_flow(
     require(
         "design-send",
         {
-            "model": model,
-            "host": cfg.get("reasoning_provider") or cfg.get("provider") or "",
+            "model": resolved["model"],
+            "host": resolved["provider"],
             "chars": len(cleaned),
             "lines": cleaned.count("\n") + 1,
             "repos": [str(path) for path in (repos or [])],
@@ -79,8 +88,7 @@ def draft_design_flow(
     )
     drafted = _live_design_draft(cleaned, cfg, sites or [])
     if not drafted:
-        print("The reasoning model did not return a flow. Using the rule-based design parser.", flush=True)
-        return None
+        raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
     if structured:
         drafted["honoured_structured_tasks"] = True
     if sites:
@@ -109,22 +117,28 @@ def draft_flow(
     _write_manifest(out_dir, manifest)
     source = "mock-reasoner"
     if not offline and send_code and packets:
+        from model_selector.reasoner import ensure_reasoning_model
+
+        ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
         summary = _send_summary(manifest, cfg)
         from model_selector.gates import require
 
         require("flow-send", summary)
         drafted = _live_draft(packets, cfg, design_text)
-        if drafted:
-            source = "reasoner"
-        else:
-            drafted = _mock_draft(sites, repos, design_text)
-            source = "static-fallback"
+        if not drafted:
+            raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
+        source = "reasoner"
+    elif not offline:
+        raise RuntimeError(
+            "A live Audit needs to send scrubbed code to the reasoning model. "
+            "Code sending is off, so no plan was written."
+        )
     else:
         drafted = _mock_draft(sites, repos, design_text)
-        if not send_code:
-            print("Code was not sent. The draft flow uses the static scan only.", flush=True)
-        elif offline:
-            print("Offline mode drafted the flow locally. No code left this machine.", flush=True)
+        print(
+            "Offline test output. This is not a real plan. No code left this machine.",
+            flush=True,
+        )
     drafted["source"] = source
     drafted["send_manifest"] = manifest
     _write_flow(out_dir / "flow.yaml", drafted)
@@ -322,11 +336,12 @@ def _window(path: Path, line: int, limit: int) -> str:
 
 
 def _send_summary(manifest: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
-    model = cfg.get("reasoning_model") or cfg.get("judge_model") or ""
-    provider = cfg.get("reasoning_provider") or cfg.get("provider") or ""
+    from model_selector.reasoner import resolve_reasoning
+
+    resolved = resolve_reasoning(cfg)
     return {
-        "model": model,
-        "host": provider,
+        "model": resolved["model"],
+        "host": resolved["provider"],
         "files": manifest.get("files") or [],
         "chars": manifest.get("chars") or 0,
         "skipped": len(manifest.get("skipped") or []),
@@ -337,31 +352,53 @@ def _live_draft(packets: list[dict[str, Any]], cfg: dict[str, Any], design_text:
     from model_selector.models import Candidate, TaskSpec
     from model_selector.providers.registry import RouterProvider
 
-    model = str(cfg.get("reasoning_model") or cfg.get("judge_model") or "")
-    provider = str(cfg.get("reasoning_provider") or cfg.get("provider") or "litellm")
-    if not model:
-        return None
+    from model_selector.reasoner import log_reasoning_call, resolve_reasoning
+
+    resolved = resolve_reasoning(cfg)
+    model = resolved["model"]
+    provider = resolved["provider"]
+    if not model or not provider:
+        raise RuntimeError("A reasoning model is required. No plan was written.")
     prompt = (
         "Draft the agent flow as JSON with keys steps, links, mismatches. "
-        "Each step has id, purpose, repo, from_steps, feeds, confidence. "
+        "Each step has id, purpose, task_type, repo, from_steps, feeds, confidence. "
         "Each link has from, to, confidence. Use only the supplied call sites.\n"
         + json.dumps({"call_sites": packets, "design": (design_text or "")[:4000]})
     )
     candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider)
     task = TaskSpec(id="flow", name="flow", task_type="extraction")
-    try:
-        output = RouterProvider().complete(candidate, task, prompt)
-    except Exception:
-        return None
-    parsed = output.parsed if isinstance(output.parsed, dict) else None
-    if not parsed and output.text:
+    last = "The reasoning model did not return a flow."
+    for _attempt in range(2):
         try:
-            parsed = json.loads(output.text)
-        except json.JSONDecodeError:
-            parsed = None
-    if not isinstance(parsed, dict) or not parsed.get("steps"):
-        return None
-    return parsed
+            from model_selector.callguard import call_purpose
+
+            with call_purpose("flow drafting"):
+                output = RouterProvider().complete(candidate, task, {"prompt": "flow"}, prompt)
+        except Exception as exc:  # noqa: BLE001
+            last = str(exc) or last
+            log_reasoning_call(cfg, purpose="flow drafting", model=model, provider=provider, cost_usd=0.0, ok=False)
+            continue
+        log_reasoning_call(
+            cfg,
+            purpose="flow drafting",
+            model=model,
+            provider=provider,
+            cost_usd=float(getattr(output, "cost_usd", 0.0) or 0.0),
+            ok=not getattr(output, "error", None),
+        )
+        if getattr(output, "error", None):
+            last = str(output.error)
+            continue
+        parsed = output.parsed if isinstance(output.parsed, dict) else None
+        if not parsed and output.text:
+            try:
+                parsed = json.loads(output.text)
+            except json.JSONDecodeError:
+                parsed = None
+        if isinstance(parsed, dict) and parsed.get("steps"):
+            return parsed
+        last = "The reasoning model returned output that could not be parsed."
+    raise RuntimeError(f"{last} No plan was written.")
 
 
 def _site_ref(site: CallSite) -> dict[str, Any]:
@@ -377,29 +414,54 @@ def _live_design_draft(design_text: str, cfg: dict[str, Any], sites: list[CallSi
     from model_selector.models import Candidate, TaskSpec
     from model_selector.providers.registry import RouterProvider
 
-    model = str(cfg.get("reasoning_model") or "")
-    provider = str(cfg.get("reasoning_provider") or cfg.get("provider") or "litellm")
+    from model_selector.reasoner import log_reasoning_call, resolve_reasoning
+
+    resolved = resolve_reasoning(cfg)
+    model = resolved["model"]
+    provider = resolved["provider"]
+    if not model or not provider:
+        raise RuntimeError("A reasoning model is required. No plan was written.")
+    purpose = "design-doc reconcile" if sites else "flow drafting"
     prompt = (
         "Draft the agent flow as JSON with keys steps, links, mismatches. "
-        "Each step has id, purpose, feeds, confidence, and examples [{input, expected}]. "
+        "Each step has id, purpose, task_type, feeds, confidence, and examples [{input, expected}]. "
         "Each link has from, to, confidence. Reconcile the design doc with any call sites.\n"
         + json.dumps({"design": design_text, "call_sites": [_site_ref(site) for site in sites]})
     )
     candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider)
     task = TaskSpec(id="flow", name="flow", task_type="extraction")
-    try:
-        output = RouterProvider().complete(candidate, task, prompt)
-    except Exception:
-        return None
-    parsed = output.parsed if isinstance(getattr(output, "parsed", None), dict) else None
-    if not parsed and getattr(output, "text", None):
+    last = "The reasoning model did not return a flow."
+    for _attempt in range(2):
         try:
-            parsed = json.loads(output.text)
-        except json.JSONDecodeError:
-            parsed = None
-    if not isinstance(parsed, dict) or not parsed.get("steps"):
-        return None
-    return parsed
+            from model_selector.callguard import call_purpose
+
+            with call_purpose(purpose):
+                output = RouterProvider().complete(candidate, task, {"prompt": "flow"}, prompt)
+        except Exception as exc:  # noqa: BLE001
+            last = str(exc) or last
+            log_reasoning_call(cfg, purpose=purpose, model=model, provider=provider, cost_usd=0.0, ok=False)
+            continue
+        log_reasoning_call(
+            cfg,
+            purpose=purpose,
+            model=model,
+            provider=provider,
+            cost_usd=float(getattr(output, "cost_usd", 0.0) or 0.0),
+            ok=not getattr(output, "error", None),
+        )
+        if getattr(output, "error", None):
+            last = str(output.error)
+            continue
+        parsed = output.parsed if isinstance(getattr(output, "parsed", None), dict) else None
+        if not parsed and getattr(output, "text", None):
+            try:
+                parsed = json.loads(output.text)
+            except json.JSONDecodeError:
+                parsed = None
+        if isinstance(parsed, dict) and parsed.get("steps"):
+            return parsed
+        last = "The reasoning model returned output that could not be parsed."
+    raise RuntimeError(f"{last} No plan was written.")
 
 
 def mock_design_flow(design_text: str, tasks: list[Any]) -> dict[str, Any]:

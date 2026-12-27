@@ -35,7 +35,11 @@ Audit and Plan can take more than one repo. Repeat `--repo`, or list the repos i
 
 By default, Plan and Audit draft an ordered list of steps before testing. Each step gets a short purpose and the steps it feeds, including links across repos. A live run asks before any code or design text leaves the machine. The approval shows the files, the size, the model, and the host. Secrets and personal data are scrubbed first. You then edit `flow.yaml` and approve it before testing starts. Nothing advances on its own.
 
-If you decline the send, run offline, or have no reasoning model configured, the tool keeps the static call-site list or the rule-based design parser and says so. Structured YAML task blocks in a design doc stay exactly as written.
+A live Plan or Audit needs a reasoning model. There is no default model and no default gateway. Set `MODEL_SELECTOR_REASONING_MODEL` and `MODEL_SELECTOR_REASONING_PROVIDER`, or set `reasoning_model` and `reasoning_provider` in `model-selector.yaml`, or set `judge_model` and `provider`. If none of those is set, an interactive run asks once. A non-interactive run stops and writes no plan.
+
+If you decline the send, or the reasoning model fails or returns nothing usable, the run stops and writes no plan. `--offline` stays local and labels the result as offline test output, not a real plan. Structured YAML task blocks in a design doc stay exactly as written. `--no-reasoned-flow` means the run will use only those YAML steps. If the doc has none, the run stops.
+
+No model call runs without an approval already given in this run. The run-plan approval and the spend cap cover the benchmark and judge calls. The send approval covers the reasoning calls. Saved `preapprovals` in config let a repeat or CI run proceed without asking again.
 
 ## Quickstart
 

@@ -277,8 +277,26 @@ def run_flow(
         from model_selector.loop import _prompt_ranking
 
         policy = _prompt_ranking()
-    require("plan", {"estimated_cost_usd": plan.get("estimated_cost_usd"), "budget_usd": cfg.get("budget_usd"), "ranking": policy})
-    record_repo_approval(record_dir, "plan", approver=_approver(), summary={"estimated_cost_usd": plan.get("estimated_cost_usd"), "ranking": policy})
+    from model_selector.reasoner import reasoning_summary
+
+    plan_summary = {
+        "estimated_cost_usd": plan.get("estimated_cost_usd"),
+        "budget_usd": cfg.get("budget_usd"),
+        "ranking": policy,
+        **reasoning_summary(cfg if not offline else {}),
+    }
+    if offline:
+        plan_summary.update(
+            {
+                "reasoning_model": "offline-mock",
+                "reasoning_provider": "mock",
+                "reasoning_model_source": "offline",
+                "reasoning_provider_source": "offline",
+                "notice": "Offline test output. This is not a real plan.",
+            }
+        )
+    require("plan", plan_summary)
+    record_repo_approval(record_dir, "plan", approver=_approver(), summary=plan_summary)
     steps.append("plan")
 
     if cfg.get("budget_usd") is None:

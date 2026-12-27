@@ -178,9 +178,14 @@ def test_router_mixes_providers(monkeypatch):
         "model_selector.providers.hosts.post_json",
         lambda url, headers, payload, timeout=60: {"choices": [{"message": {"content": payload["model"]}}], "usage": {}},
     )
+    from model_selector.callguard import call_purpose, record_approval
+
+    record_approval("plan", {})
+    record_approval("spend", {})
     router = RouterProvider()
     task = TaskSpec(id="t", name="t", task_type="writing")
-    a = router.complete(Candidate(id="1", tier="small", model="gpt-a", provider="openai"), task, "x", "x")
+    with call_purpose("benchmark"):
+        a = router.complete(Candidate(id="1", tier="small", model="gpt-a", provider="openai"), task, "x", "x")
     assert a.text == "gpt-a"
 
 

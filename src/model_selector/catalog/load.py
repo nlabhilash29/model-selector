@@ -21,8 +21,21 @@ def load_catalog(path: Path | None = None, *, live: bool = True) -> dict[str, An
     data["live_overlay"] = {"attempted": False, "updated": 0, "source": None, "error": None}
     data.setdefault("warnings", [])
     if live:
-        overlay_live_pricing(data)
-        refresh_from_providers(data)
+        from model_selector.callguard import approved_gates
+
+        if not ({"plan", "watch"} & approved_gates()):
+            data["live_overlay"] = {
+                "attempted": False,
+                "updated": 0,
+                "source": None,
+                "error": "Live catalog lookup was not approved.",
+            }
+            data.setdefault("warnings", []).append(
+                "Live price and model-list lookup skipped until the run plan is approved."
+            )
+        else:
+            overlay_live_pricing(data)
+            refresh_from_providers(data)
     _merge_config_models(data)
     return data
 

@@ -105,6 +105,9 @@ def run_eval(
             offline=offline,
         )
     enforce_budget(plan)
+    from model_selector.callguard import set_spend_cap
+
+    set_spend_cap(cap)
     sample_values = [case.input for cases in cases_by_task.values() for case in cases]
     providers = sorted({c.provider for c in (candidates or [])})
     if candidates_by_task:
@@ -116,6 +119,10 @@ def run_eval(
                 "providers": providers,
                 "samples": len(sample_values),
                 "scrub": scrub_stats(sample_values),
+                "purpose": "benchmark",
+                "model": ", ".join(sorted({c.model for group in (candidates_by_task or {}).values() for c in group} or {c.model for c in candidates or []})),
+                "gateway": ", ".join(providers),
+                "estimated_cost_usd": plan.estimated_usd,
             },
         )
         require(
@@ -131,7 +138,16 @@ def run_eval(
             },
         )
         if any(task.grader == "llm_judge" for task in tasks):
-            require("judge", {"judge_model": cfg.get("judge_model"), "tasks": [t.id for t in tasks if t.grader == "llm_judge"]})
+            host, _native = _judge_host_and_model(cfg)
+            require(
+                "judge",
+                {
+                    "judge_model": cfg.get("judge_model"),
+                    "judge_provider": host,
+                    "judge_family": cfg.get("judge_family") or "",
+                    "tasks": [t.id for t in tasks if t.grader == "llm_judge"],
+                },
+            )
     from model_selector.gates import finish_dry_run
 
     finish_dry_run()
@@ -289,7 +305,9 @@ def _judge_host_and_model(cfg: dict[str, Any]) -> tuple[str, str]:
 
     from model_selector.providers.model_ids import judge_host_and_model, native_model_id
 
-    configured = str(cfg.get("provider") or "router").lower()
+    configured = str(cfg.get("provider") or "").lower()
+    if not configured:
+        raise RuntimeError("provider is required for a live judge call. There is no default.")
     model = str(cfg.get("judge_model") or "")
     if not model:
         raise RuntimeError("judge_model is required in the config. There is no default.")
@@ -387,10 +405,15 @@ def _run_candidate(
             from model_selector.pricing import conservative_estimate
 
             tracker.reserve(0.0 if offline else conservative_estimate(cand, 400, 80))
-            if cand.tier in {"decision"} or cand.supports_decisions:
-                output = provider.decide(cand, task, safe_input)
-            else:
-                output = provider.complete(cand, task, safe_input, prompt)
+            from model_selector.callguard import call_purpose, guard_model_call, is_local_candidate
+
+            with call_purpose("benchmark"):
+                if not offline and not is_local_candidate(cand.model, cand.provider):
+                    guard_model_call(cand, purpose="benchmark")
+                if cand.tier in {"decision"} or cand.supports_decisions:
+                    output = provider.decide(cand, task, safe_input)
+                else:
+                    output = provider.complete(cand, task, safe_input, prompt)
             charged = billed_cost(
                 cand,
                 output.cost_usd,
@@ -553,8 +576,19 @@ def _score_case(
     tracker: SpendTracker,
 ) -> CaseScore:
     if task.grader == "llm_judge" and not offline:
-        judge_family = cfg.get("judge_family") or "anthropic"
-        generator_family = cfg.get("generator_family") or "openai"
+        judge_family = str(cfg.get("judge_family") or "")
+        generator_family = str(cfg.get("generator_family") or "")
+        if not judge_family or not generator_family:
+            return CaseScore(
+                case_id=case.id,
+                passed=False,
+                score=0.0,
+                detail={
+                    "judge": "failed",
+                    "judge_failed": True,
+                    "error": "judge_family and generator_family must be set. There is no default.",
+                },
+            )
         if judge_family == generator_family:
             return CaseScore(
                 case_id=case.id,
@@ -576,7 +610,11 @@ def _score_case(
             temperature=0.0,
         )
         prompt = judge_prompt(task, case, output)
-        judged = provider.complete(judge, task, scrub(case.input), prompt)
+        from model_selector.callguard import call_purpose, guard_model_call
+
+        with call_purpose("judge"):
+            guard_model_call(judge, purpose="judge")
+            judged = provider.complete(judge, task, scrub(case.input), prompt)
         tracker.add(
             billed_cost(
                 judge,

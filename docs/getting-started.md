@@ -29,13 +29,40 @@ Pass `--repo` once for each repository, or set `repos` in the config. Call sites
 
 ## Reasoned flow
 
-Plan, Audit, suggest, and flow draft the ordered steps by default, for one repo or several. Pass `--no-reasoned-flow` or set `reasoned_flow: false` to skip that draft. The draft lists mismatches between the doc and the code.
+A live Plan or Audit needs a reasoning model. The tool does not pick one for you. Set it in one of these ways, in this order:
 
-Before a live send, approve the `design-send` or `flow-send` gate. The gate shows what will be sent, to which model and host. `.env` files, key files, binary files, and gitignored files are not sent. The run writes `flow-send.json` or `design-send.json` with file names and sizes only.
+1. `MODEL_SELECTOR_REASONING_MODEL` and `MODEL_SELECTOR_REASONING_PROVIDER`
+2. `reasoning_model` and `reasoning_provider` in `model-selector.yaml`
+3. `judge_model` and `provider`
+
+If none is set, an interactive run asks for the model and the gateway before any code or design text is sent, and offers to save the answer. A run with no terminal, or a declined answer, stops and writes no plan, no flow, no patch, and no pull request.
+
+Plan, Audit, suggest, and flow draft the ordered steps by default, for one repo or several. Pass `--no-reasoned-flow` or set `reasoned_flow: false` only when the design doc already contains YAML task blocks. Those blocks are used exactly. If there are no YAML steps, the run stops.
+
+Before a live send, approve the `design-send` or `flow-send` gate. The gate shows what will be sent, and the model and gateway that will receive it. `.env` files, key files, binary files, and gitignored files are not sent. The run writes `flow-send.json` or `design-send.json` with file names and sizes only.
 
 Then review `flow.yaml`. You can reorder, rename, merge, split, or delete steps and fix the links. Approve the `flow` gate after that. Testing does not start before this approval.
 
-Offline mode, a declined send, or a missing reasoning model falls back to the static scan or the rule-based design parser. The command says which fallback it used. YAML task blocks in the design doc are kept exactly.
+The run-plan approval names the reasoning model, the gateway, and where each value came from. That one approval, plus the spend cap, covers every benchmark and judge call in the round. The code or doc send approval covers every reasoning call on that scrubbed text. The tool does not ask again for each call. A new question appears only when no existing approval covers the call, such as a missing reasoning model. That question is asked once, and the run offers to save the answer.
+
+Save repeat approvals in config so a later run does not ask again:
+
+```yaml
+preapprovals:
+  - gate: plan
+    model: your-reasoning-model
+    gateway: your-gateway
+    purpose: benchmark
+    cap: 2.0
+```
+
+Each saved row needs the gate, model, gateway, purpose, and cap. A non-interactive run uses those rows. If a call has no matching approval, the run stops and sends nothing.
+
+A typical first interactive Plan run asks 17 questions when budget, targets, ranking, and the reasoning model are missing: 5 for budget and targets, 4 for ranking, 3 for the reasoning model, then design-send, flow, plan, send, and spend. A repeat run with those values and matching `preapprovals` asks 0 questions. Each question is asked at most once.
+
+Every call that runs is logged with model, provider, purpose, approval id, and cost. The total counts against the spend cap.
+
+If you decline the send, or the reasoning model fails, times out, or returns nothing usable, the run stops and writes no plan. `--offline` does not call a model. Its output is labeled offline test output, not a real plan. YAML task blocks in the design doc are kept exactly.
 
 ## Offline dry run
 

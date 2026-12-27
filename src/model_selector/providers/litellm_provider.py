@@ -78,11 +78,13 @@ class LiteLLMProvider(Provider):
         from model_selector.providers.registry import get_plugin
 
         try:
-            plugin = get_plugin(host or "openai")
+            if not host:
+                return ModelOutput(error="No vision provider is set. Nothing is chosen for you.")
+            plugin = get_plugin(host)
         except KeyError:
             return ModelOutput(error="configured vision host cannot send images")
         if not hasattr(plugin, "complete_vision"):
-            return ModelOutput(error=f"{host or 'openai'} cannot send images")
+            return ModelOutput(error=f"{host} cannot send images")
         return plugin.complete_vision(candidate, task, prompt, data_url)
 
     def decide(self, candidate: Candidate, task: TaskSpec, case_input: Any) -> ModelOutput:

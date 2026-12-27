@@ -62,6 +62,14 @@ def plan(
         per_run_cost_limit=per_run_cost_limit,
         per_step_targets=per_step_targets,
     )
+    cfg["_out_dir"] = str(out_dir)
+    if config_path:
+        cfg["_config_path"] = str(config_path)
+    from model_selector.callguard import set_run_log, set_spend_cap
+
+    set_run_log(out_dir)
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
     from model_selector.ranking import RankingRequired, require_ranking
 
     try:
@@ -112,6 +120,14 @@ def plan(
         tasks=tasks,
     )
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    cfg["_out_dir"] = str(out_dir)
+    if config_path:
+        cfg["_config_path"] = str(config_path)
+    from model_selector.callguard import set_run_log, set_spend_cap
+
+    set_run_log(out_dir)
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
     if runtime_cases:
         prepare_tasks(tasks, runtime_cases, cfg, repo=Path(design_path).parent)
     from model_selector.repos import normalize_repos
@@ -143,7 +159,7 @@ def plan(
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
-    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path)
+    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path, cfg=cfg)
     tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
     if suggest_only:
         return {
@@ -152,6 +168,7 @@ def plan(
             "tasks": [t.id for t in tasks],
             "skipped_tasks": skipped_tasks,
         }
+    _approve_run_plan(cfg, offline=offline, tasks=tasks)
     cases_by_task: dict[str, list[EvalCase]] = {}
     imported = []
     if evals_dir and Path(evals_dir).exists():
@@ -187,7 +204,7 @@ def plan(
                 id="generator",
                 tier="small",
                 model=str(cfg.get("generator_model")),
-                provider=str(cfg.get("provider") or "litellm"),
+                provider=str(cfg.get("provider") or ""),
                 family=str(cfg.get("generator_family") or "unknown"),
             )
         synth = generate_synthetic(
@@ -314,6 +331,14 @@ def audit(
         per_step_targets=per_step_targets,
         resume=resume,
     )
+    cfg["_out_dir"] = str(out_dir)
+    if cfg_path:
+        cfg["_config_path"] = str(cfg_path)
+    from model_selector.callguard import set_run_log, set_spend_cap
+
+    set_run_log(out_dir)
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
     repos = normalize_repos(repos, cfg=cfg)
     repo = primary_repo(repos) or repo
     from model_selector.ranking import RankingRequired, require_ranking
@@ -363,27 +388,35 @@ def audit(
             "No model call sites found. Declare wrappers or call_sites in model-selector.yaml.",
             file=__import__("sys").stderr,
         )
-    tasks = _tasks_from_sites(sites)
     from model_selector.reasoned_flow import approve_flow, draft_flow, reasoned_flow_enabled, tasks_from_flow
     from model_selector.gates import ApprovalRequired
 
-    if reasoned_flow_enabled(cfg, len(repos), reason_flow):
-        if offline:
-            print("Offline mode uses the static call-site list. No code was sent.", file=__import__("sys").stderr)
-        else:
-            try:
-                draft_flow(sites, repos, cfg=cfg, offline=False, out_dir=out_dir)
-                flow = approve_flow(out_dir)
-                tasks = tasks_from_flow(flow, tasks)
-            except ApprovalRequired as exc:
-                if "flow-send" in str(exc):
-                    print("Flow send was not approved. Using the static call-site list.", file=__import__("sys").stderr)
-                else:
-                    raise
+    if not reasoned_flow_enabled(cfg, len(repos), reason_flow):
+        from model_selector.reasoned_flow import YAML_ONLY
+
+        raise RuntimeError(YAML_ONLY)
+    if offline:
+        print(
+            "Offline test output. This is not a real plan. The static call-site list was used. No code was sent.",
+            file=__import__("sys").stderr,
+        )
+        tasks = _tasks_from_sites(sites)
+    else:
+        from model_selector.reasoner import ensure_reasoning_model
+
+        ensure_reasoning_model(cfg, offline=False, config_path=cfg_path)
+        try:
+            draft_flow(sites, repos, cfg=cfg, offline=False, out_dir=out_dir)
+            flow = approve_flow(out_dir)
+        except ApprovalRequired as exc:
+            if "flow-send" in str(exc) or "flow" in str(exc):
+                raise RuntimeError("The code send or flow approval was declined. No plan was written.") from exc
+            raise
+        tasks = _tasks_from_flow_steps(flow, sites)
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
-    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path)
+    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path, cfg=cfg)
     tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
     if suggest_only:
         from model_selector.privacy import safe_write_text
@@ -526,6 +559,14 @@ def audit(
         tasks=tasks,
     )
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
+    cfg["_out_dir"] = str(out_dir)
+    if cfg_path:
+        cfg["_config_path"] = str(cfg_path)
+    from model_selector.callguard import set_run_log, set_spend_cap
+
+    set_run_log(out_dir)
+    if cfg.get("budget_usd") is not None:
+        set_spend_cap(float(cfg["budget_usd"]))
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(repo))
     out_dir.mkdir(parents=True, exist_ok=True)
     from model_selector.privacy import safe_write_text
@@ -541,7 +582,8 @@ def audit(
         return {"status": "awaiting_sample_approval", "samples": str(review_path), "call_sites": len(sites)}
 
     if not test_plan_path:
-        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None)
+        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
+    _approve_run_plan(cfg, offline=offline, tasks=tasks)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
@@ -602,7 +644,13 @@ def suggest(
             return {"status": "awaiting_step_confirmation", "headings": headings}
         raise SystemExit("No tasks found. Add explicit model-call sections, or confirm the headings.")
     out_dir.mkdir(parents=True, exist_ok=True)
-    plan_doc = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None)
+    cfg: dict[str, Any] = {"_out_dir": str(out_dir)}
+    if not offline:
+        from model_selector.config import load_config
+
+        cfg = load_config(None, offline=False)
+        cfg["_out_dir"] = str(out_dir)
+    plan_doc = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
     return {"status": "suggested", "test_plan": plan_doc["_paths"], "tasks": [t.id for t in tasks]}
 
 
@@ -885,7 +933,18 @@ def watch(
         )
     )
     previous = read_decisions(decisions_path) if decisions_path.exists() else {"tasks": []}
-    require("watch", {"evals": str(evals_dir), "offline": offline, "action": "discover models and re-run evals"})
+    require(
+        "watch",
+        {
+            "evals": str(evals_dir),
+            "offline": offline,
+            "action": "discover models and re-run evals",
+            "purpose": "watch rerun",
+            "model": "configured candidates",
+            "gateway": "configured providers",
+            "estimated_cost_usd": budget,
+        },
+    )
     finish_dry_run()
     discovered = _discover_for_watch(evals_dir, out_dir, offline=offline)
     result = rerun(
@@ -1077,7 +1136,11 @@ def _discover_for_watch(evals_dir: Path, out_dir: Path, *, offline: bool) -> lis
     if offline:
         return []
     tasks, _cases = load_eval_files(evals_dir)
-    live = discover_models()
+    from model_selector.callguard import call_purpose
+    from model_selector.gates import require
+
+    with call_purpose("catalog lookup"):
+        live = discover_models()
     snap = snapshot_path(out_dir)
     known = load_snapshot(snap)
     added = new_candidates(live, tasks, known=known)
@@ -1087,20 +1150,105 @@ def _discover_for_watch(evals_dir: Path, out_dir: Path, *, offline: bool) -> lis
     return added
 
 
+def _approve_run_plan(cfg: dict[str, Any], *, offline: bool, tasks: list[TaskSpec]) -> None:
+    """Show the run plan, including the reasoning model, and wait for approval."""
+    from model_selector.gates import require
+    from model_selector.reasoner import reasoning_summary
+
+    summary = {
+        "tasks": [task.id for task in tasks],
+        "offline": offline,
+        **reasoning_summary(cfg if not offline else {**cfg, "reasoning_model": "offline-mock", "reasoning_provider": "mock"}),
+    }
+    if offline:
+        summary["reasoning_model_source"] = "offline"
+        summary["reasoning_provider_source"] = "offline"
+        summary["notice"] = "Offline test output. This is not a real plan."
+    print("Run plan:", json.dumps(summary, sort_keys=True), file=__import__("sys").stderr)
+    if not offline:
+        require("plan", summary)
+
+
 def _prepare_test_plan(
     tasks: list[TaskSpec],
     out_dir: Path,
     *,
     offline: bool,
     test_plan_path: Path | None,
+    cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if test_plan_path:
         plan_doc = load_test_plan(test_plan_path)
+    elif offline:
+        plan_doc = suggest_for_tasks(tasks, offline=True, live=False)
+        plan_doc["offline_test_output"] = True
+        plan_doc["notice"] = "Offline test output. This is not a real plan."
+        print("Offline test output. This is not a real plan.", file=__import__("sys").stderr)
     else:
-        plan_doc = suggest_for_tasks(tasks, offline=offline, live=not offline)
+        plan_doc = _live_candidate_plan(tasks, cfg or {})
     paths = write_test_plan(out_dir, plan_doc)
     plan_doc["_paths"] = paths
     return plan_doc
+
+
+def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, Any]:
+    """Ask the reasoning model for candidates. A live run does not use the rule list."""
+    from model_selector.live_catalog import build_live_catalog
+    from model_selector.reasoner import ensure_reasoning_model, get_reasoner
+
+    ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
+    reasoner = get_reasoner(cfg, offline=False)
+    catalog = build_live_catalog(offline=False, live=True)
+    plans = []
+    for task in tasks:
+        limits = {
+            "accuracy_target": task.quality_bar,
+            "max_latency_ms": task.latency_budget_ms,
+            "task_type": task.task_type,
+        }
+        suggestions = reasoner.suggest_candidates(task, catalog, limits)
+        plans.append({"task_id": task.id, "task_type": task.task_type, "suggestions": suggestions})
+    return {
+        "version": 1,
+        "source": "reasoning-model",
+        "tasks": plans,
+    }
+
+
+def _tasks_from_flow_steps(flow: dict[str, Any], sites) -> list[TaskSpec]:
+    """Build live Audit tasks from the approved flow. Call sites are attached, not guessed."""
+    grouped: dict[str, list] = {}
+    for site in sites:
+        key = slugify(site.step or Path(site.file).stem)
+        grouped.setdefault(key, []).append(site.to_dict())
+        grouped.setdefault(site.step or Path(site.file).stem, []).append(site.to_dict())
+    tasks = []
+    for step in flow.get("steps") or []:
+        step_id = str(step.get("id") or "")
+        if not step_id:
+            continue
+        members = [str(item) for item in (step.get("from_steps") or [step_id])]
+        call_sites = []
+        for member in members:
+            call_sites.extend(grouped.get(member) or grouped.get(slugify(member)) or [])
+        task_type = str(step.get("task_type") or "")
+        if not task_type:
+            raise RuntimeError(
+                f"The reasoning model did not name a task type for step {step_id}. No plan was written."
+            )
+        tasks.append(
+            TaskSpec(
+                id=step_id,
+                name=step_id,
+                task_type=task_type,
+                description=str(step.get("purpose") or ""),
+                grader=suggested_grader(task_type),
+                call_sites=call_sites,
+            )
+        )
+    if not tasks:
+        raise RuntimeError("The reasoning model returned no steps. No plan was written.")
+    return tasks
 
 
 def _keep_planned_tasks(
@@ -1146,31 +1294,44 @@ def _maybe_reason_plan(
     from model_selector.scanners.scan import scan_repos
 
     text = read_design(design_path)
-    structured = bool(parse_design(text))
+    structured = bool(_yaml_tasks(text))
     from model_selector.reasoned_flow import reasoned_flow_enabled
 
     if not reasoned_flow_enabled(cfg, len(repos), reason_flow):
-        print("Reasoned flow is off. Using the rule-based design parser.", file=__import__("sys").stderr)
-        return tasks
-    structured = structured
+        from model_selector.design import parse_design
+        from model_selector.reasoned_flow import YAML_ONLY
+
+        yaml_tasks = _yaml_tasks(text)
+        if not yaml_tasks:
+            raise RuntimeError(YAML_ONLY)
+        print("Reasoned flow is off. Using the YAML steps from the design doc.", file=__import__("sys").stderr)
+        return yaml_tasks
     sites = scan_repos(repos) if repos else []
+    if offline:
+        print(
+            "Offline test output. This is not a real plan. The design doc was not sent.",
+            file=__import__("sys").stderr,
+        )
+        return tasks
+    from model_selector.reasoner import ensure_reasoning_model
+
+    ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
     try:
         flow = draft_design_flow(
             text,
             cfg=cfg,
-            offline=offline,
+            offline=False,
             out_dir=out_dir,
             sites=sites,
             repos=repos,
             structured=structured,
         )
         if not flow:
-            return tasks
+            raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
         approve_flow(out_dir)
     except ApprovalRequired as exc:
-        if "design-send" in str(exc):
-            print("Sending the design doc was not approved. Using the rule-based design parser.", file=__import__("sys").stderr)
-            return tasks
+        if "design-send" in str(exc) or "flow" in str(exc):
+            raise RuntimeError("Sending the design doc or approving the flow was declined. No plan was written.") from exc
         raise
     if structured:
         # Keep YAML task ids, types, choices, and examples exactly. Flow order can still change.
@@ -1181,10 +1342,6 @@ def _maybe_reason_plan(
             original = by_id.get(task.id)
             kept.append(original or task)
         return kept or tasks
-    drafted = tasks_from_flow(flow, tasks)
-    if drafted:
-        return drafted
-    from model_selector.infer import infer_task_type, suggested_grader
     from model_selector.models import TaskSpec as Spec
 
     built = []
@@ -1192,7 +1349,11 @@ def _maybe_reason_plan(
         step_id = str(step.get("id") or "")
         if not step_id:
             continue
-        task_type = infer_task_type(str(step.get("purpose") or step_id))
+        task_type = str(step.get("task_type") or "")
+        if not task_type:
+            raise RuntimeError(
+                f"The reasoning model did not name a task type for step {step_id}. No plan was written."
+            )
         built.append(
             Spec(
                 id=step_id,
@@ -1203,7 +1364,15 @@ def _maybe_reason_plan(
                 examples=list(step.get("examples") or []),
             )
         )
-    return built or tasks
+    if not built:
+        raise RuntimeError("The reasoning model returned no steps. No plan was written.")
+    return built
+
+
+def _yaml_tasks(text: str) -> list[TaskSpec]:
+    from model_selector.design import _parse_yaml_blocks
+
+    return _parse_yaml_blocks(text)
 
 
 def _tasks_from_design_input(

@@ -33,7 +33,11 @@ class Provider(ABC):
 
 
 def get_provider(name: str | None = None, offline: bool = False) -> Provider:
-    chosen = (name or os.environ.get("MODEL_SELECTOR_PROVIDER") or "litellm").lower()
+    chosen = (name or os.environ.get("MODEL_SELECTOR_PROVIDER") or "").lower()
+    if not offline and not chosen:
+        raise RuntimeError(
+            "No provider is set. Set provider in model-selector.yaml or MODEL_SELECTOR_PROVIDER. Nothing is chosen for you."
+        )
     if offline or chosen == "mock":
         from model_selector.providers.mock import MockProvider
 

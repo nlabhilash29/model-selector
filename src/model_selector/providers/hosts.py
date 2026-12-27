@@ -481,8 +481,13 @@ def _signed_post(url: str, body: dict[str, Any], region: str, service: str) -> d
     from model_selector.providers.http_util import _check_url
 
     _check_url(url)
+    from model_selector.callguard import authorize_call, current_purpose
     from model_selector.netguard import guarded_client
 
+    purpose = current_purpose()
+    if not purpose:
+        raise RuntimeError("A gateway call was blocked because this run has not named its purpose or approval. Nothing was sent.")
+    authorize_call(model="gateway", provider="bedrock", purpose=purpose)
     with guarded_client(timeout=60) as client:
         response = client.post(url, headers=headers, content=payload)
         if response.status_code >= 400:
