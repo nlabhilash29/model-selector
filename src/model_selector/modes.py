@@ -1423,7 +1423,7 @@ def _apply_live_model_filter(test_plan: dict[str, Any] | None, *, offline: bool)
     if offline or not test_plan:
         return
     for row in test_plan.get("tasks") or []:
-        kept, dropped = _drop_unlisted_models(row.get("suggestions") or [], offline=False)
+        kept, dropped = _drop_unlisted_models(row.get("suggestions") or [], offline=offline)
         row["suggestions"] = kept
         if dropped:
             combined = list(row.get("dropped") or [])
@@ -1978,7 +1978,15 @@ def _drop_unlisted_models(
         if provider in {"code", "mock"} or model in {"code", ""} or model.startswith("mock-"):
             continue
         built.append(
-            Candidate.from_dict({**cand, "model": model, "provider": provider, "id": cand.get("id") or f"{model}:{provider}"})
+            Candidate.from_dict(
+                {
+                    **cand,
+                    "model": model,
+                    "provider": provider,
+                    "id": cand.get("id") or f"{model}:{provider}",
+                    "tier": cand.get("tier") or cand.get("class") or "small",
+                }
+            )
         )
     if not built:
         return suggestions, []

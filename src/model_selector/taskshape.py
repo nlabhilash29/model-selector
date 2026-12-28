@@ -131,11 +131,19 @@ def _rank_item_id(item: Any, known: list[str] | None = None, case_input: Any = N
             letter = _option_letter(raw, known)
             if letter:
                 return letter
+            if key in ("option", "letter", "choice", "id", "playbook_id", "key", "label"):
+                text = str(raw).strip()
+                if text:
+                    matched = _known_option(text, known)
+                    return matched or text
         for key in _TITLE_RANK_KEYS:
             raw = item.get(key)
             if raw in (None, ""):
                 continue
-            if known:
+            letter = _option_letter(raw, known)
+            if letter:
+                return letter
+            if known or case_input is not None:
                 from model_selector.rankparse import option_id_for_label
 
                 mapped = option_id_for_label(str(raw), case_input if case_input is not None else {"options": known})
