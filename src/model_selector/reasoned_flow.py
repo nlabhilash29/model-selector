@@ -135,13 +135,13 @@ def draft_flow(
 
         require("flow-send", summary)
         cfg["_out_dir"] = str(out_dir)
-        from model_selector.interactive import progress
+        from model_selector.interactive import progress_work
         from model_selector.reasoner import resolve_reasoning
 
         model = str(resolve_reasoning(cfg).get("model") or "the reasoning model")
         short = model.split("/")[-1]
-        progress(f"Asking {short} to map your model calls…")
-        drafted = _live_draft(packets, cfg, design_text)
+        with progress_work(f"Asking {short} to map your model calls…"):
+            drafted = _live_draft(packets, cfg, design_text)
         if not drafted:
             raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
         source = "reasoner"

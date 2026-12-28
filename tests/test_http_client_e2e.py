@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import socket
 import threading
@@ -18,6 +19,7 @@ _CHAT_BODY = json.dumps(
         "usage": {"prompt_tokens": 1, "completion_tokens": 1},
     }
 ).encode()
+_GZIP_BODY = gzip.compress(_CHAT_BODY)
 
 
 class _MockGateway(BaseHTTPRequestHandler):
@@ -34,6 +36,25 @@ class _MockGateway(BaseHTTPRequestHandler):
             self.wfile.write(f"{len(chunk):x}\r\n".encode())
             self.wfile.write(chunk + b"\r\n")
             self.wfile.write(b"0\r\n\r\n")
+            return
+        if self.path.endswith("/chunked-gzip"):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            chunk = _GZIP_BODY
+            self.wfile.write(f"{len(chunk):x}\r\n".encode())
+            self.wfile.write(chunk + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if self.path.endswith("/gzip"):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(_GZIP_BODY)))
+            self.end_headers()
+            self.wfile.write(_GZIP_BODY)
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -65,6 +86,26 @@ def test_real_client_parses_normal_json_body(monkeypatch):
     server, port = _serve()
     try:
         data = _call(f"http://127.0.0.1:{port}/v1/chat/completions")
+        assert data["choices"][0]["message"]["content"] == "ok"
+    finally:
+        server.shutdown()
+
+
+def test_real_client_parses_gzip_body(monkeypatch):
+    monkeypatch.setenv("MODEL_SELECTOR_ALLOW_LOCALHOST", "1")
+    server, port = _serve()
+    try:
+        data = _call(f"http://127.0.0.1:{port}/v1/chat/completions/gzip")
+        assert data["choices"][0]["message"]["content"] == "ok"
+    finally:
+        server.shutdown()
+
+
+def test_real_client_parses_chunked_gzip_stream(monkeypatch):
+    monkeypatch.setenv("MODEL_SELECTOR_ALLOW_LOCALHOST", "1")
+    server, port = _serve()
+    try:
+        data = _call(f"http://127.0.0.1:{port}/v1/chat/completions/chunked-gzip")
         assert data["choices"][0]["message"]["content"] == "ok"
     finally:
         server.shutdown()

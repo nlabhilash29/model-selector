@@ -158,7 +158,9 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
             _ = redact_headers(headers)
             if _is_timeout(exc):
                 raise RuntimeError(timeout_failure_message(timeout))
-            name = type(exc).__name__
+            read_failure = _plain_read_failure(exc)
+            if read_failure:
+                raise RuntimeError(read_failure)
             if isinstance(exc, RuntimeError) and str(exc).startswith("provider "):
                 last_error = str(exc)
             else:
@@ -167,6 +169,27 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
             time.sleep(delay)
             delay *= 2
     raise RuntimeError(last_error)
+
+
+def _plain_read_failure(exc: BaseException) -> str | None:
+    """Plain message when the response body cannot be decoded or parsed."""
+    import json
+
+    try:
+        import httpx
+    except Exception:
+        httpx = None  # type: ignore[assignment]
+    if isinstance(exc, json.JSONDecodeError):
+        return "provider response was not valid JSON"
+    if httpx is not None and isinstance(exc, (httpx.DecodingError, httpx.StreamConsumed)):
+        return "provider response could not be read"
+    name = type(exc).__name__
+    if name in {"DecodingError", "StreamConsumed"}:
+        return "provider response could not be read"
+    lowered = str(exc).lower()
+    if "decompressing" in lowered or "stream consumed" in lowered:
+        return "provider response could not be read"
+    return None
 
 
 def _is_timeout(exc: BaseException) -> bool:

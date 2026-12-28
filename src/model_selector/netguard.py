@@ -257,9 +257,15 @@ class _ValidatingTransport(httpx.BaseTransport):
         response.close()
         if len(content) > MAX_HTTP_BYTES:
             raise UnsafeURL("provider response exceeded the size limit")
+        # iter_bytes() already decoded gzip/br, so drop encoding and length headers.
+        headers = [
+            (k, v)
+            for k, v in response.headers.multi_items()
+            if k.lower() not in {"content-encoding", "content-length", "transfer-encoding"}
+        ]
         return httpx.Response(
             status_code=response.status_code,
-            headers=response.headers,
+            headers=headers,
             content=content,
             request=request,
         )
