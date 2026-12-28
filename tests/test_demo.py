@@ -38,7 +38,7 @@ def test_offline_plan_writes_report_and_decisions(tmp_path: Path):
         if tier:
             assert tier in allowed
         else:
-            assert "No model meets the target yet" in text
+            assert "No model met the target" in text
     assert "suggestion_why" in by_id["gateway-classify"]
 
 

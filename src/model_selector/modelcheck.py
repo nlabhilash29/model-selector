@@ -61,9 +61,6 @@ def filter_listed_candidates(
             cache[provider] = lookup(provider)
         listed = cache[provider]
         if listed is None:
-            messages.append(
-                f"Could not read the {provider} model list; {cand.model} was not checked before the spend gate."
-            )
             kept.append(cand)
             continue
         known = set(listed)

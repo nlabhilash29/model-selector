@@ -35,9 +35,19 @@ class Provider(ABC):
 def get_provider(name: str | None = None, offline: bool = False) -> Provider:
     chosen = (name or os.environ.get("MODEL_SELECTOR_PROVIDER") or "").lower()
     if not offline and not chosen:
-        raise RuntimeError(
-            "No provider is set. Set provider in model-selector.yaml or MODEL_SELECTOR_PROVIDER. Nothing is chosen for you."
-        )
+        from model_selector.providers.registry import list_configured
+
+        keyed = [row["name"] for row in list_configured() if row.get("configured")]
+        if len(keyed) == 1:
+            chosen = str(keyed[0]).lower()
+        elif keyed:
+            from model_selector.providers.registry import RouterProvider
+
+            return RouterProvider()
+        else:
+            raise RuntimeError(
+                "No provider is set. Set provider in model-selector.yaml or MODEL_SELECTOR_PROVIDER. Nothing is chosen for you."
+            )
     if offline or chosen == "mock":
         from model_selector.providers.mock import MockProvider
 

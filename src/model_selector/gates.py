@@ -112,7 +112,12 @@ def require(gate: str, summary: dict[str, Any]) -> None:
     state = _STATE
     record = {"gate": gate, "summary": _safe_summary(summary)}
     state.summaries.append(record)
-    _print_plain_approval(gate, summary)
+    aliases_preview = {gate}
+    if gate in {"send", "spend", "judge"} and "plan" in state.flags:
+        aliases_preview.add("plan")
+    already = any(item in state.flags for item in aliases_preview) or state.approved_in_file(gate) or _preapproved(gate, summary)
+    if not already:
+        _print_plain_approval(gate, summary)
     if state.dry_run:
         _audit(gate, "dry-run", record["summary"], state)
         return

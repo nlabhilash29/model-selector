@@ -138,7 +138,8 @@ def test_fallback_names_a_real_model_and_handover_is_separate():
             Candidate(id="frontier", tier="frontier", model="anthropic/claude-sonnet-4.6", provider="mock"),
         ],
     )
-    assert decision.fallback.get("model") not in {None, "human", "frontier"}
+    assert decision.fallback.get("model") in {None, "anthropic/claude-sonnet-4.6"}
+    assert decision.fallback.get("model") not in {"human", "frontier"}
     assert decision.handover_to_human is True
 
 

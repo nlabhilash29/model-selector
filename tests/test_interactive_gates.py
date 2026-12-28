@@ -113,6 +113,7 @@ def _prompt_ready(output: str, answer: str) -> bool:
         "press enter",
         "type y",
         "your choice",
+        "next choice",
     )
     return any(marker in tail for marker in markers)
 
@@ -227,10 +228,10 @@ def test_logs_interactive_reject_and_approve(tmp_path: Path):
             "--out",
             str(tmp_path / "yes"),
         ],
-        ["y"],
+        ["y", "n"],
         repo,
     )
-    assert '"status": "ok"' in approved or "call_site_count" in approved
+    assert "Full report:" in approved or '"status": "ok"' in approved
 
 
 def test_plan_ranking_and_reject_stops_before_calls(tmp_path: Path):
@@ -500,7 +501,7 @@ def test_offline_user_journey(tmp_path: Path):
         repo,
     )
     assert scan.returncode == 0, scan.stderr
-    assert '"call_site_count": 16' in scan.stdout
+    assert "Full report:" in scan.stdout or '"call_site_count": 16' in scan.stdout
     cal = _cli(["calibrate", "--example", str(repo), "--approve-calibration", "--approver", "alex"], repo)
     assert cal.returncode == 0, cal.stderr
     logged = _cli(

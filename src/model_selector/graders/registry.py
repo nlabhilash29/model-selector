@@ -96,9 +96,15 @@ def grade_rank(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore
 
 def grade_extraction(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:
     expected = case.expected.get("fields") if isinstance(case.expected, dict) and "fields" in case.expected else case.expected
+    if isinstance(expected, str):
+        parsed_expected = _parse_json(expected)
+        if isinstance(parsed_expected, dict):
+            expected = parsed_expected
     if not isinstance(expected, dict):
-        expected = {"value": expected}
+        expected = {"value": expected} if expected not in {None, ""} else {}
     predicted = output.parsed if isinstance(output.parsed, dict) else _parse_json(output.text)
+    if not isinstance(predicted, dict) and output.text:
+        predicted = _parse_json(output.text)
     if isinstance(predicted, dict) and "fields" in predicted and isinstance(predicted["fields"], dict):
         predicted = predicted["fields"]
     if not isinstance(predicted, dict):

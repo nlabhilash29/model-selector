@@ -389,6 +389,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"error: {message}", file=sys.stderr)
         return 1
+    if args.cmd == "audit" and isinstance(result, dict) and result.get("report"):
+        return 0
     print(json.dumps(_public_result(result), indent=2, default=str))
     return 0
 

@@ -78,7 +78,14 @@ def _chat(prompt: str) -> dict:
             ]
         }
     else:
-        content = {"answer": "yes"}
+        from test_replay_ci import _answer_for
+
+        payload = json.loads((RECORDED / "chat.json").read_text(encoding="utf-8"))
+        if "Score 0-1" in prompt:
+            payload["choices"][0]["message"]["content"] = json.dumps({"score": 1.0, "pass": True, "reason": "The answer matches."})
+        else:
+            payload["choices"][0]["message"]["content"] = _answer_for(prompt)
+        return payload
     payload = json.loads((RECORDED / "chat.json").read_text(encoding="utf-8"))
     payload["choices"][0]["message"]["content"] = json.dumps(content)
     return payload
@@ -169,6 +176,8 @@ def test_replay_asks_for_the_reasoning_model_once(tmp_path: Path, monkeypatch):
         prompts.append(prompt)
         if "budget" in prompt.lower():
             return "0.20"
+        if prompt.startswith("Next choice"):
+            return "n"
         if prompt.startswith("Type y") or prompt.startswith("Your choice"):
             return "y"
         return ""

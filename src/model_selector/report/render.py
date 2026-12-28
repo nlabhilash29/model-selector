@@ -85,7 +85,7 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
             f"- Raw estimate: ${budget.get('raw_estimated_usd', budget.get('estimated_usd', 0)):.4f}",
             f"- Safety margin: {budget.get('safety_margin', 1):.2f} (${budget.get('margin_usd', 0):.4f})",
             f"- Cap: ${budget.get('cap_usd', 0):.4f}",
-            f"- Spent: ${budget.get('spent_usd', 0):.4f}"
+            f"- Spent: {_money(budget.get('spent_usd', 0))}"
             + (f" ({budget.get('cost_source')})" if budget.get("cost_source") else ""),
             f"- Planned calls: {budget.get('n_calls', 0)}",
             "",
@@ -99,7 +99,15 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
     lines += ["## Results", ""]
     ranking = run.get("ranking") or {}
     if ranking:
-        lines.append(f"Chosen priority: {ranking.get('priority')}. Limits: {ranking.get('limits')}.")
+        lines.append(f"Chosen priority: {ranking.get('priority')}.")
+        limits = ranking.get("limits") or {}
+        if isinstance(limits, dict) and limits:
+            bits = []
+            for key, value in limits.items():
+                label = {"accuracy": "accuracy", "cost": "cost", "latency": "speed"}.get(str(key), str(key))
+                need = "must meet" if str(value) in {"hard", "must_meet"} else "preferred"
+                bits.append(f"{label} is {need}")
+            lines.append("Targets: " + "; ".join(bits) + ".")
         lines.append(
             "Must meet: a model that misses this is ruled out. "
             "Preferred: a model that misses this can still be picked; the report flags the miss."
@@ -108,7 +116,7 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
     for task in run.get("decisions") or []:
         evidence = task.get("evidence") or {}
         lines.append(
-            f"- {task.get('task_id')}: accuracy target {evidence.get('quality_bar', task.get('accuracy_target', 'not set'))}, "
+            f"- {task.get('group_name') or task.get('task_id')}: accuracy target {evidence.get('quality_bar', task.get('accuracy_target', 'not set'))}, "
             f"speed target {evidence.get('latency_budget_ms', task.get('max_latency_ms', 'not set'))} ms"
         )
     lines.append("")
@@ -123,14 +131,15 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         evidence = task.get("evidence") or {}
         from model_selector.call_groups import agent_suffix
 
-        title = str(task.get("group_name") or task.get("task_id"))
+        title = str(task.get("group_name") or task.get("name") or task.get("task_id"))
         agents = list(task.get("agents") or [])
-        heading = agent_suffix(agents, width=80, prefix=f"### {title}") if len(agents) > 1 else [f"### {title} ({task.get('task_type')})"]
+        heading = agent_suffix(agents, width=80, prefix=f"### {title}") if len(agents) > 1 else [f"### {title}"]
         lines += heading + [""]
-        for override in task.get("agent_overrides") or []:
-            lines.append(f"- Override for {override.get('agent')}: `{override.get('model')}` scores better for that agent")
-        if task.get("agent_overrides"):
-            lines.append("")
+        if len(agents) > 1:
+            for override in task.get("agent_overrides") or []:
+                lines.append(f"- For {override.get('agent')}, {override.get('model')} scores better.")
+            if task.get("agent_overrides"):
+                lines.append("")
         evidence_targets = task.get("evidence") or {}
         lines += [
             f"- Accuracy target: {evidence_targets.get('quality_bar', task.get('accuracy_target', 'not set'))}",
@@ -139,18 +148,16 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         ]
         if task.get("message") == "No model meets the target yet" or not pick.get("model"):
             closest = task.get("closest") or (task.get("evidence") or {}).get("closest") or {}
+            best = closest.get("quality")
             lines += [
-                "- **Pick:** No model meets the target yet",
-                f"- **Closest option:** `{closest.get('model')}` "
-                f"(quality {closest.get('quality')}, cost ${closest.get('cost_usd')}, "
-                f"p95 {closest.get('latency_p95_ms')} ms)",
-                "- **Human review:** this step is flagged. The accuracy target and the cost limit were not relaxed. A slower model can still be recommended, and the report says when it is over the speed limit.",
+                "- **Pick:** No model met the target",
+                f"- **Best score reached:** {best if best is not None else 'none'}",
             ]
         else:
+            secondary = fallback.get("model") or "None meets the target"
             lines += [
-                f"- **Pick:** `{pick.get('model')}` (tier `{pick.get('tier')}`, candidate `{pick.get('candidate_id')}`)",
-                f"- **Fallback:** `{fallback.get('model')}` when `{json.dumps(fallback.get('when'))}`",
-                f"- **Handover to human:** {'yes' if task.get('handover_to_human') else 'no'}",
+                f"- **Pick:** `{pick.get('model')}`",
+                f"- **Secondary model:** {secondary}",
             ]
         lines += [
             f"- **Why:** {task.get('why')}",
@@ -160,13 +167,13 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
             lines.append(f"- **Suggested because:** {reason}")
         lines += [
             f"- **Quality:** {evidence.get('pick_quality')}",
-            f"- **Cost:** ${evidence.get('pick_cost_usd')}",
+            f"- **Cost:** {_money(evidence.get('pick_cost_usd'))}",
             f"- **Latency:** p50 {evidence.get('pick_latency_p50_ms')} ms, p95 {evidence.get('pick_latency_p95_ms')} ms",
         ]
         if evidence.get("below_bar") and not task.get("needs_human"):
             lines.append("- **Below bar:** no candidate cleared the quality bar; this is the best measured quality.")
-        if evidence.get("pick_error_rate") is not None:
-            lines.append(f"- **Pick error rate:** {evidence.get('pick_error_rate')}")
+        if evidence.get("pick_error_rate"):
+            lines.append("- **Failed calls:** some calls failed.")
         if task.get("synthetic_only"):
             lines.append("- **Honesty:** scores rest only on synthetic or example data.")
         if evidence.get("constant_expected"):
@@ -188,17 +195,21 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         cands = evidence.get("candidates") or []
         if cands:
             lines += [
-                "| candidate | quality | pass^k | error rate | errors | cost | p50 ms | p95 ms | clears bar | pruned |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| Model | Score | Cases scored | Failed calls | Cost | Typical ms | Met the target |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
             ]
             for c in cands:
+                scored = c.get("n_scored") or c.get("n_cases") or 0
+                failed = c.get("n_errors") or 0
+                note = "yes" if c.get("clears_bar") else "no"
+                if c.get("pruned"):
+                    note = f"no; stopped after {scored} cases"
                 lines.append(
-                    f"| {c.get('candidate_id')} | {c.get('quality')} | {c.get('pass_hat_k')} | "
-                    f"{c.get('error_rate', (c.get('metrics') or {}).get('error_rate', 0))} | "
-                    f"{c.get('n_errors', (c.get('metrics') or {}).get('n_errors', 0))} | "
-                    f"{c.get('cost_usd')} | {c.get('latency_p50_ms')} | {c.get('latency_p95_ms')} | "
-                    f"{c.get('clears_bar')} | {c.get('pruned')} |"
+                    f"| {c.get('model') or c.get('candidate_id')} | {c.get('quality')} | {scored} | "
+                    f"{failed} | {_money(c.get('cost_usd'))} | {c.get('latency_p50_ms')} | {note} |"
                 )
+            lines.append("")
+            lines.append("Each model's answers and scores are saved in answers.json.")
             lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -216,6 +227,19 @@ _PLAIN_NAMES = {
     "mock-decision": "Mock decision model",
     "mock-frontier": "Mock frontier model",
 }
+
+
+def _money(value: Any) -> str:
+    try:
+        amount = float(value or 0.0)
+    except (TypeError, ValueError):
+        return "$0.00"
+    if amount == 0:
+        return "$0.00"
+    if abs(amount) < 0.01:
+        text = f"{amount:.8f}".rstrip("0")
+        return "$" + text
+    return f"${amount:.4f}"
 
 
 def plain_model_name(model: Any, tier: Any = None) -> str:
@@ -257,6 +281,7 @@ def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
                 }
             else:
                 decision["task_id"] = row.get("step")
+                decision["group_name"] = row.get("step")
             rendered = _results_table([decision])
             lines.append(rendered[2])
         lines.append("")
@@ -287,25 +312,24 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
         elif not pick.get("model"):
             closest = evidence.get("closest") or task.get("closest") or {}
             closest_name = plain_model_name(closest.get("model") or closest.get("candidate_id"))
-            primary = "No model meets the target yet"
-            reason = f"Closest is {closest_name}" + (
-                f" ({closest.get('quality')})." if closest.get("quality") is not None else "."
-            )
-            secondary = closest_name
-            secondary_reason = "This is the closest result, and it is below the accuracy target."
+            primary = "No model met the target"
+            best = closest.get("quality")
+            reason = f"Best score reached: {best}." if best is not None else "No score was recorded."
+            secondary = "None meets the target"
+            secondary_reason = "No other model met the target either."
         else:
             primary = plain_model_name(pick.get("model"), pick.get("tier"))
             reason = str(task.get("why") or "It met the accuracy target.")
             if evidence.get("slower_than_limit") and "slower than" not in reason:
                 limit = evidence.get("latency_budget_ms") or task.get("max_latency_ms")
                 reason += f" It is slower than the {limit} ms limit."
-            secondary = plain_model_name(fallback.get("model"), fallback.get("tier")) if fallback.get("model") else "None"
-            secondary_reason = "Use this model if the primary model is unavailable." if fallback.get("model") else "No secondary model was measured."
+            secondary = plain_model_name(fallback.get("model"), fallback.get("tier")) if fallback.get("model") else "None meets the target"
+            secondary_reason = "Use this model if the primary model is unavailable." if fallback.get("model") else "None meets the target."
         lines.append(
             "| "
             + " | ".join(
                 [
-                    str(task.get("task_id") or ""),
+                    str(task.get("group_name") or task.get("name") or task.get("task_id") or ""),
                     ", ".join(tested) or "None",
                     primary,
                     reason.replace("|", "/"),

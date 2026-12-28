@@ -19,6 +19,9 @@ AGENTS = ROOT / "examples" / "three-agents"
 RECORDED = Path(__file__).resolve().parent / "fixtures" / "recorded"
 
 
+_EXPECTED: dict[str, object] = {}
+
+
 def _cases_for(prompt: str, step_id: str) -> list[dict]:
     marker = "Steps: "
     at = prompt.find(marker)
@@ -38,12 +41,42 @@ def _cases_for(prompt: str, step_id: str) -> list[dict]:
             expected = labels[index % len(labels)]
         elif keys:
             expected = {key: f"{key}-{index}" for key in keys}
+        elif row.get("output") == "rank" or "rank" in str(row.get("name") or "").lower():
+            expected = f"network, access, hardware, case {index}"
         elif row.get("output") == "text":
             expected = f"A short free-text answer for case {index}."
         else:
             expected = f"answer-{index}"
-        cases.append({"input": f"Example {index} for {step_id}", "expected": expected})
+        incoming = f"Example {index} for {step_id}"
+        cases.append({"input": incoming, "expected": expected})
+        _EXPECTED[incoming] = expected
     return cases
+
+
+def _answer_for(prompt: str) -> str:
+    import re
+
+    text = prompt or ""
+    for incoming, expected in _EXPECTED.items():
+        if incoming in text:
+            return json.dumps(expected) if isinstance(expected, dict) else str(expected)
+    match = re.search(r"Example (\d+) for ", text)
+    index = int(match.group(1)) if match else 1
+    if "Extract fields:" in text:
+        listed = text.split("Extract fields:", 1)[1].split(" as JSON", 1)[0]
+        keys = [part.strip() for part in listed.split(",") if part.strip()]
+        return json.dumps({key: f"{key}-{index}" for key in keys})
+    if "Pick exactly one of:" in text:
+        listed = text.split("Pick exactly one of:", 1)[1].split(".", 1)[0]
+        labels = [part.strip() for part in listed.split(",") if part.strip() and part.strip() != "the given options"]
+        if labels:
+            return labels[index % len(labels)]
+        return "Incident"
+    if "Answer yes or no" in text:
+        return "No" if index % 2 else "Yes"
+    if "ranked list" in text or "Rank" in text:
+        return f"network, access, hardware, case {index}"
+    return f"A short free-text answer for case {index}."
 
 
 def _chat(prompt: str) -> dict:
@@ -81,7 +114,12 @@ def _chat(prompt: str) -> dict:
             ]
         }
     else:
-        content = {"answer": "yes"}
+        payload = json.loads((RECORDED / "chat.json").read_text(encoding="utf-8"))
+        if "Score 0-1" in prompt or '"score"' in prompt:
+            payload["choices"][0]["message"]["content"] = json.dumps({"score": 1.0, "pass": True, "reason": "The answer matches."})
+        else:
+            payload["choices"][0]["message"]["content"] = _answer_for(prompt)
+        return payload
     payload = json.loads((RECORDED / "chat.json").read_text(encoding="utf-8"))
     payload["choices"][0]["message"]["content"] = json.dumps(content)
     return payload
@@ -117,6 +155,8 @@ def _install_replay(monkeypatch, models):
 
 def _drive(monkeypatch, secrets):
     def fake_ask(prompt, optional=False):
+        if prompt.startswith("Next choice"):
+            return "n"
         if prompt.startswith("Your choice") or prompt.startswith("Type y"):
             return "y"
         return ""
@@ -162,6 +202,14 @@ def test_single_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
     audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
     assert secrets, "hidden key entry was not asked"
     assert (tmp_path / "audit" / "report.md").exists()
+    report = (tmp_path / "audit" / "report.md").read_text(encoding="utf-8")
+    assert "Classify the request" in report
+    assert "Extract the person, app and goal" in report
+    assert "placeholder" not in report.lower()
+    assert "pass^k" not in report
+    assert "Closest is None" not in report
+    assert "Models suggested and tested: None" not in report
+    assert (tmp_path / "audit" / "answers.json").exists()
     flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
     assert "groups:" in flow
 
@@ -184,6 +232,23 @@ def test_multi_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
     assert "Triage" in flow and "Access" in flow and "Incident" in flow
     assert "+ " not in report
     assert (tmp_path / "audit" / "report.md").exists()
+
+
+def test_openrouter_only_replay_runs_without_a_config(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "sample-repo"
+    shutil.copytree(SAMPLE, repo)
+    models = json.loads((RECORDED / "models.json").read_text(encoding="utf-8"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "replay-key")
+    monkeypatch.delenv("MODEL_SELECTOR_REASONING_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_SELECTOR_REASONING_PROVIDER", raising=False)
+    monkeypatch.delenv("MODEL_SELECTOR_PROVIDER", raising=False)
+    _install_replay(monkeypatch, models)
+    _drive(monkeypatch, [])
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    audit(repo, out_dir=tmp_path / "audit", config_path=None, offline=False, budget=5.0)
+    report = (tmp_path / "audit" / "report.md").read_text(encoding="utf-8")
+    assert "Classify the request" in report
+    assert "No provider is set" not in report
 
 
 def test_hidden_key_entry_uses_getpass(monkeypatch):

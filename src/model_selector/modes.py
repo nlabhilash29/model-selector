@@ -619,10 +619,22 @@ def audit(
     if test_plan is None:
         test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
         tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
+    if not offline and not cfg.get("provider"):
+        from model_selector.providers.registry import list_configured
+
+        keyed = [str(row.get("name")) for row in list_configured() if row.get("configured")]
+        if len(keyed) == 1:
+            cfg["provider"] = keyed[0]
+        elif keyed:
+            cfg["provider"] = "router"
+    if not offline and not cfg.get("judge_model") and cfg.get("reasoning_model"):
+        cfg["judge_model"] = cfg.get("reasoning_model")
+        cfg["judge_provider"] = cfg.get("reasoning_provider") or cfg.get("provider")
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
     cases_by_task = _cases_from_each_agent(tasks, cases_by_task)
     if not offline:
         cases_by_task = _require_real_cases(tasks, cases_by_task, cfg)
+    _normalize_expected(tasks, cases_by_task)
     write_eval_files(out_dir / "evals", tasks, cases_by_task)
     review_path = out_dir / "samples-for-review.jsonl"
     write_samples_for_review(review_path, [c for cs in cases_by_task.values() for c in cs])
@@ -644,8 +656,11 @@ def audit(
     )
     run["ranking"] = cfg.get("ranking")
     _attach_scenario_tables(run, Path(repo), out_dir, logs_approved=bool(logs))
+    _save_answers(out_dir, run)
     reports = write_report(out_dir, run, title="Audit report")
     save_run(out_dir, run)
+    _print_terminal_report(run, reports)
+    _offer_next_round(run, cfg)
     adapters = apply_adapters(read_decisions(decisions_path), out_dir / "adapters", repo=repo)
     return {
         "status": "ok" if sites else "warning",
@@ -1318,25 +1333,17 @@ def _run_plan_screen(
     skipped_models = set()
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
     repeats = int(cfg.get("repeats") or 1)
+    plan_costs, plan_total = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task)
     for task in tasks:
         row = by_id.get(task.id) or {}
-        step_cost = 0.0
         cases = cases_by_task.get(task.id) or task.examples or []
-        n_cases = max(1, len(cases))
         suggestions = row.get("suggestions") or []
         names = []
         for suggestion in suggestions:
             cand = suggestion.get("candidate") or {}
             model = str(cand.get("model") or suggestion.get("model") or "")
-            provider = str(cand.get("provider") or suggestion.get("provider") or "")
-            unit, _note = _unit_cost(model, provider, cand, suggestion)
-            step_cost += unit * n_cases * repeats
             names.append(model)
-        synth_cost, _synth_note, _synth_line = _synthetic_cost(cfg, task, cases)
-        step_cost += synth_cost
-        if task.grader == "llm_judge":
-            judge_cost, _judge_note, _judge_line = _judge_cost(cfg, task, n_cases, len(suggestions), repeats)
-            step_cost += judge_cost
+        step_cost = float(plan_costs.get(task.id) or 0.0)
         for dropped in row.get("dropped") or []:
             if isinstance(dropped, dict):
                 skipped_models.add(str(dropped.get("model") or dropped.get("id") or ""))
@@ -1367,6 +1374,7 @@ def _run_plan_screen(
             lines.extend(_wrap_plan_line(f"      {note}", 80, cont="      "))
         total += step_cost
     budget = cfg.get("budget_usd")
+    total = plan_total
     total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
     lines.append("")
     lines.append(f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f})")
@@ -1387,6 +1395,55 @@ def _run_plan_screen(
         )
     )
     return "\n".join(lines), total
+
+
+def _checked_plan_costs(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+) -> tuple[dict[str, float], float]:
+    """Use the same estimate the budget check uses after the user says yes."""
+    from model_selector.budget import estimate_run
+    from model_selector.config import estimate_safety_margin
+
+    by_task = {}
+    for row in test_plan.get("tasks") or []:
+        built = []
+        for suggestion in row.get("suggestions") or []:
+            raw = dict(suggestion.get("candidate") or {})
+            model = str(raw.get("model") or suggestion.get("model") or "")
+            provider = str(raw.get("provider") or suggestion.get("provider") or cfg.get("provider") or "openrouter")
+            if not model:
+                continue
+            raw.setdefault("id", f"{row.get('task_id')}:{model}")
+            raw["model"] = model
+            raw["provider"] = provider
+            raw.setdefault("tier", raw.get("class") or "small")
+            from model_selector.models import Candidate
+
+            built.append(Candidate.from_dict(raw))
+        by_task[row.get("task_id")] = built
+    flat = [cand for group in by_task.values() for cand in group]
+    cap = float(cfg.get("budget_usd") or 0.0)
+    plan = estimate_run(
+        tasks,
+        cases_by_task,
+        flat,
+        int(cfg.get("repeats") or 1),
+        cap,
+        judge_calls=bool(cfg.get("judge_model")),
+        judge_model=str(cfg.get("judge_model") or "") or None,
+        safety_margin=estimate_safety_margin(cfg),
+        candidates_by_task=by_task,
+        max_cases_per_task=cfg.get("max_cases_per_task"),
+        offline=str(cfg.get("provider") or "") == "mock",
+    )
+    margin = float(plan.safety_margin or 1.0)
+    costs: dict[str, float] = {task.id: 0.0 for task in tasks}
+    for row in plan.breakdown:
+        costs[str(row.get("task_id"))] = costs.get(str(row.get("task_id")), 0.0) + float(row.get("estimated_usd") or 0.0) * margin
+    return costs, float(plan.estimated_usd)
 
 
 def _wrap_plan_line(text: str, width: int, *, cont: str = "    ") -> list[str]:
@@ -1828,6 +1885,12 @@ def _attach_agent_overrides(run: dict[str, Any], tasks: list[TaskSpec], cases_by
             payload["model"] = payload.get("candidate_id")
         by_task.setdefault(str(row.get("task_id") or ""), []).append(payload)
     decisions = run.get("decisions") or []
+    model_by_id = {str(row.get("candidate_id")): row.get("model") for row in results}
+    for decision in decisions:
+        for row in (decision.get("evidence") or {}).get("candidates") or []:
+            cid = str(row.get("candidate_id") or "")
+            guessed = cid.split(":", 1)[1] if ":" in cid else cid
+            row["model"] = model_by_id.get(cid) or row.get("model") or guessed
     for decision, task in zip(decisions, tasks):
         pick = (decision.get("pick") or {}).get("model") or ""
         decision["agent_overrides"] = per_agent_overrides(cases_by_task.get(task.id) or [], by_task.get(task.id) or [], str(pick))
@@ -2131,8 +2194,18 @@ def _tasks_from_groups(flow: dict[str, Any], sites) -> list[TaskSpec]:
                 row["agent"] = call.get("agent")
                 call_sites.append(row)
         name = str(group.get("name") or f"Group {index}")
-        task_type = _group_task_type(group, flow)
         prompt = " ".join(str(site.get("prompt") or "") for site in call_sites if site.get("prompt"))
+        task_type = _group_task_type(group, flow, prompt, name)
+        from model_selector.case_format import step_format
+
+        probe = TaskSpec(id=f"group_{index}", name=name, task_type=task_type, prompt=prompt, question=prompt, call_sites=call_sites)
+        fmt = step_format(probe)
+        if fmt.get("labels") == ["Yes", "No"]:
+            task_type = "yes_no"
+        elif fmt.get("labels"):
+            task_type = "pick_one"
+        elif fmt.get("keys"):
+            task_type = "extraction"
         tasks.append(
             TaskSpec(
                 id=f"group_{index}",
@@ -2141,20 +2214,29 @@ def _tasks_from_groups(flow: dict[str, Any], sites) -> list[TaskSpec]:
                 description=name,
                 question=prompt,
                 prompt=prompt,
+                choices=list(fmt.get("labels") or []),
+                fields=list(fmt.get("keys") or []),
                 grader=suggested_grader(task_type),
                 call_sites=call_sites,
+                custom={"type_from_code": True},
             )
         )
     return tasks
 
 
-def _group_task_type(group: dict[str, Any], flow: dict[str, Any]) -> str:
+def _group_task_type(group: dict[str, Any], flow: dict[str, Any], prompt: str = "", name: str = "") -> str:
     files = {str(call.get("file") or "") for call in group.get("calls") or []}
+    stems = {Path(item).stem.replace("_", "-") for item in files if item}
     for step in flow.get("steps") or []:
         step_files = {str(item.get("file") or "") for item in step.get("call_sites") or [] if isinstance(item, dict)}
-        if files & step_files and step.get("task_type"):
+        step_id = str(step.get("id") or "").replace("_", "-")
+        members = {str(item).replace("_", "-") for item in (step.get("from_steps") or [])}
+        if step.get("task_type") and ((files & step_files) or step_id in stems or stems & members):
             return str(step.get("task_type"))
-    return "classification"
+    from model_selector.infer import infer_task_type
+
+    guessed = infer_task_type(f"{name} {prompt}", default="")
+    return guessed or "writing"
 
 
 def _tasks_from_flow_steps(flow: dict[str, Any], sites) -> list[TaskSpec]:
@@ -2370,6 +2452,99 @@ def _heading_titles(design_path: Path) -> list[str]:
     return titles
 
 
+def _normalize_expected(tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> None:
+    for task in tasks:
+        if task.task_type != "extraction":
+            continue
+        for case in cases_by_task.get(task.id) or []:
+            if isinstance(case.expected, str):
+                try:
+                    parsed = json.loads(case.expected)
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    case.expected = parsed
+
+
+def _save_answers(out_dir: Path, run: dict[str, Any]) -> None:
+    rows = []
+    for result in run.get("results") or []:
+        for item in result.get("outputs") or []:
+            rows.append(
+                {
+                    "step": result.get("task_id"),
+                    "model": result.get("model") or result.get("candidate_id"),
+                    "case": item.get("case_id"),
+                    "answer": item.get("answer"),
+                    "expected": item.get("expected"),
+                    "score": item.get("score"),
+                    "error": item.get("error"),
+                }
+            )
+    path = Path(out_dir) / "answers.json"
+    path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
+
+
+def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None:
+    print("", flush=True)
+    print("Results", flush=True)
+    for task in run.get("decisions") or []:
+        name = task.get("group_name") or task.get("task_id")
+        pick = (task.get("pick") or {}).get("model")
+        evidence = task.get("evidence") or {}
+        tested = []
+        for row in evidence.get("candidates") or []:
+            tested.append(str(row.get("model") or row.get("candidate_id")))
+        print(f"{name}", flush=True)
+        print("  Models tested: " + (", ".join(tested) if tested else "none"), flush=True)
+        if pick:
+            print(f"  Primary model: {pick}", flush=True)
+            fallback = (task.get("fallback") or {}).get("model")
+            print(f"  Secondary model: {fallback or 'None meets the target'}", flush=True)
+        else:
+            best = (evidence.get("closest") or {}).get("quality")
+            print("  No model met the target.", flush=True)
+            if best is not None:
+                print(f"  Best score reached: {best}", flush=True)
+        print(f"  {task.get('why') or ''}", flush=True)
+    spent = (run.get("budget") or {}).get("spent_usd") or 0.0
+    print(f"Total spend: ${float(spent):.4f}", flush=True)
+    report_path = (reports or {}).get("markdown") or (reports or {}).get("md") or "report.md"
+    print(f"Full report: {report_path}", flush=True)
+    print("Each model's answers and scores are in answers.json.", flush=True)
+
+
+def _offer_next_round(run: dict[str, Any], cfg: dict[str, Any]) -> None:
+    missed = [task for task in run.get("decisions") or [] if not (task.get("pick") or {}).get("model")]
+    if not missed:
+        return
+    from model_selector.interactive import ask, stdin_is_interactive
+    from model_selector.screens import print_next_steps
+
+    if not stdin_is_interactive():
+        return
+    names = ", ".join(str(task.get("group_name") or task.get("task_id")) for task in missed)
+    print(f"No model met the target for: {names}.", flush=True)
+    print_next_steps(
+        [
+            ("r", "try another round of suggested models for those steps"),
+            ("p", "pick a model yourself"),
+            ("n", "stop"),
+        ]
+    )
+    answer = ask("Next choice: ", optional=True).strip().lower()
+    if answer in {"n", "no", ""}:
+        print("Stopped. The report is saved.", flush=True)
+        return
+    if answer in {"p", "pick"}:
+        chosen = ask("Model name: ", optional=True).strip()
+        if chosen:
+            print(f"Noted. {chosen} was not tested in this run.", flush=True)
+        return
+    if answer in {"r", "round"}:
+        print("Another round needs your approval before any model is called. Run the audit again to start it.", flush=True)
+
+
 def _attach_scenario_tables(
     run: dict[str, Any],
     design_path: Path,
@@ -2384,6 +2559,7 @@ def _attach_scenario_tables(
     root = design_path.parent if design_path.suffix else design_path
     if not example_has_runtime(root):
         return
+    decision_ids = {str(row.get("task_id") or "") for row in run.get("decisions") or []}
     cases_path = None
     if logs_approved and out_dir and (Path(out_dir) / "log-cases.jsonl").exists():
         cases_path = Path(out_dir) / "log-cases.jsonl"
@@ -2391,6 +2567,13 @@ def _attach_scenario_tables(
     if not hasattr(plugin, "scenario_types"):
         return
     groups = plugin.scenario_types()
+    scenario_ids = {
+        str(step.get("task_id") or step.get("id") or "")
+        for group in groups
+        for step in group.get("steps") or []
+    }
+    if decision_ids and scenario_ids and not (decision_ids & scenario_ids):
+        return
     request = _request_from_run_outputs(out_dir, logs_approved=logs_approved)
     if request:
         for group in groups:

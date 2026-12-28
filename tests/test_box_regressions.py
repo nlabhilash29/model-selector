@@ -63,6 +63,36 @@ def test_batch_models_are_excluded(monkeypatch):
     assert short == []
 
 
+def test_perfect_answers_score_one_for_each_step_type():
+    from model_selector.graders.registry import grade
+    from model_selector.models import EvalCase, ModelOutput
+
+    cases = [
+        (TaskSpec(id="c", name="Classify", task_type="pick_one", choices=["Incident", "Change"]), "Incident"),
+        (TaskSpec(id="y", name="Policy", task_type="yes_no"), "Yes"),
+        (TaskSpec(id="e", name="Extract", task_type="extraction", fields=["person", "app"]), {"person": "Ada", "app": "vpn"}),
+        (TaskSpec(id="s", name="Summarise", task_type="summarization"), "The VPN is down and the owner should call the desk."),
+        (TaskSpec(id="d", name="Diagnose", task_type="diagnosis"), "The root cause is a failed disk in the database host."),
+        (TaskSpec(id="r", name="Rank", task_type="rank"), {"ranking": ["network", "access"]}),
+    ]
+    for task, expected in cases:
+        text = json.dumps(expected) if isinstance(expected, dict) else str(expected)
+        score = grade(task, EvalCase(id="1", task_id=task.id, input="x", expected=expected), ModelOutput(text=text, parsed=expected if isinstance(expected, dict) else None))
+        assert score.score == 1.0, task.task_type
+
+
+def test_run_plan_estimate_matches_the_budget_check():
+    from model_selector.modes import _checked_plan_costs
+
+    task = TaskSpec(id="group_1", name="Classify the request", task_type="pick_one")
+    cases = [EvalCase(id="a", task_id="group_1", input="one", expected="Incident")]
+    plan = {"tasks": [{"task_id": "group_1", "suggestions": [{"candidate": {"id": "group_1:openai/gpt-4o-mini", "model": "openai/gpt-4o-mini", "provider": "openrouter", "tier": "small"}}]}]}
+    _costs, total = _checked_plan_costs({"budget_usd": 5.0, "repeats": 1}, [task], plan, {"group_1": cases})
+    screen, shown = _run_plan_screen({"budget_usd": 5.0, "repeats": 1}, [task], plan, {"group_1": cases})
+    assert shown == total
+    assert "Estimated cost:" in screen
+
+
 def test_run_plan_lists_each_model_under_its_step():
     task = TaskSpec(
         id="group_5",

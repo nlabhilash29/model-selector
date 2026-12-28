@@ -197,7 +197,9 @@ def refine_task(task: TaskSpec, cases: list[EvalCase], handling: str | None = No
     inferred = infer_type_from_answers(cases)
     current = task.task_type or "writing"
     chosen = current
-    if inferred in {"yes_no", "pick_one", "rank"}:
+    if (task.custom or {}).get("type_from_code"):
+        chosen = current
+    elif inferred in {"yes_no", "pick_one", "rank"}:
         chosen = inferred
     elif inferred == "writing" and current in {"writing", "summarization", "pick_one", ""}:
         chosen = "writing"

@@ -320,8 +320,8 @@ def _assert_summary_matches_decisions(report_path: Path) -> None:
             assert code_pick, f"{token} summary says Simple rules but the decision section does not"
         else:
             assert not code_pick
-            if "No model meets the target yet" in pick_line:
-                assert primary == "No model meets the target yet"
+            if "No model met the target" in pick_line or "No model meets the target yet" in pick_line:
+                assert primary in {"No model met the target", "No model meets the target yet"}
             else:
                 model = pick_line.split("`")[1]
                 from model_selector.report.render import plain_model_name
@@ -863,6 +863,7 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                     "accept summary",
                     "type y",
                     "your choice",
+                    "next choice",
                     "approve ",
                     "pick the next round",
                     "production cost limit",

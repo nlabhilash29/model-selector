@@ -132,7 +132,7 @@ def test_live_run_pauses_when_estimate_exceeds_budget():
             offline=False,
             tasks=[TaskSpec(id="route", name="route", task_type="classification")],
             test_plan={"tasks": [{"task_id": "route", "suggestions": [{"candidate": {"model": "mock-small", "provider": "mock", "cost_per_request": 1.0}}]}]},
-            cases_by_task={},
+            cases_by_task={"route": [__import__("model_selector.models", fromlist=["EvalCase"]).EvalCase(id="a", task_id="route", input="x", expected="y")]},
         )
 
 
@@ -173,7 +173,7 @@ def test_unknown_price_is_counted_conservatively_and_flagged():
         {"budget_usd": 2.0, "provider": "openrouter"},
         [TaskSpec(id="route", name="route", task_type="classification")],
         {"tasks": [{"task_id": "route", "suggestions": [{"candidate": {"model": "vendor/unknown-model", "provider": "openrouter"}}]}]},
-        {},
+        {"route": [__import__("model_selector.models", fromlist=["EvalCase"]).EvalCase(id="a", task_id="route", input="x", expected="y")]},
     )
     assert "vendor/unknown-model" in screen
     assert total > 0

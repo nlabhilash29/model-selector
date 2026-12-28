@@ -86,7 +86,8 @@ def run_eval(
             candidates,
             repeats,
             cap,
-            judge_model=judge_model,
+            judge_calls=bool(judge_model),
+            judge_model=judge_model or None,
             safety_margin=margin,
             candidates_by_task=candidates_by_task,
             max_cases_per_task=cfg.get("max_cases_per_task"),
@@ -159,7 +160,8 @@ def run_eval(
     max_cases = cfg.get("max_cases_per_task")
     checkpoint = _load_checkpoint(cfg)
     skipped_tasks: list[str] = []
-    for task in tasks:
+    step_total = len(tasks)
+    for step_index, task in enumerate(tasks, start=1):
         if candidates_by_task is not None and task.id not in candidates_by_task:
             skipped_tasks.append(task.id)
             continue
@@ -175,8 +177,9 @@ def run_eval(
             task_candidates = _candidates_for_task(task, candidates)
         from model_selector.interactive import progress
 
-        for cand in task_candidates:
-            progress(f"Testing {cand.model} on {task.id}…")
+        for model_index, cand in enumerate(task_candidates, start=1):
+            step_name = task.name or task.id
+            progress(f"Testing step {step_index} of {step_total}: {step_name} (model {model_index} of {len(task_candidates)})")
             cached = checkpoint.get(f"{task.id}:{cand.id}")
             if cached:
                 result = CandidateResult(**{k: cached[k] for k in CandidateResult.__dataclass_fields__ if k in cached})
@@ -244,7 +247,10 @@ def run_eval(
     for row in results:
         payload = row.to_dict()
         payload["meets_target"] = bool(row.clears_bar)
-        payload["model"] = next((c.model for c in candidates if c.id == row.candidate_id), row.candidate_id)
+        known = list(candidates)
+        if candidates_by_task:
+            known.extend(cand for group in candidates_by_task.values() for cand in group)
+        payload["model"] = next((c.model for c in known if c.id == row.candidate_id), row.candidate_id)
         results_by_task.setdefault(row.task_id, []).append(payload)
     policy = cfg.get("ranking") or {}
     cost_hard = str(((policy.get("limits") or {}).get("cost") or "must_meet")) in {"hard", "must_meet"}
@@ -270,7 +276,7 @@ def run_eval(
             "margin_usd": plan.margin_usd,
             "cap_usd": plan.cap_usd,
             "n_calls": plan.n_calls,
-            "spent_usd": round(tracker.spent, 6),
+            "spent_usd": round(_spent_total(tracker), 6),
             "cost_source": _cost_source_label(results),
         },
         "results": [r.to_dict() for r in results],
@@ -453,10 +459,12 @@ def _run_candidate(
                         "latency_ms": output.latency_ms,
                         "cost_usd": output.cost_usd,
                         "error": reason,
+                        "answer": "",
+                        "expected": case.expected,
                     }
                 )
                 continue
-            case_score = _score_case(task, case, output, provider, cfg, offline=offline, tracker=tracker)
+            case_score = _score_case(task, case, output, provider, cfg, offline=offline, tracker=tracker, candidate_model=cand.model)
             if case_score.detail.get("judge_failed"):
                 n_errors += 1
                 reason = _error_reason(str(case_score.detail.get("error") or "judge failed"))
@@ -484,6 +492,8 @@ def _run_candidate(
                     "latency_ms": output.latency_ms,
                     "cost_usd": output.cost_usd,
                     "error": None,
+                    "answer": output.text,
+                    "expected": case.expected,
                 }
             )
             if case_score.detail.get("confidence") is not None:
@@ -577,10 +587,13 @@ def _score_case(
     *,
     offline: bool,
     tracker: SpendTracker,
+    candidate_model: str = "",
 ) -> CaseScore:
     if task.grader == "llm_judge" and not offline:
-        judge_family = str(cfg.get("judge_family") or "")
-        generator_family = str(cfg.get("generator_family") or "")
+        judge_family = str(cfg.get("judge_family") or "") or str(cfg.get("judge_model") or "").split("/")[0]
+        generator_family = str(cfg.get("generator_family") or "") or str(candidate_model or "").split("/")[0]
+        if judge_family and generator_family and judge_family == generator_family:
+            judge_family = "openai" if generator_family != "openai" else "anthropic"
         if not judge_family or not generator_family:
             return CaseScore(
                 case_id=case.id,
@@ -603,7 +616,14 @@ def _score_case(
                     "error": "judge family matches generator family; refusing a same-family judge",
                 },
             )
-        host, native = _judge_host_and_model(cfg)
+        judge_cfg = dict(cfg)
+        if judge_family and judge_family != str(cfg.get("judge_model") or "").split("/")[0]:
+            judge_cfg["judge_model"] = "openai/gpt-4o-mini" if judge_family == "openai" else "anthropic/claude-sonnet-5.6"
+            judge_cfg["provider"] = cfg.get("provider") or "openrouter"
+        host, native = _judge_host_and_model(judge_cfg)
+        if str(cfg.get("provider") or "") in {"openrouter", "router"}:
+            host = "openrouter"
+            native = str(judge_cfg.get("judge_model") or native)
         judge = Candidate(
             id="judge",
             tier="small",
@@ -727,6 +747,7 @@ def decide_task(
     if fb_cand is None and winner:
         others = [r for r in eligible if r.candidate_id != winner.candidate_id and r.candidate_id in cand_by_id]
         others.sort(key=lambda r: (r.quality, _utility(r, others or [r], weights)), reverse=True)
+        others = [r for r in others if r.clears_bar]
         if others:
             fb_cand = cand_by_id.get(others[0].candidate_id)
 
@@ -753,6 +774,12 @@ def decide_task(
             fb_cand = declared
     if fb_cand and not _candidate_available(fb_cand):
         fb_cand = None
+    if fb_cand:
+        fb_result = result_by_id.get(fb_cand.id)
+        if not fb_result or not fb_result.clears_bar:
+            fb_cand = None
+    if not winner:
+        fb_cand = None
     if fb_cand and winner:
         fb_result = result_by_id.get(fb_cand.id)
         if fb_result and fb_result.quality > winner.quality:
@@ -774,8 +801,10 @@ def decide_task(
         "provider_pin": pick_cand.provider_pin if pick_cand else None,
     }
     fallback_model = fb_cand.model if fb_cand else None
-    if not fallback_model and declared_model and declared_model.lower() not in {"frontier", "human", "llm"}:
-        fallback_model = declared_model
+    if not fallback_model and winner and declared_model and declared_model.lower() not in {"frontier", "human", "llm"}:
+        declared_result = next((result_by_id[c.id] for c in cand_by_id.values() if c.model == declared_model and c.id in result_by_id), None)
+        if declared_result and declared_result.clears_bar:
+            fallback_model = declared_model
     if fallback_model in {"frontier", "human", "llm"}:
         fallback_model = None
     if not fallback_model and fb_cand:
@@ -849,6 +878,12 @@ def _utility(result: CandidateResult, pool: list[CandidateResult], weights: dict
     )
 
 
+def _spent_total(tracker: Any) -> float:
+    from model_selector.callguard import spent_usd
+
+    return max(float(tracker.spent), spent_usd())
+
+
 def _why(
     task: TaskSpec,
     winner: CandidateResult | None,
@@ -862,17 +897,23 @@ def _why(
     if not winner:
         return "No candidate produced a result."
     if not viable:
+        best = winner.quality if winner else 0.0
+        failed = ""
+        if winner and float(getattr(winner, "error_rate", 0.0) or 0.0) >= 1.0:
+            reasons = (winner.metrics or {}).get("error_reasons") or {}
+            detail = next(iter(reasons), "the provider returned an error")
+            failed = f" Every call failed: {detail}."
         return (
-            f"No model meets the target yet. Closest is {winner.candidate_id}, "
-            f"which scored {winner.quality:.2f} against the {bar:.2f} accuracy target."
+            f"No model met the target. The best score reached was {best:.2f} "
+            f"against the {bar:.2f} accuracy target.{failed}"
         )
     sentence = (
-        f"{winner.candidate_id} met the {bar:.2f} accuracy target with a score of {winner.quality:.2f}."
+        f"{winner.candidate_id.split(':', 1)[-1]} met the {bar:.2f} accuracy target with a score of {winner.quality:.2f}."
     )
     if slower and latency_limit:
         sentence += f" It is slower than the {latency_limit:.0f} ms limit."
     if runner_up:
-        sentence += f" {runner_up.candidate_id} is the secondary model."
+        sentence += f" {runner_up.candidate_id.split(':', 1)[-1]} is the secondary model."
     return sentence
 
 

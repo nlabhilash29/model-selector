@@ -42,7 +42,7 @@ def step_format(task: Any) -> dict[str, Any]:
         kind = "label"
     elif task_type == "extraction":
         kind = "json"
-    elif task_type == "rank":
+    elif task_type == "rank" or "rank" in lowered:
         kind = "rank"
     return {"kind": kind, "labels": labels, "keys": keys, "prompt": blob[:500]}
 
