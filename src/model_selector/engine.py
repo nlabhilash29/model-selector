@@ -525,6 +525,7 @@ def _run_candidate(
                 )
                 if _model_unavailable_on_gateway(output.error):
                     unavailable = f"{plain_model_name(cand.model)} isn't available on this gateway, skipped"
+                    break
                 continue
             graded = case
             shown_expected = case.expected
@@ -1004,7 +1005,9 @@ def _candidate_for_call(cand: Candidate, task: TaskSpec) -> Candidate:
     from dataclasses import replace
 
     floor = 0
-    if task.task_type in {"rank", "extraction"} or cand.output_mode in {"json", "strict_schema"}:
+    if task.task_type == "rank":
+        floor = 2400
+    elif task.task_type in {"extraction"} or cand.output_mode in {"json", "strict_schema"}:
         floor = 1200
     if floor and (cand.max_tokens or 0) < floor:
         return replace(cand, max_tokens=floor)
@@ -1169,7 +1172,7 @@ def _error_reason(error: Any) -> str:
         return "no code rule registered"
     if "network guard" in text or "refusing" in text:
         return "blocked by network guard"
-    if "answer was cut off" in text:
+    if "answer was cut off" in text or "cut off" in text:
         return "answer was cut off"
     if "empty answer" in text:
         return "empty answer"

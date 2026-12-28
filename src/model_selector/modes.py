@@ -1276,6 +1276,7 @@ def _approve_run_plan(
     from model_selector.reasoner import reasoning_summary
 
     _confirm_steps_have_models(test_plan or {}, tasks)
+    _apply_live_model_filter(test_plan, offline=offline)
     screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
     print(screen, file=__import__("sys").stderr)
     budget = cfg.get("budget_usd")
@@ -1301,13 +1302,45 @@ def _approve_run_plan(
 
             from model_selector.screens import CHOICE_PROMPT
 
-            answer = ask_yes_no(CHOICE_PROMPT)
+            budget = cfg.get("budget_usd")
+            over_cap = budget is not None and total > float(budget) + 1e-12
+            from model_selector.screens import next_step_lines
+
+            if over_cap:
+                answer = ask(CHOICE_PROMPT, optional=True).strip().lower()
+            else:
+                answer = ask_yes_no(CHOICE_PROMPT)
             if answer in {"y", "yes"}:
+                if over_cap:
+                    fit_n, _fit_cost = _cases_that_fit(cfg, tasks, test_plan or {}, cases_by_task or {})
+                    if fit_n:
+                        _apply_case_count(cfg, tasks, cases_by_task or {}, fit_n)
+                        _refresh_cases_from_file(cfg, tasks, cases_by_task)
+                        _apply_live_model_filter(test_plan, offline=offline)
+                        screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                        budget = cfg.get("budget_usd")
+                        over_cap = budget is not None and total > float(budget) + 1e-12
+                        if not over_cap:
+                            break
+                    print(
+                        "The estimate is still over the budget. Pick another key from the list below.",
+                        file=__import__("sys").stderr,
+                    )
+                    screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                    print(screen, file=__import__("sys").stderr)
+                    over_cap = budget is not None and total > float(budget) + 1e-12
+                    if over_cap:
+                        _screen_actions = _plan_screen_actions(cfg, tasks, test_plan or {}, cases_by_task or {}, total)
+                        for line in next_step_lines(_screen_actions):
+                            print(line, file=__import__("sys").stderr, flush=True)
+                    continue
                 refreshed = _refresh_cases_from_file(cfg, tasks, cases_by_task)
                 if refreshed is None:
+                    _apply_live_model_filter(test_plan, offline=offline)
                     screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                     print(screen, file=__import__("sys").stderr)
                     continue
+                _apply_live_model_filter(test_plan, offline=offline)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                 budget = cfg.get("budget_usd")
                 if budget is not None and total > float(budget) + 1e-12:
@@ -1386,12 +1419,56 @@ def _approve_run_plan(
     record_approval("judge", summary)
 
 
+def _apply_live_model_filter(test_plan: dict[str, Any] | None, *, offline: bool) -> None:
+    if offline or not test_plan:
+        return
+    for row in test_plan.get("tasks") or []:
+        kept, dropped = _drop_unlisted_models(row.get("suggestions") or [], offline=False)
+        row["suggestions"] = kept
+        if dropped:
+            combined = list(row.get("dropped") or [])
+            combined.extend(dropped)
+            row["dropped"] = combined
+
+
+def _plan_screen_actions(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+    total: float,
+) -> list[tuple[str, str]]:
+    budget = cfg.get("budget_usd")
+    over = budget is not None and total > float(budget) + 1e-12
+    actions: list[tuple[str, str]] = []
+    if over:
+        fit_n, fit_cost = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+        if fit_n:
+            fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
+            actions.append(("y", f"run with {fit_n} test cases per step ({fit_text})"))
+            actions.append(("f", f"use {fit_n} test cases per step, {fit_text}, fits your budget"))
+    else:
+        actions.append(("y", "run the test"))
+    actions.extend(
+        [
+            ("e", "see 2 example test cases per step (one typical, one tricky)"),
+            ("v", "view all test cases"),
+            ("o", "open the test cases in your editor"),
+            ("c", "change how many test cases each step uses"),
+            ("b", "raise the budget"),
+            ("n", "stop here (nothing more is spent)"),
+        ]
+    )
+    return actions
+
+
 def _run_plan_screen(
     cfg: dict[str, Any],
     tasks: list[TaskSpec],
     test_plan: dict[str, Any],
     cases_by_task: dict[str, list],
 ) -> tuple[str, float]:
+    _apply_live_model_filter(test_plan, offline=bool(cfg.get("offline")))
     from model_selector.screens import bullet
 
     mark = bullet()
@@ -1470,26 +1547,11 @@ def _run_plan_screen(
     lines.append("")
     from model_selector.screens import next_step_lines
 
-    actions = []
     if over:
         lines.append("The estimate is over the budget, so the test cannot start yet.")
-        fit_n, fit_cost = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
-        if fit_n:
-            fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
-            actions.append(("f", f"use {fit_n} test cases per step, {fit_text}, fits your budget"))
     else:
         lines.append("Do you want me to run this test?")
-        actions.append(("y", "run the test"))
-    actions.extend(
-        [
-            ("e", "see 2 example test cases per step (one typical, one tricky)"),
-            ("v", "view all test cases"),
-            ("o", "open the test cases in your editor"),
-            ("c", "change how many test cases each step uses"),
-            ("b", "raise the budget"),
-            ("n", "stop here (nothing more is spent)"),
-        ]
-    )
+    actions = _plan_screen_actions(cfg, tasks, test_plan, cases_by_task, total)
     lines.extend(next_step_lines(actions))
     return "\n".join(lines), total
 

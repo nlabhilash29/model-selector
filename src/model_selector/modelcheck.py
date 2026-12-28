@@ -72,7 +72,9 @@ def filter_listed_candidates(
             continue
         known = set(listed)
         short = {item.split("/")[-1] for item in known}
-        if mapped in known or mapped.split("/")[-1] in short:
+        aliases = {native_model_id(cand.id, provider), native_model_id(str(cand.id).split(":", 1)[-1], provider)}
+        ids_ok = {mapped, cand.model, str(cand.id), str(cand.id).split(":", 1)[-1]} | aliases
+        if any(item in known or item.split("/")[-1] in short for item in ids_ok if item):
             kept.append(cand)
             continue
         messages.append(

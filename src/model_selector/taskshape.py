@@ -28,7 +28,9 @@ def resolve_step_id(name: str | None, known: set[str], mapping: dict | None = No
 _YES = {"yes", "true", "1", "y"}
 _NO = {"no", "false", "0", "n"}
 _RANK_KEYS = ("ranking", "ranked", "order", "items", "results", "rankings", "ranked_playbooks", "ranked_list")
-_RANK_ID_KEYS = ("id", "playbook_id", "playbook", "label", "name", "option", "key", "title")
+_LETTER_RANK_KEYS = ("option", "letter", "id", "choice", "label", "key", "playbook_id")
+_TITLE_RANK_KEYS = ("playbook", "title", "name", "playbook_title", "text")
+_RANK_ID_KEYS = _LETTER_RANK_KEYS + _TITLE_RANK_KEYS
 _HANDLING_TYPES = {
     "decision": None,
     "small": None,
@@ -101,19 +103,47 @@ def _known_option(text: str, known: list[str] | None) -> str | None:
     return None
 
 
-def _rank_item_id(item: Any, known: list[str] | None = None) -> str:
+def _option_letter(value: Any, known: list[str] | None) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    matched = _known_option(raw, known)
+    if matched:
+        return matched
+    if known:
+        upper = {str(opt).upper(): str(opt) for opt in known}
+        if len(raw) == 1 and raw.upper() in upper:
+            return upper[raw.upper()]
+        return None
+    if len(raw) == 1 and raw.isalnum():
+        return raw
+    return None
+
+
+def _rank_item_id(item: Any, known: list[str] | None = None, case_input: Any = None) -> str:
+    if isinstance(item, (list, tuple)) and len(item) >= 2:
+        return _rank_pair_item(item, known, case_input)
     if isinstance(item, dict):
-        for key in _RANK_ID_KEYS:
+        for key in _LETTER_RANK_KEYS:
             raw = item.get(key)
-            if raw not in (None, ""):
-                matched = _known_option(str(raw), known)
-                return matched or _rank_item_id(str(raw), known)
-        if known:
-            for raw in item.values():
-                if isinstance(raw, str):
-                    matched = _known_option(raw, known)
-                    if matched:
-                        return matched
+            if raw in (None, ""):
+                continue
+            letter = _option_letter(raw, known)
+            if letter:
+                return letter
+        for key in _TITLE_RANK_KEYS:
+            raw = item.get(key)
+            if raw in (None, ""):
+                continue
+            if known:
+                from model_selector.rankparse import option_id_for_label
+
+                mapped = option_id_for_label(str(raw), case_input if case_input is not None else {"options": known})
+                if mapped:
+                    return mapped
+            matched = _known_option(str(raw), known)
+            if matched:
+                return matched
         return ""
     text = str(item or "").strip()
     matched = _known_option(text, known)
@@ -123,6 +153,50 @@ def _rank_item_id(item: Any, known: list[str] | None = None) -> str:
     if lead:
         return lead.group(1)
     return text
+
+
+def _rank_pair_item(pair: list | tuple, known: list[str] | None, case_input: Any = None) -> str:
+    a, b = pair[0], pair[1]
+    if isinstance(a, (int, float)) and not isinstance(b, (int, float)):
+        return _rank_item_id(b, known, case_input)
+    if isinstance(b, (int, float)) and not isinstance(a, (int, float)):
+        return _rank_item_id(a, known, case_input)
+    letter = _option_letter(a, known) or _option_letter(b, known)
+    if letter:
+        return letter
+    return _rank_item_id(a, known, case_input) or _rank_item_id(b, known, case_input)
+
+
+def _score_ranked_dict(value: dict[str, Any]) -> list[str] | None:
+    if not value or any(key in value for key in _RANK_KEYS):
+        return None
+    if all(isinstance(v, (int, float)) for v in value.values()):
+        return sorted(value.keys(), key=lambda key: value[key], reverse=True)
+    return None
+
+
+def _score_ranked_pairs(items: list[Any], known: list[str] | None = None, case_input: Any = None) -> list[str] | None:
+    if not items or not isinstance(items[0], (list, tuple)):
+        return None
+    scored: list[tuple[str, float, int]] = []
+    for index, pair in enumerate(items):
+        if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+            continue
+        a, b = pair[0], pair[1]
+        if isinstance(a, (int, float)) and not isinstance(b, (int, float)):
+            letter, score = _rank_item_id(b, known, case_input), float(a)
+        elif isinstance(b, (int, float)) and not isinstance(a, (int, float)):
+            letter, score = _rank_item_id(a, known, case_input), float(b)
+        else:
+            letter = _rank_item_id(a, known, case_input) or _rank_item_id(b, known, case_input)
+            score = 0.0
+        if letter:
+            scored.append((letter, score, index))
+    if not scored:
+        return None
+    if any(score for _, score, _ in scored):
+        scored.sort(key=lambda row: (-row[1], row[2]))
+    return [row[0] for row in scored]
 
 
 def _explicit_rank_list(value: Any) -> list[Any] | None:
@@ -136,12 +210,15 @@ def _explicit_rank_list(value: Any) -> list[Any] | None:
     return None
 
 
-def ranking_list(value: Any, known: list[str] | None = None) -> list[str]:
+def ranking_list(value: Any, known: list[str] | None = None, case_input: Any = None) -> list[str]:
     """Read a ranking from any nested list, object ids, or plain ranked text."""
     if isinstance(value, dict):
+        scored = _score_ranked_dict(value)
+        if scored is not None:
+            return [_rank_item_id(item, known, case_input) or item for item in scored if _rank_item_id(item, known, case_input) or item]
         explicit = _explicit_rank_list(value)
         if explicit is not None:
-            return [item_id for item_id in (_rank_item_id(item, known) for item in explicit) if item_id]
+            return [item_id for item_id in (_rank_item_id(item, known, case_input) for item in explicit) if item_id]
     if isinstance(value, str):
         text = value.strip()
         if text.startswith("```"):
@@ -156,22 +233,29 @@ def ranking_list(value: Any, known: list[str] | None = None) -> list[str]:
                     try:
                         value = json.loads(text[start:])
                     except json.JSONDecodeError:
-                        return [_rank_item_id(part, known) for part in _split_ranking_text(text)]
+                        return [_rank_item_id(part, known, case_input) for part in _split_ranking_text(text)]
                 else:
-                    return [_rank_item_id(part, known) for part in _split_ranking_text(text)]
+                    return [_rank_item_id(part, known, case_input) for part in _split_ranking_text(text)]
         else:
             parts = _split_ranking_text(text)
             if len(parts) == 1 and "\n" not in text:
                 lines = [line.strip() for line in text.splitlines() if line.strip()]
                 if len(lines) > 1:
                     parts = lines
-            return [_rank_item_id(part, known) for part in parts if _rank_item_id(part, known)]
+            return [_rank_item_id(part, known, case_input) for part in parts if _rank_item_id(part, known, case_input)]
+    if isinstance(value, list):
+        paired = _score_ranked_pairs(value, known, case_input)
+        if paired is not None:
+            return [_rank_item_id(item, known, case_input) or item for item in paired if _rank_item_id(item, known, case_input) or item]
     found = _first_list(value, known)
     if found is not None:
-        return [item_id for item_id in (_rank_item_id(item, known) for item in found) if item_id]
+        paired = _score_ranked_pairs(found, known, case_input)
+        if paired is not None:
+            return [_rank_item_id(item, known, case_input) or item for item in paired if _rank_item_id(item, known, case_input) or item]
+        return [item_id for item_id in (_rank_item_id(item, known, case_input) for item in found) if item_id]
     if value is None:
         return []
-    item_id = _rank_item_id(value, known)
+    item_id = _rank_item_id(value, known, case_input)
     return [item_id] if item_id else []
 
 

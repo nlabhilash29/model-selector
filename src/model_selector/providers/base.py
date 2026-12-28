@@ -79,7 +79,11 @@ def render_prompt(task: TaskSpec, case_input: Any, variant: str = "default") -> 
             "Reply with only that option, copied exactly as written. "
             "Do not add an explanation, markdown, quotes, or punctuation."
         ),
-        "rank": "Score each option on the rubric and return a ranked list, best first.",
+        "rank": (
+            "Return JSON with a ranked array ordered best-first. "
+            'Each item must include the option letter in "option" or "id" (for example {\"option\": \"B\"}). '
+            "Scores are optional. Prefer letters only; do not reply with long titles alone."
+        ),
         "extraction": f"Extract fields: {', '.join(task.fields) or 'the requested fields'} as JSON.",
         "summarization": "Write a short factual summary.",
         "diagnosis": "Diagnose the cause from the signals. Be specific.",
