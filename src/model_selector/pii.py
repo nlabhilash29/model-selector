@@ -90,6 +90,9 @@ _NAME_ALLOWLIST = {
 }
 _SKIP_TOKEN = _SKIP_FIRST | _TECH_NOUNS | {
     "Licence", "License", "Admin", "Group",
+    "Design", "Operations", "Team", "Department", "Support", "Engineering",
+    "Finance", "Sales", "Marketing", "Security", "Platform", "Product",
+    "Customer", "Success", "People", "Legal", "Office",
 }
 _CATALOG_TERMS: set[str] = set()
 _DOMAIN_VALUES: set[str] = set()
@@ -296,6 +299,56 @@ def scrub_text(text: str) -> str:
         except Exception:  # nosec B110
             pass
     return text
+
+
+def _person_names(value: Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(value, str):
+        for match in NAME_RE.finditer(value):
+            pair = match.group(0)
+            if scrub_text(pair) != pair:
+                found.append(pair)
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_person_names(item))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if str(key).lower() in _NAME_FIELDS and isinstance(item, str) and item.strip():
+                if scrub(item) != item:
+                    found.append(item.strip())
+            else:
+                found.extend(_person_names(item))
+    return found
+
+
+def redact_real_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
+    """Redact a real log case. The same person keeps the same placeholder in input and expected."""
+    mapping: dict[str, str] = {}
+    for name in _person_names(case_input) + _person_names(expected):
+        key = " ".join(name.split()).lower()
+        if key not in mapping:
+            mapping[key] = f"Person_{len(mapping) + 1}"
+
+    def _walk(value: Any) -> Any:
+        if isinstance(value, str):
+            text = scrub_text(value)
+            for name, placeholder in sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True):
+                text = re.sub(re.escape(name), placeholder, text, flags=re.I)
+            return text.replace("[NAME]", next(iter(mapping.values()), "Person_1") if len(mapping) == 1 else "[NAME]")
+        if isinstance(value, list):
+            return [_walk(item) for item in value]
+        if isinstance(value, dict):
+            clean = {}
+            for key, item in value.items():
+                if str(key).lower() in _NAME_FIELDS and isinstance(item, str):
+                    mapped = mapping.get(" ".join(item.split()).lower())
+                    clean[key] = mapped or _walk(item)
+                else:
+                    clean[key] = _walk(item)
+            return clean
+        return value
+
+    return _walk(case_input), _walk(expected)
 
 
 def scrub(value: Any) -> Any:

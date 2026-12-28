@@ -63,6 +63,108 @@ def test_batch_models_are_excluded(monkeypatch):
     assert short == []
 
 
+def test_ranking_reads_object_lists_and_comma_lists():
+    from model_selector.graders.registry import grade
+    from model_selector.models import ModelOutput
+
+    task = TaskSpec(id="rank", name="Rank", task_type="rank")
+    expected = {"ranking": ["B", "A", "C"]}
+    answers = [
+        '[{"id": "B"}, {"id": "A"}, {"name": "C"}]',
+        '["B", "A", "C"]',
+        "B, A, C",
+        "1. B\n2. A\n3. C",
+    ]
+    for text in answers:
+        score = grade(task, EvalCase(id="1", task_id="rank", input="rank these", expected=expected), ModelOutput(text=text))
+        assert score.score == 1.0, text
+
+
+def test_must_meet_speed_rules_out_a_slow_model():
+    from model_selector.engine import decide_task
+    from model_selector.models import Candidate, CandidateResult
+
+    task = TaskSpec(id="diagnose", name="Diagnose", task_type="diagnosis", quality_bar=0.8, latency_budget_ms=2000)
+    slow = CandidateResult(candidate_id="slow", task_id="diagnose", quality=0.95, pass_hat_k=0.9, cost_usd=0.01, latency_p50_ms=7127, latency_p95_ms=8000, n_cases=3, n_repeats=1, clears_bar=False)
+    decision = decide_task(
+        task,
+        [slow],
+        {"quality_bar": 0.8, "ranking": {"priority": "accuracy", "limits": {"accuracy": "must_meet", "latency": "must_meet", "cost": "must_meet"}}},
+        candidates=[Candidate(id="slow", tier="frontier", model="anthropic/claude-sonnet-5.6", provider="openrouter")],
+    )
+    assert not (decision.pick or {}).get("model")
+    assert "No model met the targets" in decision.why
+
+
+def test_synthetic_names_are_not_redacted_and_team_names_stay():
+    from model_selector.engine import _case_input_for_model
+    from model_selector.pii import redact_real_case, scrub_text
+
+    case = EvalCase(id="1", task_id="extract", input="Hi, this is Aisha Khan from Design Operations", expected={"person": "Aisha Khan"}, source="synthetic")
+    assert _case_input_for_model(case) == case.input
+    assert "Design Operations" in scrub_text("Design Operations")
+    safe_input, safe_expected = redact_real_case(case.input, case.expected)
+    assert "Aisha Khan" not in str(safe_input)
+    assert safe_expected["person"] in str(safe_input)
+
+
+def test_classify_prompt_lists_every_label():
+    from model_selector.providers.base import render_prompt
+
+    task = TaskSpec(
+        id="classify",
+        name="Classify the request",
+        task_type="pick_one",
+        prompt="Pick one: Service Request, Incident, Problem, or Change.",
+        choices=["Service Request", "Incident", "Problem", "Change"],
+    )
+    prompt = render_prompt(task, "printer is down")
+    for label in task.choices:
+        assert label in prompt
+
+
+def test_r_starts_another_round(monkeypatch):
+    from model_selector.modes import _offer_next_round
+
+    asked = []
+
+    def fake_ask(prompt, optional=False):
+        asked.append(prompt)
+        if prompt.startswith("Next choice"):
+            return "r"
+        return "n"
+
+    monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("model_selector.interactive.ask", fake_ask)
+    run = {
+        "decisions": [{"task_id": "group_1", "group_name": "Classify", "pick": {}}],
+        "results": [{"model": "openai/gpt-4o-mini", "candidate_id": "group_1:openai/gpt-4o-mini"}],
+    }
+    task = TaskSpec(id="group_1", name="Classify", task_type="pick_one")
+    cases = [EvalCase(id="a", task_id="group_1", input="one", expected="Incident", source="synthetic")]
+    _offer_next_round(
+        run,
+        {"budget_usd": 5.0, "ranking": {"priority": "accuracy", "limits": {"accuracy": "must_meet"}}, "quality_bar": 0.8},
+        tasks=[task],
+        cases_by_task={"group_1": cases},
+        test_plan={"tasks": []},
+        offline=True,
+    )
+    assert any(prompt.startswith("Your choice") for prompt in asked)
+
+
+def test_over_budget_plan_does_not_offer_yes():
+    task = TaskSpec(id="group_1", name="Classify the request", task_type="pick_one")
+    cases = [EvalCase(id="a", task_id="group_1", input="one", expected="Incident")]
+    plan = {"tasks": [{"task_id": "group_1", "suggestions": [{"candidate": {"model": "openai/gpt-4o-mini", "provider": "openrouter", "tier": "small"}}]}]}
+    screen, total = _run_plan_screen({"budget_usd": 0.0001, "repeats": 1}, [task], plan, {"group_1": cases})
+    assert total > 0.0001
+    assert "over the test budget" in screen
+    assert "Type 'y' to run the test" not in screen
+    assert "Type 'c'" in screen
+    assert "Type 'b'" in screen
+
+
 def test_perfect_answers_score_one_for_each_step_type():
     from model_selector.graders.registry import grade
     from model_selector.models import EvalCase, ModelOutput

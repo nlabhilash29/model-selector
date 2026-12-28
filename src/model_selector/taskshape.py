@@ -8,6 +8,7 @@ pick-one, and a ranked list is rank. Choices come from that step's answers.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from model_selector.infer import suggested_grader
@@ -34,17 +35,46 @@ _HANDLING_TYPES = {
 }
 
 
+def _split_ranking_text(text: str) -> list[str]:
+    """Read a comma list or a numbered list. A single token stays one item."""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if len(lines) > 1:
+        items = []
+        for line in lines:
+            items.append(re.sub(r"^\s*(?:\d+[\).\:-]|[-*])\s*", "", line).strip())
+        return [item for item in items if item]
+    if "," in raw or ";" in raw:
+        return [part.strip() for part in re.split(r"[,;]", raw) if part.strip()]
+    numbered = re.findall(r"(?:^|\s)\d+[\).\:-]\s*([A-Za-z0-9][A-Za-z0-9 _/-]*)", raw)
+    if len(numbered) > 1:
+        return [item.strip() for item in numbered]
+    return [raw]
+
+
 def ranking_list(value: Any) -> list[str]:
     """Read a ranking from common keys or a list of ids / scored objects."""
     if isinstance(value, str):
         text = value.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*", "", text)
+            text = re.sub(r"\s*```$", "", text).strip()
         if text.startswith("{") or text.startswith("["):
             try:
                 value = json.loads(text)
             except json.JSONDecodeError:
-                return [value]
+                start = min([i for i in (text.find("["), text.find("{")) if i >= 0], default=-1)
+                if start >= 0:
+                    try:
+                        value = json.loads(text[start:])
+                    except json.JSONDecodeError:
+                        return _split_ranking_text(text)
+                else:
+                    return _split_ranking_text(text)
         else:
-            return [value] if value else []
+            return _split_ranking_text(text)
     if isinstance(value, dict):
         for key in _RANK_KEYS:
             if key in value:
@@ -54,7 +84,14 @@ def ranking_list(value: Any) -> list[str]:
         out = []
         for item in value:
             if isinstance(item, dict):
-                label = item.get("id") or item.get("name") or item.get("label") or item.get("playbook")
+                label = (
+                    item.get("id")
+                    or item.get("name")
+                    or item.get("label")
+                    or item.get("playbook")
+                    or item.get("option")
+                    or item.get("title")
+                )
                 if label is not None:
                     out.append(str(label))
             elif item is not None:
@@ -216,7 +253,7 @@ def refine_task(task: TaskSpec, cases: list[EvalCase], handling: str | None = No
         task.__post_init__()
     if task.task_type == "pick_one":
         derived = choices_from_cases(cases)
-        if derived:
+        if derived and not ((task.custom or {}).get("type_from_code") and len(task.choices or []) >= 2):
             task.choices = derived
     if task.task_type == "extraction":
         derived_fields = fields_from_cases(cases)

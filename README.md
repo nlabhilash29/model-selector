@@ -71,7 +71,23 @@ model-selector audit path/to/your-repo \
 ```
 
 
-For a live run, you choose the gateway and the models. LiteLLM, OpenRouter, Azure OpenAI, and OpenAI are supported. Keys stay in the environment.
+For a live run, you choose the gateway and the models. Keys stay in the environment.
+
+## Gateway support for this alpha
+
+| Status | Gateways |
+| --- | --- |
+| Supported and tested | OpenRouter, Anthropic direct, LiteLLM |
+| Experimental | Azure OpenAI, Gemini (not yet tested with a live account) |
+| Coming next | Amazon Bedrock, Azure OpenAI, Gemini |
+
+Groq stays in the code. It is not listed as supported until a live check passes. OpenAI direct also stays in the code and is not in the alpha supported list.
+
+## Known issues for this alpha
+
+- Azure OpenAI and Gemini are Experimental. They are in the code, but they have not been tested with a live account.
+- Amazon Bedrock is not supported in this release.
+- Plan and Watch can finish an offline run on the example design. They are not the live audit path.
 
 ## Add your own model gateway
 

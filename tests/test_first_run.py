@@ -33,6 +33,26 @@ def test_summary_lists_defaults_and_sources():
     assert "Preferred: a model that misses this can still be picked" in text
 
 
+def test_experimental_gateways_are_labelled(monkeypatch):
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "azure-secret")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-secret")
+    cfg = {
+        "budget_usd": 2.0,
+        "reasoning_model": "mock-frontier",
+        "reasoning_provider": "mock",
+        "targets": {"default": {"accuracy": 0.8, "latency_ms": 2000}},
+        "ranking": {"priority": "accuracy", "limits": {"accuracy": "must_meet", "cost": "must_meet", "latency": "must_meet"}},
+        "_reasoning_options": [
+            {"role": "strongest", "model": "mock-frontier", "provider": "mock", "planning_cost_usd": 0.0}
+        ],
+    }
+    text = "\n".join(summary_lines(cfg, repos=[], offline=True, design=None))
+    assert "Azure OpenAI (Experimental, not yet tested with a live account)" in text
+    assert "Gemini (Experimental, not yet tested with a live account)" in text
+    assert "azure-secret" not in text
+    assert "gemini-secret" not in text
+
+
 def test_edit_asks_only_the_chosen_field(monkeypatch):
     answers = iter(["2.0", "y", "y", "y"])
     prompts = []

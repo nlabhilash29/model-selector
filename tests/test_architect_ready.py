@@ -165,7 +165,7 @@ def test_report_shows_targets_above_the_results_table():
     )
     assert report.index("accuracy target 0.8") < report.index("| Step | Models suggested and tested |")
     assert "| Step | Models suggested and tested | Primary model | Reason | Secondary model | Reason |" in report
-    assert "GPT-4o mini" in report
+    assert "openai/gpt-4o-mini" in report
 
 
 def test_missing_ranking_is_an_error_not_a_default():

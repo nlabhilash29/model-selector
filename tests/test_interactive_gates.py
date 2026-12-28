@@ -66,7 +66,12 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 180) -
             if not chunk:
                 break
             output += chunk
-            if pending and _prompt_ready(output, pending[0]):
+            if not pending and "prepare a pull request" in output[-240:].lower():
+                try:
+                    os.write(fd, b"n\n")
+                except OSError:
+                    break
+            elif pending and _prompt_ready(output, pending[0]):
                 try:
                     os.write(fd, (pending.pop(0) + "\n").encode())
                 except OSError:
@@ -231,7 +236,7 @@ def test_logs_interactive_reject_and_approve(tmp_path: Path):
             "--out",
             str(tmp_path / "yes"),
         ],
-        ["y", "n"],
+        ["y", "n", "n"],
         repo,
     )
     assert "Full report:" in approved or '"status": "ok"' in approved

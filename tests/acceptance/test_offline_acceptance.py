@@ -854,7 +854,13 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                 break
             output += chunk
             tail = output[-240:].lower()
-            if pending and any(
+            if not pending and "prepare a pull request" in output[-240:].lower():
+                try:
+                    os.write(fd, b"n\n")
+                except OSError:
+                    break
+                pending = []
+            elif pending and any(
                 tail.rstrip().endswith(marker) or marker in tail.splitlines()[-1]
                 for marker in (
                     "e.g. 1 or $1",

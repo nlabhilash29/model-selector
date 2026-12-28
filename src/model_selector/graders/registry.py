@@ -326,10 +326,10 @@ def _parse_ranking(output: ModelOutput) -> list[str]:
     from model_selector.taskshape import ranking_list
 
     parsed = output.parsed if output.parsed is not None else _parse_json(output.text)
-    ranked = ranking_list(parsed)
+    ranked = ranking_list(parsed if parsed is not None else output.text)
     if ranked:
         return ranked
-    return [line.strip("- ").strip() for line in (output.text or "").splitlines() if line.strip()]
+    return ranking_list(output.text)
 
 
 def _parse_json(text: str) -> Any:

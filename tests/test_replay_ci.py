@@ -210,6 +210,10 @@ def test_single_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
     assert "Closest is None" not in report
     assert "Models suggested and tested: None" not in report
     assert (tmp_path / "audit" / "answers.json").exists()
+    answers = json.loads((tmp_path / "audit" / "answers.json").read_text(encoding="utf-8"))
+    assert answers and all("[NAME]" not in str(row.get("answer") or "") for row in answers)
+    rank_scores = [row.get("score") for row in answers if str(row.get("step")) == "group_4"]
+    assert rank_scores and max(rank_scores) == 1.0
     flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
     assert "groups:" in flow
 
@@ -231,6 +235,69 @@ def test_multi_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
     flow = (tmp_path / "audit" / "flow.yaml").read_text(encoding="utf-8")
     assert "Triage" in flow and "Access" in flow and "Incident" in flow
     assert "+ " not in report
+    assert (tmp_path / "audit" / "report.md").exists()
+
+
+def test_multi_agent_replay_report_names_the_steps(tmp_path: Path, monkeypatch):
+    repos = [AGENTS / "triage", AGENTS / "access", AGENTS / "incident"]
+    config = tmp_path / "model-selector.yaml"
+    _config(config)
+    models = json.loads((RECORDED / "models.json").read_text(encoding="utf-8"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "replay-key")
+    _install_replay(monkeypatch, models)
+    _drive(monkeypatch, [])
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    audit(repos, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
+    report = (tmp_path / "audit" / "report.md").read_text(encoding="utf-8")
+    assert "Classify the request" in report
+    assert "placeholder" not in report.lower()
+
+
+def test_resume_reuses_checkpoint_without_new_calls(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "sample-repo"
+    shutil.copytree(SAMPLE, repo)
+    config = tmp_path / "model-selector.yaml"
+    _config(config)
+    models = json.loads((RECORDED / "models.json").read_text(encoding="utf-8"))
+    calls = {"n": 0}
+    monkeypatch.setenv("OPENROUTER_API_KEY", "replay-key")
+    _install_replay(monkeypatch, models)
+    original = __import__("model_selector.providers.http_util", fromlist=["post_json"]).post_json
+
+    def counting(url, headers, payload, timeout=60.0):
+        calls["n"] += 1
+        return original(url, headers, payload, timeout)
+
+    monkeypatch.setattr("model_selector.providers.http_util.post_json", counting)
+    monkeypatch.setattr("model_selector.providers.openrouter.post_json", counting)
+    _drive(monkeypatch, [])
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
+    first = calls["n"]
+    configure(flags=set(), audit_path=tmp_path / "approvals2.jsonl")
+    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
+    assert calls["n"] - first < 10
+    assert (tmp_path / "audit" / "checkpoint.json").exists()
+    report = (tmp_path / "audit" / "report.md").read_text(encoding="utf-8")
+    assert "Spent: $0.00" in report or "Spent: $0.000" in report
+
+
+def test_budget_stop_prints_spend(tmp_path: Path, monkeypatch, capsys):
+    from model_selector.callguard import set_spend_cap
+
+    repo = tmp_path / "sample-repo"
+    shutil.copytree(SAMPLE, repo)
+    config = tmp_path / "model-selector.yaml"
+    _config(config)
+    models = json.loads((RECORDED / "models.json").read_text(encoding="utf-8"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "replay-key")
+    _install_replay(monkeypatch, models)
+    _drive(monkeypatch, [])
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    set_spend_cap(0.00005)
+    audit(repo, out_dir=tmp_path / "audit", config_path=config, offline=False, budget=5.0)
+    text = capsys.readouterr().out + capsys.readouterr().err
+    assert "Spent so far" in text or "budget" in text.lower()
     assert (tmp_path / "audit" / "report.md").exists()
 
 

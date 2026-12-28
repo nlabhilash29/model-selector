@@ -208,7 +208,15 @@ def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
 def summary_lines(cfg: dict[str, Any], *, repos: list[Path], offline: bool, design: str | None) -> list[str]:
     gateways = found_gateways()
-    gateway_text = ", ".join(f"{row['label']} via {row['env']}" for row in gateways) or "none"
+    shown = []
+    for row in gateways:
+        label = row["label"]
+        if row["provider"] in {"azure", "gemini"}:
+            label = f"{label} (Experimental, not yet tested with a live account)"
+        elif row["provider"] == "bedrock":
+            label = f"{label} (Coming next, not used in this release)"
+        shown.append(f"{label} via {row['env']}")
+    gateway_text = ", ".join(shown) or "none"
     options = cfg.get("_reasoning_options") or reasoning_options(cfg, offline=offline)
     chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0])
     targets = ((cfg.get("targets") or {}).get("default") or {})

@@ -21,11 +21,11 @@ class ProviderPlugin:
 | Plugin | Credentials | Notes |
 | --- | --- | --- |
 | `openai` | `OPENAI_API_KEY` | Chat completions and `/v1/models` |
-| `azure` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY` or `AZURE_OPENAI_AD_TOKEN`, `AZURE_OPENAI_API_VERSION` | Deployment name is the candidate model |
+| `azure` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY` or `AZURE_OPENAI_AD_TOKEN`, `AZURE_OPENAI_API_VERSION` | Experimental, not yet tested with a live account. Deployment name is the candidate model |
 | `anthropic` | `ANTHROPIC_API_KEY` | Messages API |
-| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | Generative Language API |
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | Experimental, not yet tested with a live account |
 | `vertex` | `GOOGLE_CLOUD_PROJECT`, `GOOGLE_ACCESS_TOKEN`, `VERTEX_LOCATION` | Vertex generateContent |
-| `bedrock` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Converse API, SigV4 |
+| `bedrock` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Coming next. Not supported in this alpha |
 | `openrouter` | `OPENROUTER_API_KEY` | Chat completions |
 | `litellm` | `LITELLM_BASE_URL`, optional `LITELLM_API_KEY` | LiteLLM proxy, OpenAI-compatible |
 | `openai-compatible` | `OPENAI_COMPAT_BASE_URL`, optional key | vLLM, Ollama, TGI, internal gateways |

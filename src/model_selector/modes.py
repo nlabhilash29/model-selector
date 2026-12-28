@@ -660,7 +660,8 @@ def audit(
     reports = write_report(out_dir, run, title="Audit report")
     save_run(out_dir, run)
     _print_terminal_report(run, reports)
-    _offer_next_round(run, cfg)
+    _offer_next_round(run, cfg, tasks=tasks, cases_by_task=cases_by_task, test_plan=test_plan, out_dir=out_dir, offline=offline)
+    _offer_pull_request(run, repo=Path(repo) if not isinstance(repo, list) else Path(repo[0]), out_dir=out_dir, decisions_path=decisions_path)
     adapters = apply_adapters(read_decisions(decisions_path), out_dir / "adapters", repo=repo)
     return {
         "status": "ok" if sites else "warning",
@@ -1238,11 +1239,6 @@ def _approve_run_plan(
     screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
     print(screen, file=__import__("sys").stderr)
     budget = cfg.get("budget_usd")
-    if not offline and budget is not None and total > float(budget) + 1e-12:
-        raise RuntimeError(
-            f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
-            "No model calls were made. Lower the candidate list or raise the budget, then run again."
-        )
     summary = {
         "tasks": [task.id for task in tasks],
         "offline": offline,
@@ -1267,7 +1263,21 @@ def _approve_run_plan(
 
             answer = ask_yes_no(CHOICE_PROMPT)
             if answer in {"y", "yes"}:
+                if budget is not None and total > float(budget) + 1e-12:
+                    print("The estimate is over the budget. Change the models or raise the budget.", file=__import__("sys").stderr)
+                    continue
                 break
+            if answer in {"b", "budget"}:
+                raw = ask("New budget in US dollars: ", optional=True).strip()
+                try:
+                    cfg["budget_usd"] = float(raw)
+                    budget = cfg["budget_usd"]
+                except ValueError:
+                    print("Type a number, like 1 or 0.50.", file=__import__("sys").stderr)
+                    continue
+                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                print(screen, file=__import__("sys").stderr)
+                continue
             if answer == "d":
                 for task in tasks:
                     row = next((item for item in (test_plan or {}).get("tasks") or [] if item.get("task_id") == task.id), {})
@@ -1285,11 +1295,6 @@ def _approve_run_plan(
                 _edit_candidates(test_plan or {}, answer)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                 print(screen, file=__import__("sys").stderr)
-                if budget is not None and total > float(budget) + 1e-12:
-                    raise RuntimeError(
-                        f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
-                        "No model calls were made. Lower the candidate list or raise the budget, then run again."
-                    )
                 continue
             from model_selector.callguard import spent_usd
 
@@ -1304,6 +1309,11 @@ def _approve_run_plan(
 
         record_approval("plan", summary)
     else:
+        if not offline and budget is not None and total > float(budget) + 1e-12:
+            raise RuntimeError(
+                f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
+                "No model calls were made. Lower the candidate list or raise the budget, then run again."
+            )
         require("plan", summary)
     from model_selector.callguard import record_approval
     from model_selector.gates import current
@@ -1357,7 +1367,7 @@ def _run_plan_screen(
                 agents.append(agent)
         shown = task.name if task.name and task.name != task.id else _plain_step_name(task.id)
         step_line = f"  {mark} {shown}"
-        if agents:
+        if len(agents) > 1:
             step_line += " (" + ", ".join(agents) + ")"
         cost_bit = f", {cost_text}"
         if len(step_line) + len(cost_bit) <= 80:
@@ -1378,22 +1388,37 @@ def _run_plan_screen(
     total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
     lines.append("")
     lines.append(f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f})")
+    over = budget is not None and total > float(budget) + 1e-12
+    if over:
+        lines.append(f"This estimate is over the test budget of ${float(budget):.2f}.")
     if skipped_models:
         noun = "model" if len(skipped_models) == 1 else "models"
         lines.append(f"{len(skipped_models)} {noun} skipped.")
     lines.append("")
-    lines.append("Do you want me to run this test?")
     from model_selector.screens import next_step_lines
 
-    lines.extend(
-        next_step_lines(
-            [
-                ("y", "run the test"),
-                ("c", "change the models for a step"),
-                ("n", "stop here (nothing more is spent)"),
-            ]
+    if over:
+        lines.append("The estimate is over the budget, so the test cannot start yet.")
+        lines.extend(
+            next_step_lines(
+                [
+                    ("c", "change the models for a step"),
+                    ("b", "raise the budget"),
+                    ("n", "stop here (nothing more is spent)"),
+                ]
+            )
         )
-    )
+    else:
+        lines.append("Do you want me to run this test?")
+        lines.extend(
+            next_step_lines(
+                [
+                    ("y", "run the test"),
+                    ("c", "change the models for a step"),
+                    ("n", "stop here (nothing more is spent)"),
+                ]
+            )
+        )
     return "\n".join(lines), total
 
 
@@ -2500,12 +2525,18 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
         if pick:
             print(f"  Primary model: {pick}", flush=True)
             fallback = (task.get("fallback") or {}).get("model")
-            print(f"  Secondary model: {fallback or 'None meets the target'}", flush=True)
+            print(f"  Secondary model: {fallback or 'No second model met your targets'}", flush=True)
         else:
-            best = (evidence.get("closest") or {}).get("quality")
-            print("  No model met the target.", flush=True)
-            if best is not None:
-                print(f"  Best score reached: {best}", flush=True)
+            print(f"  {task.get('why') or 'No model met the targets.'}", flush=True)
+            failed = []
+            for row in evidence.get("candidates") or []:
+                reasons = (row.get("metrics") or {}).get("error_reasons") or {}
+                if reasons and int(row.get("n_errors") or 0) >= int(row.get("n_cases") or 0) > 0:
+                    reason = next(iter(reasons))
+                    failed.append(f"  All {row.get('n_errors')} calls failed: {reason}")
+            for line in failed:
+                print(line, flush=True)
+            continue
         print(f"  {task.get('why') or ''}", flush=True)
     spent = (run.get("budget") or {}).get("spent_usd") or 0.0
     print(f"Total spend: ${float(spent):.4f}", flush=True)
@@ -2514,7 +2545,16 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
     print("Each model's answers and scores are in answers.json.", flush=True)
 
 
-def _offer_next_round(run: dict[str, Any], cfg: dict[str, Any]) -> None:
+def _offer_next_round(
+    run: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    tasks: list[TaskSpec] | None = None,
+    cases_by_task: dict[str, list] | None = None,
+    test_plan: dict[str, Any] | None = None,
+    out_dir: Path | None = None,
+    offline: bool = False,
+) -> None:
     missed = [task for task in run.get("decisions") or [] if not (task.get("pick") or {}).get("model")]
     if not missed:
         return
@@ -2528,7 +2568,7 @@ def _offer_next_round(run: dict[str, Any], cfg: dict[str, Any]) -> None:
     print_next_steps(
         [
             ("r", "try another round of suggested models for those steps"),
-            ("p", "pick a model yourself"),
+            ("p", "prepare a pull request with the model changes that met the targets"),
             ("n", "stop"),
         ]
     )
@@ -2536,13 +2576,193 @@ def _offer_next_round(run: dict[str, Any], cfg: dict[str, Any]) -> None:
     if answer in {"n", "no", ""}:
         print("Stopped. The report is saved.", flush=True)
         return
-    if answer in {"p", "pick"}:
-        chosen = ask("Model name: ", optional=True).strip()
-        if chosen:
-            print(f"Noted. {chosen} was not tested in this run.", flush=True)
+    if answer in {"p", "pr"}:
         return
     if answer in {"r", "round"}:
-        print("Another round needs your approval before any model is called. Run the audit again to start it.", flush=True)
+        _start_another_round(
+            run,
+            cfg,
+            missed,
+            tasks=tasks or [],
+            cases_by_task=cases_by_task or {},
+            test_plan=test_plan or {},
+            out_dir=out_dir,
+            offline=offline,
+        )
+
+
+def _offer_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if not stdin_is_interactive():
+        return
+    picks = [row for row in run.get("decisions") or [] if (row.get("pick") or {}).get("model")]
+    if not picks:
+        print("No step has a model that met every must-meet target, so there is no pull request to prepare.", flush=True)
+        return
+    print("Pick one of these as your next step:", flush=True)
+    print("  • Type 'p' to prepare a pull request with these model changes", flush=True)
+    print("  • Type 'n' to stop", flush=True)
+    answer = ask("Next choice: ", optional=True).strip().lower()
+    if answer not in {"p", "pr"}:
+        print("Stopped. The report is saved. No pull request was opened.", flush=True)
+        return
+    print("This will create a branch in the agent repo and change only the steps that met every target.", flush=True)
+    confirm = ask("Type 'y' to prepare the pull request: ", optional=True).strip().lower()
+    if confirm not in {"y", "yes"}:
+        print("Stopped. Nothing was pushed and no pull request was opened.", flush=True)
+        return
+    _prepare_pull_request(run, repo=repo, out_dir=out_dir, decisions_path=decisions_path)
+
+
+def _prepare_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
+    from model_selector.interactive import ask
+
+    repo = Path(repo)
+    if not (repo / ".git").exists():
+        print(f"{repo} is not a git repository. The patch was written, and no pull request was opened.", flush=True)
+        apply(decisions_path, out_dir=Path(out_dir) / "adapters", repo=repo, open_pr=False)
+        return
+    from model_selector.gates import current
+
+    current().flags.add("write")
+    written = apply(decisions_path, out_dir=Path(out_dir) / "adapters", repo=repo, open_pr=False)
+    title = "Use the models that met the targets"
+    body = _pull_request_body(run, Path(out_dir) / "report.md")
+    pr_dir = Path(out_dir) / "pr"
+    pr_dir.mkdir(parents=True, exist_ok=True)
+    (pr_dir / "pr-title.txt").write_text(title + "\n", encoding="utf-8")
+    (pr_dir / "pr-body.md").write_text(body, encoding="utf-8")
+    test_cmd = _known_test_command(repo)
+    if not test_cmd:
+        typed = ask("Test command for this repo, or press Enter to skip: ", optional=True).strip()
+        test_cmd = typed
+    if test_cmd:
+        import shlex
+        import subprocess
+
+        print(f"Running tests: {test_cmd}", flush=True)
+        completed = subprocess.run(shlex.split(test_cmd), cwd=repo, check=False)
+        if completed.returncode != 0:
+            print("The tests failed. No pull request was opened.", flush=True)
+            return
+    send = ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()
+    commands = (
+        "git push -u origin model-selector/apply-decisions\n"
+        f"gh pr create --title {title!r} --body-file {pr_dir / 'pr-body.md'}"
+    )
+    if send not in {"y", "yes"}:
+        print("The branch was prepared locally. Nothing was pushed.", flush=True)
+        print(commands, flush=True)
+        return
+    opened = _open_review_pr(repo, Path(out_dir) / "adapters", written)
+    print(opened, flush=True)
+    if "gh" in opened.lower() or "not opened" in opened.lower() or "not GitHub" in opened:
+        print(commands, flush=True)
+
+
+def _pull_request_body(run: dict[str, Any], report_path: Path) -> str:
+    lines = [
+        "This pull request changes the model used for each step that met every target.",
+        "",
+    ]
+    for task in run.get("decisions") or []:
+        name = task.get("group_name") or task.get("task_id")
+        pick = (task.get("pick") or {}).get("model")
+        evidence = task.get("evidence") or {}
+        if not pick:
+            lines.append(f"- {name}: no model met the targets, so this step was left unchanged.")
+            continue
+        lines.append(
+            f"- {name}: use {pick}. "
+            f"Score {evidence.get('pick_quality')} against the accuracy target {evidence.get('quality_bar')}. "
+            f"Typical time {evidence.get('pick_latency_p50_ms')} ms against the speed target {evidence.get('latency_budget_ms')} ms. "
+            f"Cost {_money_plain(evidence.get('pick_cost_usd'))}."
+        )
+    lines += ["", f"Full report: {report_path}", ""]
+    return "\n".join(lines)
+
+
+def _money_plain(value: Any) -> str:
+    try:
+        return f"${float(value or 0.0):.4f}"
+    except (TypeError, ValueError):
+        return "$0.00"
+
+
+def _known_test_command(repo: Path) -> str:
+    if (repo / "pytest.ini").exists() or (repo / "pyproject.toml").exists():
+        return "python -m pytest -q"
+    package = repo / "package.json"
+    if package.exists():
+        return "npm test"
+    return ""
+
+
+def _start_another_round(
+    run: dict[str, Any],
+    cfg: dict[str, Any],
+    missed: list[dict[str, Any]],
+    *,
+    tasks: list[TaskSpec],
+    cases_by_task: dict[str, list],
+    test_plan: dict[str, Any],
+    out_dir: Path | None,
+    offline: bool,
+) -> None:
+    """Suggest new models for steps with no winner, then ask before spending."""
+    from model_selector.interactive import ask
+
+    missed_ids = {str(row.get("task_id")) for row in missed}
+    round_tasks = [task for task in tasks if task.id in missed_ids]
+    if not round_tasks:
+        print("No step needs another round.", flush=True)
+        return
+    already = {
+        str(row.get("model") or row.get("candidate_id"))
+        for row in run.get("results") or []
+    }
+    if offline:
+        plan = {"tasks": []}
+        for task in round_tasks:
+            plan["tasks"].append(
+                {
+                    "task_id": task.id,
+                    "suggestions": [{"model": "mock-frontier", "provider": "mock", "candidate": {"model": "mock-frontier", "provider": "mock", "tier": "frontier"}}],
+                }
+            )
+    else:
+        plan = _live_candidate_plan(round_tasks, cfg)
+    print("New models for the steps that missed the targets:", flush=True)
+    for row in plan.get("tasks") or []:
+        kept = []
+        for suggestion in row.get("suggestions") or []:
+            model = str((suggestion.get("candidate") or {}).get("model") or suggestion.get("model") or "")
+            if model and model not in already:
+                kept.append(suggestion)
+                print(f"  {row.get('task_id')}: {model}", flush=True)
+        row["suggestions"] = kept
+    _costs, total = _checked_plan_costs(cfg, round_tasks, plan, cases_by_task)
+    print(f"Estimated cost for this round: about ${total:.2f}", flush=True)
+    print("Pick one of these as your next step:", flush=True)
+    print("  • Type 'y' to test these models", flush=True)
+    print("  • Type 'n' to stop", flush=True)
+    answer = ask("Your choice: ", optional=True).strip().lower()
+    if answer not in {"y", "yes"}:
+        print("Stopped. The report is saved.", flush=True)
+        return
+    by_task, why = _candidates_and_why(plan)
+    extra = run_eval(round_tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why)
+    print("The extra round finished. The updated results are in the report.", flush=True)
+    if out_dir:
+        from model_selector.report.render import write_report
+
+        run["results"] = list(run.get("results") or []) + list(extra.get("results") or [])
+        run["decisions"] = [
+            row for row in run.get("decisions") or [] if str(row.get("task_id")) not in missed_ids
+        ] + list(extra.get("decisions") or [])
+        write_report(Path(out_dir), run, title="Audit report")
+        _print_terminal_report(run, {"markdown": str(Path(out_dir) / "report.md")})
 
 
 def _attach_scenario_tables(

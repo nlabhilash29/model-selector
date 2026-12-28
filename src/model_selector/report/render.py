@@ -154,7 +154,7 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
                 f"- **Best score reached:** {best if best is not None else 'none'}",
             ]
         else:
-            secondary = fallback.get("model") or "None meets the target"
+            secondary = fallback.get("model") or "No second model met your targets"
             lines += [
                 f"- **Pick:** `{pick.get('model')}`",
                 f"- **Secondary model:** {secondary}",
@@ -165,13 +165,12 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         pick_reasons = _pick_reasons(task, pick)
         for reason in pick_reasons:
             lines.append(f"- **Suggested because:** {reason}")
-        lines += [
-            f"- **Quality:** {evidence.get('pick_quality')}",
-            f"- **Cost:** {_money(evidence.get('pick_cost_usd'))}",
-            f"- **Latency:** p50 {evidence.get('pick_latency_p50_ms')} ms, p95 {evidence.get('pick_latency_p95_ms')} ms",
-        ]
-        if evidence.get("below_bar") and not task.get("needs_human"):
-            lines.append("- **Below bar:** no candidate cleared the quality bar; this is the best measured quality.")
+        if pick.get("model"):
+            lines += [
+                f"- **Score:** {evidence.get('pick_quality')}",
+                f"- **Cost:** {_money(evidence.get('pick_cost_usd'))}",
+                f"- **Typical time:** {evidence.get('pick_latency_p50_ms')} ms",
+            ]
         if evidence.get("pick_error_rate"):
             lines.append("- **Failed calls:** some calls failed.")
         if task.get("synthetic_only"):
@@ -181,17 +180,6 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         if task.get("code_recommended"):
             lines.append("- **Code:** this step is a candidate for a deterministic rule.")
         lines += ["", "```yaml", (task.get("config_snippet") or "").rstrip(), "```", ""]
-        metrics = evidence.get("metrics") or {}
-        if metrics.get("threshold_sweep"):
-            lines += ["Threshold sweep:", "", "| threshold | coverage | accuracy when kept | fallback rate |", "| --- | --- | --- | --- |"]
-            for row in metrics["threshold_sweep"]:
-                lines.append(
-                    f"| {row['threshold']} | {row['coverage']} | {row['accuracy_when_kept']} | {row['fallback_rate']} |"
-                )
-            lines.append("")
-        if metrics.get("brier") is not None:
-            lines.append(f"Calibration: Brier {metrics.get('brier')}, ECE {metrics.get('ece')}")
-            lines.append("")
         cands = evidence.get("candidates") or []
         if cands:
             lines += [
@@ -248,7 +236,9 @@ def plain_model_name(model: Any, tier: Any = None) -> str:
     text = str(model or "").strip()
     if not text:
         return "None"
-    return _PLAIN_NAMES.get(text, text.split("/")[-1].replace("-", " "))
+    if text in {"code", "mock-code"}:
+        return "Simple rules (no AI)"
+    return text
 
 
 def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
@@ -323,8 +313,8 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
             if evidence.get("slower_than_limit") and "slower than" not in reason:
                 limit = evidence.get("latency_budget_ms") or task.get("max_latency_ms")
                 reason += f" It is slower than the {limit} ms limit."
-            secondary = plain_model_name(fallback.get("model"), fallback.get("tier")) if fallback.get("model") else "None meets the target"
-            secondary_reason = "Use this model if the primary model is unavailable." if fallback.get("model") else "None meets the target."
+            secondary = plain_model_name(fallback.get("model"), fallback.get("tier")) if fallback.get("model") else "No second model met your targets"
+            secondary_reason = "Use this model if the primary model is unavailable." if fallback.get("model") else "No second model met your targets."
         lines.append(
             "| "
             + " | ".join(
