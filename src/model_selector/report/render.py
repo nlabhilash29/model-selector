@@ -322,7 +322,7 @@ def _catalog_names() -> dict[str, str]:
             if model:
                 names[model] = label
     except Exception:
-        pass
+        return names
     return names
 
 
