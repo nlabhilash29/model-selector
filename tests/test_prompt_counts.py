@@ -172,7 +172,7 @@ def test_unknown_price_is_counted_conservatively_and_flagged():
     from model_selector.modes import _run_plan_screen
 
     screen, total = _run_plan_screen(
-        {"budget_usd": 2.0, "provider": "openrouter"},
+        {"budget_usd": 2.0, "provider": "openrouter", "offline": True},
         [TaskSpec(id="route", name="route", task_type="classification")],
         {"tasks": [{"task_id": "route", "suggestions": [{"candidate": {"model": "vendor/unknown-model", "provider": "openrouter"}}]}]},
         {"route": [__import__("model_selector.models", fromlist=["EvalCase"]).EvalCase(id="a", task_id="route", input="x", expected="y")]},

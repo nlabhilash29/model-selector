@@ -308,6 +308,9 @@ def plain_model_name(model: Any, tier: Any = None, provider: Any = None) -> str:
         text = text.split(":", 1)[-1]
     if not text or text in {"None", "none"}:
         return "No model"
+    mapped = _PLAIN_NAMES.get(text) or _catalog_names().get(text) or _catalog_names().get(text.split(":", 1)[-1])
+    if mapped:
+        return mapped
     try:
         from model_selector.display_names import display_name_for_model
 
@@ -316,9 +319,6 @@ def plain_model_name(model: Any, tier: Any = None, provider: Any = None) -> str:
             return gateway_label
     except Exception:  # nosec B110
         pass
-    mapped = _PLAIN_NAMES.get(text) or _catalog_names().get(text) or _catalog_names().get(text.split(":", 1)[-1])
-    if mapped:
-        return mapped
     if text in {"code", "mock-code"}:
         return "Simple rules (no AI)"
     if text.startswith("decision-"):
