@@ -209,7 +209,25 @@ def run_eval(
                     print(f"Stopped because the budget was reached. Spent so far: ${spent_usd():.4f}", flush=True)
                     budget_stop = True
                     break
-                raise
+                result = CandidateResult(
+                    candidate_id=cand.id,
+                    task_id=task.id,
+                    quality=0.0,
+                    pass_hat_k=0.0,
+                    cost_usd=0.0,
+                    latency_p50_ms=0.0,
+                    latency_p95_ms=0.0,
+                    n_cases=len(cases),
+                    n_repeats=repeats,
+                    metrics={"error": "candidate failed"},
+                    synthetic_only=_synthetic_only(cases),
+                    clears_bar=False,
+                    outputs=[],
+                    n_errors=len(cases),
+                    n_scored=0,
+                    error_rate=1.0,
+                    invalid=True,
+                )
             except Exception:
                 result = CandidateResult(
                     candidate_id=cand.id,

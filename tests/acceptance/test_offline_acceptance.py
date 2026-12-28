@@ -854,7 +854,7 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                 break
             output += chunk
             tail = output[-240:].lower()
-            if not pending and "prepare a pull request" in output[-240:].lower():
+            if "prepare a pull request" in output[-240:].lower() and (not pending or pending[0] != "p"):
                 try:
                     os.write(fd, b"n\n")
                 except OSError:
