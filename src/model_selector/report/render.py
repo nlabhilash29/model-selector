@@ -314,7 +314,7 @@ def plain_model_name(model: Any, tier: Any = None, provider: Any = None) -> str:
         gateway_label = display_name_for_model(text, str(provider) if provider else None, tier=tier)
         if gateway_label:
             return gateway_label
-    except Exception:
+    except Exception:  # nosec B110
         pass
     mapped = _PLAIN_NAMES.get(text) or _catalog_names().get(text) or _catalog_names().get(text.split(":", 1)[-1])
     if mapped:

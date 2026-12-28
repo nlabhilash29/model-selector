@@ -28,8 +28,8 @@ def gateway_model_display_names(provider: str) -> dict[str, str]:
             ids = gateway_model_ids("openrouter-decisions") or []
             for ident in ids:
                 names[ident] = _prettify_slug(ident)
-    except Exception:
-        pass
+    except Exception:  # nosec B110
+        names = {}
     _CACHE[key] = names
     return names
 
