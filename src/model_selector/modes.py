@@ -2622,6 +2622,11 @@ def _fallback_candidates(task: TaskSpec, catalog: dict[str, Any], kept: list[dic
     return extra
 
 
+def _failed_call_phrase(count: int) -> str:
+    n = int(count or 0)
+    return f"{n} call failed" if n == 1 else f"{n} calls failed"
+
+
 def _plain_step_name(task_id: str) -> str:
     import re
 
@@ -3039,10 +3044,10 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
                 n_cases = int(row.get("n_cases") or 0)
                 if len(reasons) == 1 and n_err >= n_cases > 0:
                     reason = next(iter(reasons))
-                    failed.append(f"  {label}: all {n_err} calls failed ({reason})")
+                    failed.append(f"  {label}: all {_failed_call_phrase(n_err)} ({reason})")
                 else:
                     for reason, count in reasons.items():
-                        failed.append(f"  {label}: {count} calls failed ({reason})")
+                        failed.append(f"  {label}: {_failed_call_phrase(count)} ({reason})")
             for line in failed:
                 print(line, flush=True)
             continue

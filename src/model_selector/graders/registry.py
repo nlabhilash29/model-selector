@@ -118,6 +118,8 @@ def grade_extraction(task: TaskSpec, case: EvalCase, output: ModelOutput) -> Cas
         predicted = predicted["fields"]
     if not isinstance(predicted, dict):
         predicted = {}
+    expected = _flatten_extraction_fields(expected)
+    predicted = _flatten_extraction_fields(predicted)
     metrics = field_f1(predicted, expected)
     passed = metrics["f1"] >= 0.8
     return CaseScore(
@@ -272,6 +274,29 @@ def _expected_choice(expected: Any, task: TaskSpec | None = None) -> str:
         found = _choice_from_mapping(expected, task)
         return found or str(expected.get("choice") or expected.get("label") or expected.get("expected") or "")
     return str(expected)
+
+
+def _flatten_extraction_fields(payload: dict) -> dict:
+    flat: dict = {}
+    for key, val in payload.items():
+        if not isinstance(val, dict):
+            flat[key] = val
+            continue
+        scalar = None
+        name_val = val.get("name")
+        if isinstance(name_val, str) and name_val.strip():
+            scalar = name_val.strip()
+        else:
+            full = val.get("full_name")
+            if isinstance(full, str) and full.strip():
+                scalar = full.strip()
+        if scalar is not None:
+            flat[key] = scalar
+        for sub_key, sub_val in val.items():
+            if isinstance(sub_val, (dict, list)):
+                continue
+            flat[f"{key}.{sub_key}"] = sub_val
+    return flat
 
 
 def _ranking_order_matches(predicted: list[str], expected: list[str]) -> bool:

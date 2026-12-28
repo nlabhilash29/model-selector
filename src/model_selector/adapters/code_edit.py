@@ -94,12 +94,14 @@ class CodeEditAdapter(OutputAdapter):
             "| Step | Call site | Before | After | Why |",
             "| --- | --- | --- | --- | --- |",
         ]
-        from model_selector.report.render import plain_model_name, plain_report_text
+        from model_selector.report.render import plain_model_name, plain_report_text, plain_step_name
 
         for task in decisions.get("tasks") or []:
             pick = task.get("pick") or {}
             why = plain_report_text((task.get("why") or "").replace("|", "/"))
-            step = str(task.get("group_name") or task.get("name") or task.get("task_id") or "step")
+            step = str(task.get("group_name") or task.get("name") or "").strip()
+            if not step or __import__("re").fullmatch(r"group_\d+", step):
+                step = plain_step_name(str(task.get("task_id") or ""))
             after = plain_model_name(pick.get("model")) if pick.get("model") else "unchanged"
             sites = (task.get("evidence") or {}).get("call_sites") or task.get("call_sites") or []
             if not sites:

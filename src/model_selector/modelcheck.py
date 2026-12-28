@@ -57,9 +57,16 @@ def filter_listed_candidates(
         if not provider:
             messages.append(f"{cand.model}: no provider is set. Nothing is chosen for you.")
             continue
-        if provider not in cache:
-            cache[provider] = lookup(provider)
-        listed = cache[provider]
+        list_provider = provider
+        if provider in {"", "openrouter", "openrouter-decisions", "litellm", "router", "auto", "decisions"} and (
+            cand.tier == "decision"
+            or str(cand.model).startswith("decision-")
+            or bool(getattr(cand, "supports_decisions", False))
+        ):
+            list_provider = "openrouter-decisions"
+        if list_provider not in cache:
+            cache[list_provider] = lookup(list_provider)
+        listed = cache[list_provider]
         if listed is None:
             kept.append(cand)
             continue

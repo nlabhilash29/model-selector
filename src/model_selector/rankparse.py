@@ -39,6 +39,39 @@ def normalize_rank_id(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_")
 
 
+def option_id_for_label(label: str, case_input: Any) -> str | None:
+    """Map a ranked item (letter, id, or title) onto the case option id."""
+    raw = str(label or "").strip()
+    if not raw:
+        return None
+    norm = normalize_rank_id(raw)
+    for option in rank_options(case_input):
+        if isinstance(option, str):
+            if option == raw or normalize_rank_id(option) == norm:
+                return option
+            continue
+        if not isinstance(option, dict):
+            continue
+        ident = str(
+            option.get("id")
+            or option.get("playbook_id")
+            or option.get("label")
+            or option.get("option")
+            or option.get("playbook")
+            or ""
+        )
+        if not ident:
+            continue
+        for field in ("id", "playbook_id", "label", "option", "playbook", "title", "name"):
+            val = option.get(field)
+            if val is None or val == "":
+                continue
+            text = str(val)
+            if text == raw or normalize_rank_id(text) == norm:
+                return ident
+    return None
+
+
 def rank_aliases(case_input: Any) -> dict[str, str]:
     """Map normalised ids and titles onto the option id used in the expected ranking."""
     aliases: dict[str, str] = {}
@@ -50,10 +83,19 @@ def rank_aliases(case_input: Any) -> dict[str, str]:
             continue
         if not isinstance(option, dict):
             continue
-        ident = str(option.get("id") or option.get("playbook") or option.get("title") or option.get("name") or option.get("label") or "")
+        ident = str(
+            option.get("id")
+            or option.get("playbook_id")
+            or option.get("playbook")
+            or option.get("label")
+            or option.get("option")
+            or option.get("title")
+            or option.get("name")
+            or ""
+        )
         if not ident:
             continue
-        for field in ("id", "playbook", "title", "name", "label", "option", "key"):
+        for field in ("id", "playbook_id", "playbook", "title", "name", "label", "option", "key"):
             raw = option.get(field)
             if raw:
                 aliases[normalize_rank_id(str(raw))] = ident
@@ -64,8 +106,11 @@ def canonical_ranking(items: list[str], case_input: Any = None) -> list[str]:
     aliases = rank_aliases(case_input) if case_input is not None else {}
     out = []
     for item in items:
+        mapped = None
+        if case_input is not None:
+            mapped = option_id_for_label(item, case_input)
         key = normalize_rank_id(item)
-        out.append(aliases.get(key) or key or item)
+        out.append(mapped or aliases.get(key) or key or item)
     return out
 
 

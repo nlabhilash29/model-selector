@@ -442,7 +442,27 @@ def _run_candidate(
     n_attempts = 0
     cost_sources: dict[str, int] = {}
 
+    from model_selector.report.render import plain_model_name
+
+    unavailable: str | None = None
+
     for idx, case in enumerate(cases):
+        if unavailable:
+            n_errors += 1
+            error_reasons[unavailable] = error_reasons.get(unavailable, 0) + 1
+            outputs.append(
+                {
+                    "case_id": case.id,
+                    "passed": False,
+                    "score": None,
+                    "latency_ms": 0.0,
+                    "cost_usd": 0.0,
+                    "error": unavailable,
+                    "answer": "",
+                    "expected": case.expected,
+                }
+            )
+            continue
         safe_input = _case_input_for_model(case)
         prompt = render_prompt(task, safe_input, cand.prompt_variant)
         for _rep in range(max(1, repeats)):
@@ -503,6 +523,8 @@ def _run_candidate(
                         "expected": case.expected,
                     }
                 )
+                if _model_unavailable_on_gateway(output.error):
+                    unavailable = f"{plain_model_name(cand.model)} isn't available on this gateway, skipped"
                 continue
             graded = case
             shown_expected = case.expected
@@ -1120,6 +1142,11 @@ def _save_checkpoint(cfg: dict[str, Any], task_id: str, cand_id: str, result: Ca
     row.pop("outputs", None)
     current[f"{task_id}:{cand_id}"] = row
     path.write_text(json.dumps({"candidates": current}, indent=2), encoding="utf-8")
+
+
+def _model_unavailable_on_gateway(error: Any) -> bool:
+    text = str(error or "").lower()
+    return "http 404" in text or "provider returned http 404" in text or "provider http 404" in text
 
 
 def _error_reason(error: Any) -> str:

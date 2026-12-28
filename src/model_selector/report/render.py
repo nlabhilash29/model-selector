@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -209,8 +210,10 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
                 lines.append(f"- Input: {_plain_case_value(case.get('input'))}")
                 lines.append(f"  Expected: {_plain_case_value(case.get('expected'))}")
                 lines.append(f"  From: {case.get('from')}")
+                step_title = str(task.get("group_name") or task.get("name") or "")
                 for answer in case.get("answers") or []:
-                    lines.append(f"  {answer.get('model')}: {answer.get('answer')}")
+                    label = plain_answer_label(answer.get("model"), step_title)
+                    lines.append(f"  {label}: {_plain_case_value(answer.get('answer'))}")
             lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -274,6 +277,27 @@ def _plain_snippet(snippet: str) -> str:
             continue
         kept.append(line)
     return "\n".join(kept)
+
+
+def plain_step_name(task_id: str) -> str:
+    import re
+
+    text = str(task_id or "")
+    if re.fullmatch(r"group_\d+", text):
+        return f"Step {text.split('_', 1)[1]}"
+    text = text.replace("_", " ").replace("-", " ")
+    parts = text.split()
+    if parts and parts[0] == "step" and len(parts) > 1 and parts[1].isdigit():
+        return f"Step {parts[1]}: {' '.join(parts[2:]).capitalize()}"
+    return text[:1].upper() + text[1:] if text else "step"
+
+
+def plain_answer_label(model: Any, step_name: str | None = None) -> str:
+    display = plain_model_name(model)
+    step = str(step_name or "").strip()
+    if step and not re.fullmatch(r"group_\d+", step):
+        return f"{step}, {display}"
+    return display
 
 
 def plain_model_name(model: Any, tier: Any = None) -> str:
@@ -459,8 +483,9 @@ def _tested_with_html(task: dict[str, Any]) -> str:
         return ""
     rows = []
     for case in tested:
+        step_title = str(task.get("group_name") or task.get("name") or "")
         answers = "".join(
-            f"<li>{html.escape(str(answer.get('model')))}: {html.escape(str(answer.get('answer')))}</li>"
+            f"<li>{html.escape(plain_answer_label(answer.get('model'), step_title))}: {html.escape(str(answer.get('answer')))}</li>"
             for answer in case.get("answers") or []
         )
         rows.append(
