@@ -28,7 +28,7 @@ def resolve_step_id(name: str | None, known: set[str], mapping: dict | None = No
 _YES = {"yes", "true", "1", "y"}
 _NO = {"no", "false", "0", "n"}
 _RANK_KEYS = ("ranking", "ranked", "order", "items", "results", "rankings", "ranked_playbooks", "ranked_list")
-_RANK_ID_KEYS = ("id", "label", "name", "playbook", "option", "key", "title")
+_RANK_ID_KEYS = ("id", "playbook_id", "playbook", "label", "name", "option", "key", "title")
 _HANDLING_TYPES = {
     "decision": None,
     "small": None,

@@ -251,12 +251,18 @@ class _ValidatingTransport(httpx.BaseTransport):
             host = (request.url.host or "").lower()
             localhost = host in {"localhost", "localhost.localdomain", "127.0.0.1", "::1"}
             _assert_ip_allowed(peer, localhost_ok=localhost and allow_localhost())
-        # Read with a wall-clock deadline so a trickle stream cannot block forever.
+        # Read once with a wall-clock deadline so a trickle stream cannot block forever.
+        # Re-wrap the bytes so callers can still use response.content and response.json().
         content = _read_response_body(response, self._read_timeout)
+        response.close()
         if len(content) > MAX_HTTP_BYTES:
-            response.close()
             raise UnsafeURL("provider response exceeded the size limit")
-        return response
+        return httpx.Response(
+            status_code=response.status_code,
+            headers=response.headers,
+            content=content,
+            request=request,
+        )
 
     def close(self) -> None:
         self._inner.close()

@@ -15,6 +15,27 @@ def _rank_task() -> TaskSpec:
     return TaskSpec(id="rank", name="Rank the playbooks", task_type="rank")
 
 
+def test_ranking_reads_playbook_id_on_nested_items():
+    task = _rank_task()
+    case = EvalCase(
+        id="1",
+        task_id="rank",
+        input={"options": ["A", "B", "C"]},
+        expected=["B", "C", "A"],
+        source="synthetic",
+    )
+    payload = {
+        "results": [
+            {"playbook_id": "B", "score": 0.9},
+            {"playbook_id": "C", "score": 0.5},
+            {"playbook_id": "A", "score": 0.2},
+        ]
+    }
+    score = grade(task, case, ModelOutput(text=__import__("json").dumps(payload)))
+    assert score.score == 1.0, score.detail
+    assert score.passed
+
+
 def test_ranking_prefers_ranked_list_over_playbooks_options():
     task = _rank_task()
     case = EvalCase(
