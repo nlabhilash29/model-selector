@@ -2638,12 +2638,10 @@ def _prepare_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, dec
         typed = ask("Test command for this repo, or press Enter to skip: ", optional=True).strip()
         test_cmd = typed
     if test_cmd:
-        import shlex
-        import subprocess
+        from model_selector.safesubprocess import run_repo_tests
 
         print(f"Running tests: {test_cmd}", flush=True)
-        completed = subprocess.run(shlex.split(test_cmd), cwd=repo, check=False)
-        if completed.returncode != 0:
+        if run_repo_tests(test_cmd, cwd=repo) != 0:
             print("The tests failed. No pull request was opened.", flush=True)
             return
     send = ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()

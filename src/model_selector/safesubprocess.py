@@ -16,6 +16,20 @@ class UnsafeCommand(RuntimeError):
     pass
 
 
+def run_repo_tests(command: str, *, cwd: Path) -> int:
+    """Run a repo test command as an argument list. No shell."""
+    import shlex
+
+    parts = shlex.split(command)
+    if not parts or any(part in {";", "|", "&", ">", "<"} or part.startswith("-") and parts.index(part) == 0 for part in parts):
+        raise UnsafeCommand("refusing an unsafe test command")
+    exe = shutil.which(parts[0])
+    if not exe:
+        raise UnsafeCommand(f"{parts[0]} is not installed")
+    completed = subprocess.run([exe, *parts[1:]], cwd=cwd, check=False)  # nosec B603
+    return int(completed.returncode)
+
+
 def git_executable() -> str:
     path = shutil.which("git")
     if not path:
