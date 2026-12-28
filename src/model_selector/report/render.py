@@ -154,13 +154,13 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
                 f"- **Best score reached:** {best if best is not None else 'none'}",
             ]
         else:
-            secondary = fallback.get("model") or "No second model met your targets"
+            secondary = plain_model_name(fallback.get("model")) if fallback.get("model") else "No second model met your targets"
             lines += [
-                f"- **Pick:** `{pick.get('model')}`",
+                f"- **Pick:** {plain_model_name(pick.get('model'), pick.get('tier'))}",
                 f"- **Secondary model:** {secondary}",
             ]
         lines += [
-            f"- **Why:** {task.get('why')}",
+            f"- **Why:** {plain_report_text(task.get('why'))}",
         ]
         pick_reasons = _pick_reasons(task, pick)
         for reason in pick_reasons:
@@ -195,7 +195,7 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
                 if c.get("pruned"):
                     note = f"no; stopped after {scored} cases"
                 lines.append(
-                    f"| {c.get('model') or c.get('candidate_id')} | {c.get('quality')} | {scored} | "
+                    f"| {plain_model_name(c.get('model') or c.get('candidate_id'))} | {c.get('quality')} | {scored} | "
                     f"{failed} | {_money(c.get('cost_usd'))} | {c.get('latency_p50_ms')} | {note} |"
                 )
             lines.append("")
@@ -280,15 +280,57 @@ def plain_model_name(model: Any, tier: Any = None) -> str:
     if tier == "code" or str(model or "") in {"code", "mock-code"}:
         return "Simple rules (no AI)"
     text = str(model or "").strip()
+    if ":" in text and not text.startswith("http"):
+        text = text.split(":", 1)[-1]
     if not text or text in {"None", "none"}:
         return "No model"
-    if text in {"decision-clef", "cloudflare/clef-flash"}:
-        return "Clef Flash"
-    if text in {"decision-liquid", "liquid/d1.3"}:
-        return "Liquid D1.3"
+    mapped = _PLAIN_NAMES.get(text) or _catalog_names().get(text) or _catalog_names().get(text.split(":", 1)[-1])
+    if mapped:
+        return mapped
     if text in {"code", "mock-code"}:
         return "Simple rules (no AI)"
+    if text.startswith("decision-"):
+        return text.split("-", 1)[-1].replace("-", " ").title()
     return text
+
+
+def plain_report_text(text: Any) -> str:
+    raw = str(text or "")
+    for slug, name in sorted(_catalog_names().items(), key=lambda item: len(item[0]), reverse=True):
+        raw = raw.replace(slug, name)
+    return raw
+
+
+def _catalog_names() -> dict[str, str]:
+    names = {
+        "decision-clef": "Clef Flash",
+        "cloudflare/clef-flash": "Clef Flash",
+        "decision-liquid": "Liquid D1.3",
+        "liquid/d1.3": "Liquid D1.3",
+        "decision-mercury": "Mercury Decide",
+        "inception/mercury-decide": "Mercury Decide",
+    }
+    try:
+        from model_selector.catalog.load import load_catalog
+
+        for row in load_catalog(live=False).get("models") or []:
+            ident = str(row.get("id") or "")
+            model = str(row.get("model") or "")
+            label = names.get(ident) or names.get(model) or plain_model_name_fallback(model or ident)
+            if ident:
+                names[ident] = label
+            if model:
+                names[model] = label
+    except Exception:
+        pass
+    return names
+
+
+def plain_model_name_fallback(model: str) -> str:
+    text = str(model or "")
+    if "/" in text:
+        text = text.split("/", 1)[1]
+    return text.replace("-", " ").replace("_", " ").strip() or "No model"
 
 
 def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
@@ -359,7 +401,7 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
             secondary_reason = "No other model met the target either."
         else:
             primary = plain_model_name(pick.get("model"), pick.get("tier"))
-            reason = str(task.get("why") or "It met the accuracy target.")
+            reason = plain_report_text(task.get("why") or "It met the accuracy target.")
             if evidence.get("slower_than_limit") and "slower than" not in reason:
                 limit = evidence.get("latency_budget_ms") or task.get("max_latency_ms")
                 reason += f" It is slower than the {limit} ms limit."

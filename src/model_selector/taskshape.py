@@ -27,7 +27,7 @@ def resolve_step_id(name: str | None, known: set[str], mapping: dict | None = No
 
 _YES = {"yes", "true", "1", "y"}
 _NO = {"no", "false", "0", "n"}
-_RANK_KEYS = ("ranking", "ranked", "order", "items", "results", "rankings", "ranked_playbooks")
+_RANK_KEYS = ("ranking", "ranked", "order", "items", "results", "rankings", "ranked_playbooks", "ranked_list")
 _RANK_ID_KEYS = ("id", "label", "name", "playbook", "option", "key", "title")
 _HANDLING_TYPES = {
     "decision": None,
@@ -57,20 +57,32 @@ def _split_ranking_text(text: str) -> list[str]:
     return [raw]
 
 
-def _first_list(value: Any) -> list[Any] | None:
+def _all_lists(value: Any) -> list[list[Any]]:
+    found: list[list[Any]] = []
     if isinstance(value, list) and value:
-        return value
+        found.append(value)
+        for item in value:
+            found.extend(_all_lists(item))
+        return found
     if isinstance(value, dict):
         for key in _RANK_KEYS:
             if key in value:
-                found = _first_list(value.get(key))
-                if found:
-                    return found
-        for item in value.values():
-            found = _first_list(item)
-            if found:
-                return found
-    return None
+                found.extend(_all_lists(value.get(key)))
+        for key, item in value.items():
+            if key not in _RANK_KEYS:
+                found.extend(_all_lists(item))
+    return found
+
+
+def _first_list(value: Any, known: list[str] | None = None) -> list[Any] | None:
+    lists = _all_lists(value)
+    if not lists:
+        return None
+    if known:
+        def score(rows: list[Any]) -> int:
+            return sum(1 for item in rows if _known_option(_rank_item_id(item, None), known) or _known_option(str(item if not isinstance(item, dict) else ""), known))
+        lists = sorted(lists, key=score, reverse=True)
+    return lists[0]
 
 
 def _known_option(text: str, known: list[str] | None) -> str | None:
@@ -82,7 +94,9 @@ def _known_option(text: str, known: list[str] | None) -> str | None:
         opt = str(option).strip()
         if not opt:
             continue
-        if lowered == opt.lower() or lowered.startswith(opt.lower() + ":") or lowered.startswith(opt.lower() + "."):
+        if lowered == opt.lower():
+            return opt
+        if re.match(rf"^{re.escape(opt.lower())}\s*[\).\:]", lowered) or lowered.startswith(opt.lower() + " ") or lowered.startswith(opt.lower() + " -"):
             return opt
     return None
 
@@ -105,7 +119,7 @@ def _rank_item_id(item: Any, known: list[str] | None = None) -> str:
     matched = _known_option(text, known)
     if matched:
         return matched
-    lead = re.match(r"^([A-Za-z0-9][A-Za-z0-9_-]*)\s*[:.]", text)
+    lead = re.match(r"^([A-Za-z0-9])\s*[\).\:\-]", text) or re.match(r"^([A-Za-z0-9][A-Za-z0-9_]*)\s*[\).\:]", text)
     if lead:
         return lead.group(1)
     return text
@@ -137,7 +151,7 @@ def ranking_list(value: Any, known: list[str] | None = None) -> list[str]:
                 if len(lines) > 1:
                     parts = lines
             return [_rank_item_id(part, known) for part in parts if _rank_item_id(part, known)]
-    found = _first_list(value)
+    found = _first_list(value, known)
     if found is not None:
         return [item_id for item_id in (_rank_item_id(item, known) for item in found) if item_id]
     if value is None:

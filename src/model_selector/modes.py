@@ -260,6 +260,7 @@ def plan(
             cases_by_task.setdefault(case.task_id, []).append(case)
 
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
+    cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
     cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
     from model_selector.cases_file import write_test_cases
 
@@ -652,6 +653,7 @@ def audit(
         cfg["judge_provider"] = cfg.get("reasoning_provider") or cfg.get("provider")
     cases_by_task = _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir)
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
+    cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
     cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
     edited = _load_edited_cases(out_dir, tasks)
     if edited:
@@ -1337,6 +1339,14 @@ def _approve_run_plan(
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                 print(screen, file=__import__("sys").stderr)
                 continue
+            if answer == "f":
+                fit_n, _fit_cost = _cases_that_fit(cfg, tasks, test_plan or {}, cases_by_task or {})
+                if fit_n:
+                    _apply_case_count(cfg, tasks, cases_by_task or {}, fit_n)
+                _refresh_cases_from_file(cfg, tasks, cases_by_task)
+                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                print(screen, file=__import__("sys").stderr)
+                continue
             if answer in {"e", "v", "o", "c"}:
                 if answer in {"e", "v"}:
                     _show_cases(tasks, cases_by_task or {}, examples_only=answer == "e")
@@ -1443,7 +1453,9 @@ def _run_plan_screen(
     lines.append(f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f})")
     over = budget is not None and total > float(budget) + 1e-12
     if over:
-        lines.append(f"This estimate is over the test budget of ${float(budget):.2f}.")
+        lines.append(
+            f"This test costs about ${total:.2f}. Your budget is ${float(budget):.2f}."
+        )
     if skipped_models:
         noun = "model" if len(skipped_models) == 1 else "models"
         lines.append(f"{len(skipped_models)} {noun} skipped.")
@@ -1453,6 +1465,10 @@ def _run_plan_screen(
     actions = []
     if over:
         lines.append("The estimate is over the budget, so the test cannot start yet.")
+        fit_n, fit_cost = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+        if fit_n:
+            fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
+            actions.append(("f", f"use {fit_n} test cases per step, {fit_text}, fits your budget"))
     else:
         lines.append("Do you want me to run this test?")
         actions.append(("y", "run the test"))
@@ -1512,11 +1528,10 @@ def _checked_plan_costs(
         max_cases_per_task=cfg.get("max_cases_per_task"),
         offline=str(cfg.get("provider") or "") == "mock",
     )
-    margin = float(plan.safety_margin or 1.0)
     costs: dict[str, float] = {task.id: 0.0 for task in tasks}
     for row in plan.breakdown:
-        costs[str(row.get("task_id"))] = costs.get(str(row.get("task_id")), 0.0) + float(row.get("estimated_usd") or 0.0) * margin
-    return costs, float(plan.estimated_usd)
+        costs[str(row.get("task_id"))] = costs.get(str(row.get("task_id")), 0.0) + float(row.get("estimated_usd") or 0.0)
+    return costs, float(plan.raw_estimated_usd or plan.estimated_usd)
 
 
 def _wrap_plan_line(text: str, width: int, *, cont: str = "    ") -> list[str]:
@@ -2114,6 +2129,32 @@ def _change_case_count(
     write_test_cases(_case_file(cfg), tasks, cases_by_task)
 
 
+def _cases_that_fit(cfg, tasks, test_plan, cases_by_task) -> tuple[int, float]:
+    budget = cfg.get("budget_usd")
+    if budget is None:
+        return 0, 0.0
+    current = max((len(cases_by_task.get(task.id) or []) for task in tasks), default=0)
+    for count in range(current, 0, -1):
+        preview = {}
+        for task in tasks:
+            preview[task.id] = list(cases_by_task.get(task.id) or [])[:count]
+        _costs, total = _checked_plan_costs(cfg, tasks, test_plan, preview)
+        if total <= float(budget) + 1e-12:
+            return count, total
+    return 0, 0.0
+
+
+def _apply_case_count(cfg, tasks, cases_by_task, target: int) -> None:
+    from model_selector.cases_file import write_test_cases
+
+    for task in tasks:
+        current = list(cases_by_task.get(task.id) or [])
+        if len(current) > target:
+            cases_by_task[task.id] = _drop_to_count(current, target)
+    cfg["cases_per_step"] = target
+    write_test_cases(_case_file(cfg), tasks, cases_by_task)
+
+
 def _prefer_varied_expected(cases: list, target: int) -> list:
     """Keep different expected answers before repeating the same one."""
     chosen = []
@@ -2264,6 +2305,61 @@ def _attach_agent_overrides(run: dict[str, Any], tasks: list[TaskSpec], cases_by
             agent = str(site.get("agent") or "")
             if agent and agent not in decision["agents"]:
                 decision["agents"].append(agent)
+
+
+def _check_label_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:
+    """Drop generated classify cases whose text does not fit the expected label."""
+    from model_selector.case_format import step_format
+
+    for task in tasks:
+        labels = list(step_format(task).get("labels") or task.choices or [])
+        if len(labels) < 2:
+            continue
+        kept = []
+        for case in cases_by_task.get(task.id) or []:
+            if str(case.source or "") in {"real", "imported", "file", "edited"}:
+                kept.append(case)
+                continue
+            expected = str(case.expected or "")
+            text = str(case.input or "").lower()
+            if expected not in labels:
+                continue
+            others = [label for label in labels if label != expected and label.lower() in text]
+            if others and expected.lower() not in text:
+                continue
+            kept.append(case)
+        if len(kept) < len(cases_by_task.get(task.id) or []):
+            from model_selector.synth import fill_cases
+
+            kept.extend(fill_cases(task, kept, max(len(cases_by_task.get(task.id) or []), 2)))
+        cases_by_task[task.id] = kept
+        if not cfg.get("offline") and str(cfg.get("provider") or "") != "mock" and cfg.get("reasoning_model"):
+            cases_by_task[task.id] = _reasoner_label_check(task, cases_by_task[task.id], cfg, labels)
+    return cases_by_task
+
+
+def _reasoner_label_check(task: TaskSpec, cases: list, cfg: dict[str, Any], labels: list[str]) -> list:
+    from model_selector.reasoner import get_reasoner
+
+    written = [case for case in cases if str(case.source or "") not in {"real", "imported", "file", "edited"}]
+    if not written:
+        return cases
+    reasoner = get_reasoner(cfg, offline=False)
+    payload = [{"input": case.input, "expected": case.expected} for case in written]
+    prompt = (
+        "For each case, say whether the text fits the expected label. "
+        "Reply with JSON only: {\"keep\":[true,false]}. "
+        f"Labels: {labels}. Cases: {json.dumps(payload, ensure_ascii=False)}"
+    )
+    try:
+        parsed = reasoner._complete_json(prompt, purpose="case check")
+    except Exception:
+        return cases
+    flags = parsed.get("keep") if isinstance(parsed, dict) else None
+    if not isinstance(flags, list) or len(flags) != len(written):
+        return cases
+    drop = {id(case) for case, keep in zip(written, flags) if keep is not True}
+    return [case for case in cases if id(case) not in drop]
 
 
 def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:
@@ -2862,13 +2958,17 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
         evidence = task.get("evidence") or {}
         tested = []
         for row in evidence.get("candidates") or []:
-            tested.append(str(row.get("model") or row.get("candidate_id")))
+            from model_selector.report.render import plain_model_name
+
+            tested.append(plain_model_name(row.get("model") or row.get("candidate_id")))
         print(f"{name}", flush=True)
         print("  Models tested: " + (", ".join(tested) if tested else "none"), flush=True)
         if pick:
-            print(f"  Primary model: {pick}", flush=True)
+            from model_selector.report.render import plain_model_name, plain_report_text
+
+            print(f"  Primary model: {plain_model_name(pick)}", flush=True)
             fallback = (task.get("fallback") or {}).get("model")
-            print(f"  Secondary model: {fallback or 'No second model met your targets'}", flush=True)
+            print(f"  Secondary model: {plain_model_name(fallback) if fallback else 'No second model met your targets'}", flush=True)
         else:
             print(f"  {task.get('why') or 'No model met the targets.'}", flush=True)
             failed = []
@@ -2880,7 +2980,9 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
             for line in failed:
                 print(line, flush=True)
             continue
-        print(f"  {task.get('why') or ''}", flush=True)
+        from model_selector.report.render import plain_report_text
+
+        print(f"  {plain_report_text(task.get('why') or '')}", flush=True)
     spent = (run.get("budget") or {}).get("spent_usd") or 0.0
     print(f"Total spend: ${float(spent):.4f}", flush=True)
     report_path = (reports or {}).get("markdown") or (reports or {}).get("md") or "report.md"
@@ -2971,7 +3073,7 @@ def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) ->
     email = run_git(["config", "user.email"], cwd=repo, check=False)
     if not ((identity.stdout or "").strip() and (email.stdout or "").strip()):
         print(
-            "git user.name or user.email is not set. The review branch was not committed.",
+            "Set your git name and email with: git config user.name \"Your Name\" and git config user.email \"you@example.com\".",
             flush=True,
         )
         return None
@@ -3109,7 +3211,12 @@ def _pull_request_body(run: dict[str, Any], report_path: Path) -> str:
 
 def _money_plain(value: Any) -> str:
     try:
-        return f"${float(value or 0.0):.4f}"
+        amount = float(value or 0.0)
+        if 0 < amount < 0.0001:
+            return "under $0.0001"
+        if amount == 0:
+            return "under $0.0001"
+        return f"${amount:.4f}"
     except (TypeError, ValueError):
         return "$0.00"
 

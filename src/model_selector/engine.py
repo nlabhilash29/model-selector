@@ -763,6 +763,16 @@ def _synthetic_only(cases: list[EvalCase]) -> bool:
     return all(c.source in {"synthetic", "example"} for c in cases)
 
 
+def _plain_candidate(result) -> str:
+    from model_selector.report.render import plain_model_name
+
+    model = getattr(result, "model", None) or ""
+    if not model:
+        raw = str(getattr(result, "candidate_id", "") or "")
+        model = raw.split(":", 1)[-1]
+    return plain_model_name(model)
+
+
 def decide_task(
     task: TaskSpec,
     results: list[CandidateResult],
@@ -982,12 +992,12 @@ def _why(
             f"against the {bar:.2f} accuracy target.{detail}{failed}"
         )
     sentence = (
-        f"{winner.candidate_id.split(':', 1)[-1]} met the {bar:.2f} accuracy target with a score of {winner.quality:.2f}."
+        f"{_plain_candidate(winner)} met the {bar:.2f} accuracy target with a score of {winner.quality:.2f}."
     )
     if slower and latency_limit:
         sentence += f" It is slower than the {latency_limit:.0f} ms limit."
     if runner_up:
-        sentence += f" {runner_up.candidate_id.split(':', 1)[-1]} is the secondary model."
+        sentence += f" {_plain_candidate(runner_up)} is the secondary model."
     return sentence
 
 

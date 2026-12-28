@@ -87,7 +87,8 @@ def test_summary_table_matches_model_steps_not_simple_rules():
     report = render_markdown({"scenario_tables": tables, "decisions": decisions}, title="Audit report")
     summary = report.split("## Decisions")[0]
     assert "Simple rules (no AI)" not in summary
-    assert "mock-small" in summary
+    assert "Mock small model" in summary
+    assert "mock-small" not in summary
 
 
 def test_flow_approves_calibration_and_can_reach_pr_after_misses(tmp_path: Path):

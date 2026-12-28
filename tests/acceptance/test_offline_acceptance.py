@@ -323,10 +323,10 @@ def _assert_summary_matches_decisions(report_path: Path) -> None:
             if "No model met the target" in pick_line or "No model meets the target yet" in pick_line:
                 assert primary in {"No model met the target", "No model meets the target yet"}
             else:
-                model = pick_line.split("`")[1]
                 from model_selector.report.render import plain_model_name
 
-                assert primary == plain_model_name(model)
+                model = pick_line.split("`")[1] if "`" in pick_line else pick_line.split(":**", 1)[-1].strip()
+                assert primary == plain_model_name(model) or primary == model
 
 
 def _scores_by_step(run: dict[str, Any]) -> dict[str, dict[str, float]]:

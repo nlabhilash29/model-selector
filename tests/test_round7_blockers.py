@@ -24,12 +24,27 @@ def test_ranking_live_shapes_score_in_order():
         expected=["B", "A", "C"],
         source="synthetic",
     )
+    paren = EvalCase(
+        id="2",
+        task_id="rank",
+        input={"options": ["A", "B", "C"]},
+        expected=["B", "A", "C"],
+        source="synthetic",
+    )
+    paren_score = grade(
+        task,
+        paren,
+        ModelOutput(text="B) Unlock the account\nA) Reset the password\nC) Grant access to a shared mailbox"),
+    )
+    assert paren_score.score == 1.0 and paren_score.passed
     shapes = [
         '[{"playbook": "B", "why": "first"}, {"playbook": "A"}, {"playbook": "C"}]',
         '[{"id": "B"}, {"id": "A"}, {"id": "C"}]',
         "B: Re-enrol MFA on the new phone\nA: Reset the password\nC: Check the VPN",
         '{"rankings": [{"playbook": "B"}, {"playbook": "A"}, {"playbook": "C"}]}',
         '{"ranked_playbooks": ["B", "A", "C"]}',
+        '{"ranked_list": ["B", "A", "C"]}',
+        "B) Unlock the account\nA) Reset the password\nC) Grant access to a shared mailbox",
         '["B", "A", "C"]',
     ]
     for text in shapes:
@@ -38,6 +53,66 @@ def test_ranking_live_shapes_score_in_order():
         assert score.passed, text
     wrong = grade(task, case, ModelOutput(text="C: Check the VPN\nB: Re-enrol MFA\nA: Reset the password"))
     assert wrong.score < 1.0
+
+
+def test_generated_classify_cases_keep_the_label_they_were_written_for():
+    from model_selector.modes import _check_label_cases
+    from model_selector.synth import fill_cases
+
+    task = TaskSpec(
+        id="group_1",
+        name="Classify the request",
+        task_type="pick_one",
+        choices=["Service Request", "Incident", "Problem", "Change"],
+        prompt="Pick one: Service Request, Incident, Problem, or Change.",
+    )
+    seed = [EvalCase(id="s", task_id="group_1", input="VPN is down", expected="Incident", source="synthetic")]
+    filled = fill_cases(task, seed, 6)
+    checked = _check_label_cases([task], {"group_1": filled}, {"provider": "mock"})
+    for case in checked["group_1"]:
+        text = str(case.input).lower()
+        label = str(case.expected)
+        if "vpn is down" in text:
+            assert label == "Incident"
+        if "monitor" in text:
+            assert label == "Service Request"
+
+
+def test_report_uses_plain_model_names():
+    from model_selector.report.render import render_markdown
+
+    run = {
+        "decisions": [
+            {
+                "task_id": "classify",
+                "group_name": "Classify the request",
+                "task_type": "pick_one",
+                "pick": {"model": "decision-clef", "tier": "decision"},
+                "fallback": {"model": "decision-liquid"},
+                "why": "decision-clef met the 0.80 accuracy target with a score of 1.00.",
+                "evidence": {"pick_quality": 1.0, "candidates": [{"model": "decision-clef", "quality": 1.0}]},
+            }
+        ]
+    }
+    text = render_markdown(run, title="t")
+    assert "decision-" not in text
+    assert "Clef Flash" in text
+    assert "Liquid D1.3" in text
+
+
+def test_over_budget_screen_offers_a_case_count_that_fits():
+    from model_selector.modes import _run_plan_screen
+
+    task = TaskSpec(id="group_1", name="Classify the request", task_type="pick_one")
+    cases = [EvalCase(id=str(i), task_id="group_1", input=f"case {i}", expected="Incident") for i in range(10)]
+    plan = {"tasks": [{"task_id": "group_1", "suggestions": [{"candidate": {"model": "openai/gpt-4o", "provider": "openrouter", "cost_per_request": 0.05}}]}]}
+    screen, total = _run_plan_screen({"budget_usd": 0.20, "repeats": 1}, [task], plan, {"group_1": cases})
+    assert total > 0.20
+    assert "Your budget is $0.20" in screen
+    assert "Type 'f' to use" in screen
+    assert "fits your budget" in screen
+    assert "Type 'b' to raise the budget" in screen
+    assert "Type 'y' to run the test" not in screen
 
 
 def test_list_expected_answers_do_not_crash_case_choice():

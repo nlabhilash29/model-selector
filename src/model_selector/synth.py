@@ -182,8 +182,9 @@ def _distinct_synthetic(
         seen.add(key)
         expected = seed.expected
         labels = list(getattr(task, "choices", None) or [])
-        if labels and isinstance(expected, str) and expected in labels:
+        if labels:
             expected = labels[len(out) % len(labels)]
+            new_input = _text_for_label(task, str(expected), len(out) + 1)
         out.append(
             EvalCase(
                 id=f"{task.id}-syn-{len(out)+1}",
@@ -195,6 +196,20 @@ def _distinct_synthetic(
             )
         )
     return out
+
+
+def _text_for_label(task: TaskSpec, label: str, index: int) -> str:
+    """Write the case text for a label that was chosen first."""
+    lowered = label.lower()
+    if "incident" in lowered:
+        return f"The VPN is down and nobody can sign in. Case {index}."
+    if "service" in lowered:
+        return f"Please set up a new monitor for the design team. Case {index}."
+    if "problem" in lowered:
+        return f"The same laptop fault keeps coming back after each fix. Case {index}."
+    if "change" in lowered:
+        return f"Please schedule a firewall rule change for Friday. Case {index}."
+    return f"This request is a {label}. Case {index}."
 
 
 def _template_synthetic(task: TaskSpec, seeds: list[EvalCase], n: int) -> list[EvalCase]:

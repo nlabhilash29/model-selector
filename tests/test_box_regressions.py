@@ -215,7 +215,7 @@ def test_over_budget_plan_does_not_offer_yes():
     plan = {"tasks": [{"task_id": "group_1", "suggestions": [{"candidate": {"model": "openai/gpt-4o-mini", "provider": "openrouter", "tier": "small"}}]}]}
     screen, total = _run_plan_screen({"budget_usd": 0.0001, "repeats": 1}, [task], plan, {"group_1": cases})
     assert total > 0.0001
-    assert "over the test budget" in screen
+    assert "Your budget is" in screen
     assert "Type 'y' to run the test" not in screen
     assert "Type 'c'" in screen
     assert "Type 'b'" in screen
