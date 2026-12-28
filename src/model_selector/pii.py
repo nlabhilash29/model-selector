@@ -321,6 +321,32 @@ def _person_names(value: Any) -> list[str]:
     return found
 
 
+_FAKE_NAMES = ("Alex Rivera", "Jordan Hale", "Casey Nguyen", "Riley Chen", "Morgan Patel", "Quinn Adler")
+
+
+def fakify_written_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
+    """Replace person names in a written case with fake names. Do not use [NAME]."""
+    mapping: dict[str, str] = {}
+    for name in _person_names(case_input) + _person_names(expected):
+        key = " ".join(name.split()).lower()
+        if key not in mapping:
+            mapping[key] = _FAKE_NAMES[len(mapping) % len(_FAKE_NAMES)]
+
+    def _walk(value: Any) -> Any:
+        if isinstance(value, str):
+            text = value
+            for name, fake in sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True):
+                text = re.sub(re.escape(name), fake, text, flags=re.I)
+            return text
+        if isinstance(value, list):
+            return [_walk(item) for item in value]
+        if isinstance(value, dict):
+            return {key: _walk(item) for key, item in value.items()}
+        return value
+
+    return _walk(case_input), _walk(expected)
+
+
 def redact_real_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
     """Redact a real log case. The same person keeps the same placeholder in input and expected."""
     mapping: dict[str, str] = {}

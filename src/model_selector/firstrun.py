@@ -269,6 +269,8 @@ def confirm_setup(
 ) -> dict[str, Any]:
     """Ask the budget, then show one summary. Saved config skips the summary."""
     repos = [Path(item) for item in (repos or []) if item]
+    if config_path:
+        _announce_config(cfg, Path(config_path))
     if _setup_saved(cfg):
         cfg["_setup_confirmed"] = True
         return cfg
@@ -427,6 +429,33 @@ def _edit_line(cfg: dict[str, Any], number: int, *, offline: bool) -> None:
         cfg["ranking"] = {"priority": priority, "limits": limits}
         return
     print("That line is not editable here.", flush=True)
+
+
+def _announce_config(cfg: dict[str, Any], config_path: Path) -> None:
+    print(f"Using settings from {config_path.name}", flush=True)
+    targets = ((cfg.get("targets") or {}).get("default") or {})
+    ranking = cfg.get("ranking") or {}
+    rows = [
+        ("budget", cfg.get("budget_usd")),
+        ("provider", cfg.get("provider") or "not set"),
+        ("accuracy", targets.get("accuracy")),
+        ("speed", f"{targets.get('latency_ms')} ms" if targets.get("latency_ms") is not None else None),
+        ("ranking", ranking.get("priority")),
+        ("reasoning model", cfg.get("reasoning_model")),
+    ]
+    for label, value in rows:
+        if value is not None and value != "":
+            print(f"  {label}: {value}", flush=True)
+
+
+def reject_mock_provider(cfg: dict[str, Any], *, offline: bool) -> None:
+    if offline:
+        return
+    if str(cfg.get("provider") or "") == "mock":
+        raise RuntimeError(
+            "provider: mock is a test-only setting. It was not used. "
+            "Pass --mock for a test run, or remove provider: mock from the config."
+        )
 
 
 def _setup_saved(cfg: dict[str, Any]) -> bool:

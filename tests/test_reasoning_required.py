@@ -18,7 +18,7 @@ PARCEL = ROOT / "tests" / "fixtures" / "parcel-router"
 
 def _live_cfg(path: Path, *, reasoning: bool = False) -> Path:
     text = (
-        "budget_usd: 1\nprovider: mock\n"
+        "budget_usd: 1\nprovider: openrouter\n"
         "ranking:\n  priority: accuracy\n  limits: {accuracy: hard, cost: soft, latency: soft}\n"
         "targets:\n  default: {accuracy: 0.8, latency_ms: 2000}\n"
     )

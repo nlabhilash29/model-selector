@@ -25,8 +25,8 @@ def grade(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:
 
     if looks_like_yes_no(case.expected) and (task.grader or task.task_type) not in {"yes_no", "exact"}:
         return grade_yes_no(task, case, output)
-    if looks_like_ranking(case.expected) and (task.task_type == "rank" or task.grader == "rank" or looks_like_ranking(case.expected)):
-        if task.task_type in {"writing", "summarization", "rank"} or task.grader in {"rank", "llm_judge", ""}:
+    if task.task_type == "rank" or task.grader == "rank" or looks_like_ranking(case.expected):
+        if task.task_type in {"writing", "summarization", "rank", ""} or task.grader in {"rank", "llm_judge", ""} or looks_like_ranking(case.expected):
             return grade_rank(task, case, output)
     name = task.grader or task.task_type
     if name in _CUSTOM:
@@ -83,9 +83,15 @@ def grade_rank(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore
 
     expected = canonical_ranking(_expected_ranking(case.expected), case.input)
     predicted = canonical_ranking(_parse_ranking(output), case.input)
-    score = ndcg(predicted, expected)
-    t1 = top1(predicted, expected)
-    passed = t1 == 1.0 and score >= 0.8
+    matched = _ranking_order_matches(predicted, expected)
+    if matched:
+        score = 1.0
+        t1 = 1.0
+        passed = True
+    else:
+        score = ndcg(predicted, expected)
+        t1 = top1(predicted, expected)
+        passed = False
     return CaseScore(
         case_id=case.id,
         passed=passed,
@@ -263,6 +269,20 @@ def _expected_choice(expected: Any, task: TaskSpec | None = None) -> str:
         found = _choice_from_mapping(expected, task)
         return found or str(expected.get("choice") or expected.get("label") or expected.get("expected") or "")
     return str(expected)
+
+
+def _ranking_order_matches(predicted: list[str], expected: list[str]) -> bool:
+    """True when every expected id appears, in the same order, inside the prediction."""
+    if not expected or not predicted:
+        return False
+    wanted = set(expected)
+    seen = [item for item in predicted if item in wanted]
+    # Keep the first occurrence of each expected id.
+    ordered = []
+    for item in seen:
+        if item not in ordered:
+            ordered.append(item)
+    return ordered == expected
 
 
 def _expected_ranking(expected: Any) -> list[str]:

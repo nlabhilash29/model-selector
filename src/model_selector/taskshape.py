@@ -46,6 +46,8 @@ def _split_ranking_text(text: str) -> list[str]:
         for line in lines:
             items.append(re.sub(r"^\s*(?:\d+[\).\:-]|[-*])\s*", "", line).strip())
         return [item for item in items if item]
+    if ">" in raw:
+        return [part.strip() for part in raw.split(">") if part.strip()]
     if "," in raw or ";" in raw:
         return [part.strip() for part in re.split(r"[,;]", raw) if part.strip()]
     numbered = re.findall(r"(?:^|\s)\d+[\).\:-]\s*([A-Za-z0-9][A-Za-z0-9 _/-]*)", raw)
@@ -92,6 +94,8 @@ def ranking_list(value: Any) -> list[str]:
                     or item.get("option")
                     or item.get("title")
                 )
+                if label is None:
+                    label = next((value for value in item.values() if isinstance(value, str) and value.strip()), None)
                 if label is not None:
                     out.append(str(label))
             elif item is not None:
@@ -107,6 +111,8 @@ def looks_like_ranking(value: Any) -> bool:
         return True
     if isinstance(value, dict) and any(key in value for key in _RANK_KEYS):
         return bool(ranking_list(value))
+    if isinstance(value, str) and (">" in value or "," in value or value.strip().startswith("[")):
+        return len(ranking_list(value)) > 1
     return False
 
 

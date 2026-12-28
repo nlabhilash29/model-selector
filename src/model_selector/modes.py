@@ -65,6 +65,9 @@ def plan(
     cfg["_out_dir"] = str(out_dir)
     if config_path:
         cfg["_config_path"] = str(config_path)
+    from model_selector.firstrun import reject_mock_provider
+
+    reject_mock_provider(cfg, offline=offline)
     from model_selector.callguard import set_run_log, set_spend_cap
 
     set_run_log(out_dir)
@@ -341,6 +344,9 @@ def audit(
     cfg["_out_dir"] = str(out_dir)
     if cfg_path:
         cfg["_config_path"] = str(cfg_path)
+    from model_selector.firstrun import reject_mock_provider
+
+    reject_mock_provider(cfg, offline=offline)
     from model_selector.callguard import set_run_log, set_spend_cap
 
     set_run_log(out_dir)
@@ -635,6 +641,7 @@ def audit(
     if not offline:
         cases_by_task = _require_real_cases(tasks, cases_by_task, cfg)
     _normalize_expected(tasks, cases_by_task)
+    _fakify_written_cases(cases_by_task)
     write_eval_files(out_dir / "evals", tasks, cases_by_task)
     review_path = out_dir / "samples-for-review.jsonl"
     write_samples_for_review(review_path, [c for cs in cases_by_task.values() for c in cs])
@@ -1925,6 +1932,17 @@ def _attach_agent_overrides(run: dict[str, Any], tasks: list[TaskSpec], cases_by
             agent = str(site.get("agent") or "")
             if agent and agent not in decision["agents"]:
                 decision["agents"].append(agent)
+
+
+def _fakify_written_cases(cases_by_task: dict[str, list]) -> None:
+    from model_selector.pii import fakify_written_case
+
+    written = {"synthetic", "example", "design", "reasoning-model", "edited", ""}
+    for cases in cases_by_task.values():
+        for case in cases:
+            if str(getattr(case, "source", "") or "") not in written:
+                continue
+            case.input, case.expected = fakify_written_case(case.input, case.expected)
 
 
 def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:

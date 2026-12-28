@@ -501,14 +501,16 @@ def _run_candidate(
                 )
                 continue
             graded = case
-            if str(case.source or "") not in {"synthetic", "example", "design"}:
+            shown_expected = case.expected
+            if str(case.source or "") not in {"synthetic", "example", "design", "reasoning-model", "edited"}:
                 from model_selector.pii import redact_real_case
 
                 _safe, redacted_expected = redact_real_case(case.input, case.expected)
+                shown_expected = redacted_expected
                 graded = EvalCase(
                     id=case.id,
                     task_id=case.task_id,
-                    input=case.input,
+                    input=_safe,
                     expected=redacted_expected,
                     source=case.source,
                     approved=case.approved,
@@ -543,7 +545,7 @@ def _run_candidate(
                     "cost_usd": output.cost_usd,
                     "error": None,
                     "answer": output.text,
-                    "expected": case.expected,
+                    "expected": shown_expected,
                 }
             )
             if case_score.detail.get("confidence") is not None:
@@ -745,8 +747,8 @@ def _accuracy_bar(task: TaskSpec, cfg: dict[str, Any]) -> float:
 
 
 def _case_input_for_model(case: EvalCase) -> Any:
-    """Synthetic cases are sent as written. Real log cases are redacted."""
-    if str(case.source or "") in {"synthetic", "example", "design"}:
+    """Written cases are sent as written. Real log cases are redacted."""
+    if str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"}:
         return case.input
     from model_selector.pii import redact_real_case
 

@@ -77,7 +77,7 @@ def test_declined_plan_send_writes_no_plan(tmp_path: Path, monkeypatch):
     configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
     cfg = tmp_path / "model-selector.yaml"
     cfg.write_text(
-        "budget_usd: 1\nreasoning_model: mock-reasoner\nreasoning_provider: mock\nprovider: mock\n"
+        "budget_usd: 1\nreasoning_model: mock-reasoner\nreasoning_provider: mock\nprovider: openrouter\n"
         "ranking:\n  priority: accuracy\n  limits: {accuracy: hard, cost: soft, latency: soft}\n"
         "targets:\n  default: {accuracy: 0.8, latency_ms: 2000}\n",
         encoding="utf-8",

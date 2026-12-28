@@ -415,7 +415,7 @@ def test_loop_continue_flag_form_preserves_evals_and_settings(tmp_path: Path):
         repo,
     )
     assert continued.returncode == 0, continued.stderr
-    assert "budget" not in continued.stderr + continued.stdout
+    assert "What is your test budget?" not in continued.stderr + continued.stdout
     assert "Optional production cost limit" not in continued.stderr + continued.stdout
     assert "Use the same accuracy and speed targets" not in continued.stderr + continued.stdout
     after_files = {path.name: path.read_text(encoding="utf-8") for path in (out / "evals").glob("*.jsonl")}
@@ -436,7 +436,7 @@ def test_loop_continue_interactive_does_not_reask_settings(tmp_path: Path):
         repo,
         timeout=180,
     )
-    assert "budget" not in output
+    assert "What is your test budget?" not in output
     assert "Optional production cost limit" not in output
     assert "Use the same accuracy and speed targets" not in output
     after_files = {path.name: path.read_text(encoding="utf-8") for path in (out / "evals").glob("*.jsonl")}

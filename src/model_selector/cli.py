@@ -160,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
             "WARNING: --allow-unscrubbed-pii is on. Raw personal data may be sent to a model and written to disk.",
             file=sys.stderr,
         )
+    if getattr(args, "mock", False):
+        args.offline = True
     enforce_retention()
     try:
         if args.cmd == "suggest":
@@ -399,6 +401,7 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out", type=Path, default=Path(".model-selector/out"))
     p.add_argument("--config", type=Path)
     p.add_argument("--offline", action="store_true", help="Use the mock provider; no API keys")
+    p.add_argument("--mock", action="store_true", help="Test-only mock provider. Required to run provider: mock.")
     p.add_argument("--budget", type=float, help="Test budget spend cap in USD")
     p.add_argument("--per-run-cost-limit", type=float, help="Optional production cost limit per agent run, in USD")
     p.add_argument("--per-step-targets", action="store_true", help="Ask accuracy and speed for each step")

@@ -33,8 +33,8 @@ def cases_from_examples(task: TaskSpec) -> list[EvalCase]:
             EvalCase(
                 id=f"{task.id}-ex-{i+1}",
                 task_id=task.id,
-                input=scrub(example.get("input")),
-                expected=scrub(example.get("expected")),
+                input=example.get("input"),
+                expected=example.get("expected"),
                 source="example",
             )
         )
@@ -141,7 +141,7 @@ def _template_synthetic(task: TaskSpec, seeds: list[EvalCase], n: int) -> list[E
             EvalCase(
                 id=f"{task.id}-syn-{len(out)+1}",
                 task_id=task.id,
-                input=scrub(new_input),
+                input=new_input,
                 expected=seed.expected,
                 source="synthetic",
                 metadata={"generator": "template", "generator_family": "template", "seed": seed.id},
@@ -190,7 +190,7 @@ def _model_synthetic(
             EvalCase(
                 id=f"{task.id}-syn-{i+1}",
                 task_id=task.id,
-                input=scrub(row.get("input")),
+                input=row.get("input"),
                 expected=row.get("expected"),
                 source="synthetic",
                 metadata={"generator": cand.model, "generator_family": cand.family},
