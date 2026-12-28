@@ -70,7 +70,7 @@ def case_fits(expected: Any, fmt: dict[str, Any]) -> bool:
         if text.lower().startswith("pick "):
             return False
         return True
-    return expected not in {None, ""}
+    return expected is not None and expected != ""
 
 
 def judge_note(fmt: dict[str, Any]) -> str:

@@ -42,7 +42,7 @@ def _cases_for(prompt: str, step_id: str) -> list[dict]:
         elif keys:
             expected = {key: f"{key}-{index}" for key in keys}
         elif row.get("output") == "rank" or "rank" in str(row.get("name") or "").lower():
-            expected = f"network, access, hardware, case {index}"
+            expected = ["B", "A", "C"]
         elif row.get("output") == "text":
             expected = f"A short free-text answer for case {index}."
         else:
@@ -59,7 +59,7 @@ def _answer_for(prompt: str) -> str:
     text = prompt or ""
     for incoming, expected in _EXPECTED.items():
         if incoming in text:
-            return json.dumps(expected) if isinstance(expected, dict) else str(expected)
+            return json.dumps(expected) if isinstance(expected, (dict, list)) else str(expected)
     match = re.search(r"Example (\d+) for ", text)
     index = int(match.group(1)) if match else 1
     if "Extract fields:" in text:

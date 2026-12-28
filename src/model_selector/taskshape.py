@@ -27,7 +27,8 @@ def resolve_step_id(name: str | None, known: set[str], mapping: dict | None = No
 
 _YES = {"yes", "true", "1", "y"}
 _NO = {"no", "false", "0", "n"}
-_RANK_KEYS = ("ranking", "ranked", "order", "items", "results")
+_RANK_KEYS = ("ranking", "ranked", "order", "items", "results", "rankings", "ranked_playbooks")
+_RANK_ID_KEYS = ("id", "label", "name", "playbook", "option", "key", "title")
 _HANDLING_TYPES = {
     "decision": None,
     "small": None,
@@ -56,8 +57,62 @@ def _split_ranking_text(text: str) -> list[str]:
     return [raw]
 
 
-def ranking_list(value: Any) -> list[str]:
-    """Read a ranking from common keys or a list of ids / scored objects."""
+def _first_list(value: Any) -> list[Any] | None:
+    if isinstance(value, list) and value:
+        return value
+    if isinstance(value, dict):
+        for key in _RANK_KEYS:
+            if key in value:
+                found = _first_list(value.get(key))
+                if found:
+                    return found
+        for item in value.values():
+            found = _first_list(item)
+            if found:
+                return found
+    return None
+
+
+def _known_option(text: str, known: list[str] | None) -> str | None:
+    raw = (text or "").strip()
+    if not raw or not known:
+        return None
+    lowered = raw.lower()
+    for option in known:
+        opt = str(option).strip()
+        if not opt:
+            continue
+        if lowered == opt.lower() or lowered.startswith(opt.lower() + ":") or lowered.startswith(opt.lower() + "."):
+            return opt
+    return None
+
+
+def _rank_item_id(item: Any, known: list[str] | None = None) -> str:
+    if isinstance(item, dict):
+        for key in _RANK_ID_KEYS:
+            raw = item.get(key)
+            if raw not in (None, ""):
+                matched = _known_option(str(raw), known)
+                return matched or _rank_item_id(str(raw), known)
+        if known:
+            for raw in item.values():
+                if isinstance(raw, str):
+                    matched = _known_option(raw, known)
+                    if matched:
+                        return matched
+        return ""
+    text = str(item or "").strip()
+    matched = _known_option(text, known)
+    if matched:
+        return matched
+    lead = re.match(r"^([A-Za-z0-9][A-Za-z0-9_-]*)\s*[:.]", text)
+    if lead:
+        return lead.group(1)
+    return text
+
+
+def ranking_list(value: Any, known: list[str] | None = None) -> list[str]:
+    """Read a ranking from any nested list, object ids, or plain ranked text."""
     if isinstance(value, str):
         text = value.strip()
         if text.startswith("```"):
@@ -72,45 +127,30 @@ def ranking_list(value: Any) -> list[str]:
                     try:
                         value = json.loads(text[start:])
                     except json.JSONDecodeError:
-                        return _split_ranking_text(text)
+                        return [_rank_item_id(part, known) for part in _split_ranking_text(text)]
                 else:
-                    return _split_ranking_text(text)
+                    return [_rank_item_id(part, known) for part in _split_ranking_text(text)]
         else:
-            return _split_ranking_text(text)
-    if isinstance(value, dict):
-        for key in _RANK_KEYS:
-            if key in value:
-                return ranking_list(value.get(key))
-        return []
-    if isinstance(value, list):
-        out = []
-        for item in value:
-            if isinstance(item, dict):
-                label = (
-                    item.get("id")
-                    or item.get("name")
-                    or item.get("label")
-                    or item.get("playbook")
-                    or item.get("option")
-                    or item.get("title")
-                )
-                if label is None:
-                    label = next((value for value in item.values() if isinstance(value, str) and value.strip()), None)
-                if label is not None:
-                    out.append(str(label))
-            elif item is not None:
-                out.append(str(item))
-        return out
+            parts = _split_ranking_text(text)
+            if len(parts) == 1 and "\n" not in text:
+                lines = [line.strip() for line in text.splitlines() if line.strip()]
+                if len(lines) > 1:
+                    parts = lines
+            return [_rank_item_id(part, known) for part in parts if _rank_item_id(part, known)]
+    found = _first_list(value)
+    if found is not None:
+        return [item_id for item_id in (_rank_item_id(item, known) for item in found) if item_id]
     if value is None:
         return []
-    return [str(value)]
+    item_id = _rank_item_id(value, known)
+    return [item_id] if item_id else []
 
 
 def looks_like_ranking(value: Any) -> bool:
     if isinstance(value, list) and value:
         return True
-    if isinstance(value, dict) and any(key in value for key in _RANK_KEYS):
-        return bool(ranking_list(value))
+    if isinstance(value, dict) and _first_list(value):
+        return True
     if isinstance(value, str) and (">" in value or "," in value or value.strip().startswith("[")):
         return len(ranking_list(value)) > 1
     return False

@@ -269,8 +269,9 @@ def confirm_setup(
 ) -> dict[str, Any]:
     """Ask the budget, then show one summary. Saved config skips the summary."""
     repos = [Path(item) for item in (repos or []) if item]
-    if config_path:
+    if config_path and not cfg.get("_config_announced"):
         _announce_config(cfg, Path(config_path))
+        cfg["_config_announced"] = True
     if _setup_saved(cfg):
         cfg["_setup_confirmed"] = True
         return cfg

@@ -50,10 +50,10 @@ def rank_aliases(case_input: Any) -> dict[str, str]:
             continue
         if not isinstance(option, dict):
             continue
-        ident = str(option.get("id") or option.get("title") or option.get("name") or "")
+        ident = str(option.get("id") or option.get("playbook") or option.get("title") or option.get("name") or option.get("label") or "")
         if not ident:
             continue
-        for field in ("id", "title", "name", "label"):
+        for field in ("id", "playbook", "title", "name", "label", "option", "key"):
             raw = option.get(field)
             if raw:
                 aliases[normalize_rank_id(str(raw))] = ident

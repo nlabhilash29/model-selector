@@ -694,7 +694,8 @@ def _score_case(
 
         with call_purpose("judge"):
             guard_model_call(judge, purpose="judge")
-            judged = provider.complete(judge, task, scrub(case.input), prompt)
+            judged_input = case.input if str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"} else scrub(case.input)
+            judged = provider.complete(judge, task, judged_input, prompt)
         tracker.add(
             billed_cost(
                 judge,

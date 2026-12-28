@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from model_selector.models import Candidate, ModelOutput, TaskSpec
-from model_selector.pii import scrub
+from model_selector.pii import scrub_secrets as scrub
 from model_selector.providers.http_util import env_key, get_json, post_json
 from model_selector.providers.model_ids import native_model_id
 from model_selector.providers.openrouter import _from_chat

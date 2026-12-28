@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from model_selector.models import Candidate, ModelOutput, TaskSpec
-from model_selector.pii import scrub
+from model_selector.pii import scrub_secrets as scrub
 from model_selector.pricing import estimate_call_cost
 from model_selector.providers.base import Provider, render_prompt
 from model_selector.providers.code import CodeProvider

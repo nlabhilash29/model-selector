@@ -65,8 +65,11 @@ def plan(
     cfg["_out_dir"] = str(out_dir)
     if config_path:
         cfg["_config_path"] = str(config_path)
-    from model_selector.firstrun import reject_mock_provider
+    from model_selector.firstrun import _announce_config, reject_mock_provider
 
+    if config_path:
+        _announce_config(cfg, Path(config_path))
+        cfg["_config_announced"] = True
     reject_mock_provider(cfg, offline=offline)
     from model_selector.callguard import set_run_log, set_spend_cap
 
@@ -344,8 +347,11 @@ def audit(
     cfg["_out_dir"] = str(out_dir)
     if cfg_path:
         cfg["_config_path"] = str(cfg_path)
-    from model_selector.firstrun import reject_mock_provider
+    from model_selector.firstrun import _announce_config, reject_mock_provider
 
+    if cfg_path:
+        _announce_config(cfg, Path(cfg_path))
+        cfg["_config_announced"] = True
     reject_mock_provider(cfg, offline=offline)
     from model_selector.callguard import set_run_log, set_spend_cap
 
@@ -2023,7 +2029,7 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
         rows = parsed.get("cases") or []
     built = []
     for index, row in enumerate(rows, start=1):
-        if isinstance(row, dict) and row.get("input") is not None and row.get("expected") not in {None, ""}:
+        if isinstance(row, dict) and row.get("input") is not None and row.get("expected") is not None and row.get("expected") != "":
             built.append(
                 EvalCase(
                     id=f"{task.id}-more-{index}",

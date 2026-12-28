@@ -81,8 +81,11 @@ def grade_pick_one(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseS
 def grade_rank(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:
     from model_selector.rankparse import canonical_ranking
 
-    expected = canonical_ranking(_expected_ranking(case.expected), case.input)
-    predicted = canonical_ranking(_parse_ranking(output), case.input)
+    from model_selector.rankparse import rank_labels
+
+    known = rank_labels(case.input)
+    expected = canonical_ranking(_expected_ranking(case.expected, known), case.input)
+    predicted = canonical_ranking(_parse_ranking(output, known), case.input)
     matched = _ranking_order_matches(predicted, expected)
     if matched:
         score = 1.0
@@ -107,7 +110,7 @@ def grade_extraction(task: TaskSpec, case: EvalCase, output: ModelOutput) -> Cas
         if isinstance(parsed_expected, dict):
             expected = parsed_expected
     if not isinstance(expected, dict):
-        expected = {"value": expected} if expected not in {None, ""} else {}
+        expected = {"value": expected} if expected is not None and expected != "" else {}
     predicted = output.parsed if isinstance(output.parsed, dict) else _parse_json(output.text)
     if not isinstance(predicted, dict) and output.text:
         predicted = _parse_json(output.text)
@@ -285,10 +288,10 @@ def _ranking_order_matches(predicted: list[str], expected: list[str]) -> bool:
     return ordered == expected
 
 
-def _expected_ranking(expected: Any) -> list[str]:
+def _expected_ranking(expected: Any, known: list[str] | None = None) -> list[str]:
     from model_selector.taskshape import ranking_list
 
-    return ranking_list(expected)
+    return ranking_list(expected, known)
 
 
 def _parse_yes_no(output: ModelOutput) -> tuple[str, float | None, float | None]:
@@ -342,14 +345,14 @@ def _parse_choice(output: ModelOutput, task: TaskSpec | None = None) -> tuple[st
     return text, confidence, probs
 
 
-def _parse_ranking(output: ModelOutput) -> list[str]:
+def _parse_ranking(output: ModelOutput, known: list[str] | None = None) -> list[str]:
     from model_selector.taskshape import ranking_list
 
     parsed = output.parsed if output.parsed is not None else _parse_json(output.text)
-    ranked = ranking_list(parsed if parsed is not None else output.text)
+    ranked = ranking_list(parsed if parsed is not None else output.text, known)
     if ranked:
         return ranked
-    return ranking_list(output.text)
+    return ranking_list(output.text, known)
 
 
 def _parse_json(text: str) -> Any:

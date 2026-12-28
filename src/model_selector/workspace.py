@@ -23,7 +23,9 @@ def write_eval_files(eval_dir: Path, tasks: list[TaskSpec], cases_by_task: dict[
         path = eval_dir / f"{task.id}.jsonl"
         with path.open("w", encoding="utf-8") as fh:
             for case in cases_by_task.get(task.id) or []:
-                row = scrub(case.to_dict())
+                row = case.to_dict()
+                if str(case.source or "") in {"real", "log"}:
+                    row = scrub(row)
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
         restrict_file(path)
     manifest_path = eval_dir / "manifest.json"

@@ -377,6 +377,22 @@ def redact_real_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
     return _walk(case_input), _walk(expected)
 
 
+def scrub_secrets(value: Any) -> Any:
+    """Remove secrets and contact details. Leave person names as written."""
+    if isinstance(value, str):
+        text = value
+        text = EMAIL_RE.sub("[EMAIL]", text)
+        text = SECRET_RE.sub("[SECRET]", text)
+        text = BEARER_RE.sub(r"\1[SECRET]", text)
+        text = JWT_RE.sub("[SECRET]", text)
+        return text
+    if isinstance(value, list):
+        return [scrub_secrets(item) for item in value]
+    if isinstance(value, dict):
+        return {key: scrub_secrets(item) for key, item in value.items()}
+    return value
+
+
 def scrub(value: Any) -> Any:
     if isinstance(value, str):
         return scrub_text(value)
