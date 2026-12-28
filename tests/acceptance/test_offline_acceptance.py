@@ -871,7 +871,10 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                     "ranking priority",
                 )
             ):
-                os.write(fd, (pending.pop(0) + "\n").encode())
+                try:
+                    os.write(fd, (pending.pop(0) + "\n").encode())
+                except OSError:
+                    break
                 time.sleep(0.2)
         waited = os.waitpid(pid, os.WNOHANG)
         if waited[0] == pid:
@@ -963,7 +966,7 @@ def test_offline_audit_without_config_is_not_refused_on_live_cost(tmp_path: Path
             "--approver",
             "accept",
         ],
-        ["2.0", "", "", "", "y", "y"],
+        ["2.0", "", "", "", "y", "y", "n"],
         repo,
         timeout=300,
     )

@@ -67,7 +67,10 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 180) -
                 break
             output += chunk
             if pending and _prompt_ready(output, pending[0]):
-                os.write(fd, (pending.pop(0) + "\n").encode())
+                try:
+                    os.write(fd, (pending.pop(0) + "\n").encode())
+                except OSError:
+                    break
         waited = os.waitpid(pid, os.WNOHANG)
         if waited[0] == pid:
             break
