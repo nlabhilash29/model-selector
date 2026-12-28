@@ -438,6 +438,7 @@ def _run_candidate(
     bar = _accuracy_bar(task, cfg)
     error_limit = max_error_rate(cfg)
     n_errors = 0
+    n_empty_answers = 0
     error_reasons: dict[str, int] = {}
     n_attempts = 0
     cost_sources: dict[str, int] = {}
@@ -510,6 +511,7 @@ def _run_candidate(
             if output.error:
                 reason = _error_reason(output.error)
                 if reason == "returned empty answers":
+                    n_empty_answers += 1
                     outputs.append(
                         {
                             "case_id": case.id,
@@ -656,6 +658,8 @@ def _run_candidate(
     }
     if error_reasons:
         metrics["error_reasons"] = dict(sorted(error_reasons.items()))
+    if n_empty_answers:
+        metrics["empty_answers"] = n_empty_answers
     if cost_sources:
         metrics["cost_sources"] = dict(sorted(cost_sources.items()))
     if task.task_type in {"yes_no", "pick_one"} and confidences:
@@ -1199,17 +1203,28 @@ def _model_unavailable_on_gateway(error: Any) -> bool:
 def _error_reason(error: Any) -> str:
     """Short, secret-free reason for a failed call, so errors are not read as scores."""
     text = str(error or "").lower()
+    if "returned empty answers" in text or "empty answer" in text:
+        return "returned empty answers"
     if "daily quota" in text:
-        return "daily quota exhausted (HTTP 429)"
-    if "429" in text:
-        return "rate limited (HTTP 429)"
+        return "daily quota exhausted"
+    if "429" in text or "rate limit" in text:
+        return "rate limited"
     match = re.search(r"http (\d{3})", text)
     if match:
-        return f"provider HTTP {match.group(1)}"
+        code = match.group(1)
+        if code == "404":
+            return "not found"
+        if code == "429":
+            return "rate limited"
+        if code == "422":
+            return "provider error"
+        if code.startswith("5"):
+            return "provider error"
+        return "provider error"
+    if "provider returned http" in text and "404" in text:
+        return "not found"
     if "took longer than" in text:
-        match = re.search(r"took longer than [0-9]+(?:\.[0-9]+)? seconds", text)
-        if match:
-            return match.group(0)
+        return "timed out"
     if "timed out" in text or "timeout" in text:
         return "timed out"
     if "no_code_rule" in text:
@@ -1218,8 +1233,6 @@ def _error_reason(error: Any) -> str:
         return "blocked by network guard"
     if "answer was cut off" in text or "cut off" in text:
         return "answer was cut off"
-    if "returned empty answers" in text or "empty answer" in text:
-        return "returned empty answers"
-    if "422" in text:
-        return "the provider rejected the request (HTTP 422)"
-    return "call failed"
+    if "provider request failed" in text or "provider returned" in text:
+        return "provider error"
+    return "provider error"

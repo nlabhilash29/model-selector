@@ -128,7 +128,10 @@ def authorize_call(*, model: str, provider: str, purpose: str | None = None) -> 
         return "local"
     wanted = purpose or current_purpose()
     if wanted == "catalog lookup":
-        return "catalog"
+        raise RuntimeError(
+            "A catalog lookup was blocked because it is not tied to an allowlisted model-list GET. "
+            "Nothing was sent."
+        )
     if not wanted:
         raise RuntimeError(
             "A model call was blocked because it has no purpose and no approval. "

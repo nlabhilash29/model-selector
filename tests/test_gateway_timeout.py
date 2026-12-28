@@ -102,5 +102,5 @@ def test_hanging_gateway_replay_completes(tmp_path, monkeypatch):
     elapsed = time.monotonic() - started
     assert elapsed < 8.0, f"run blocked for {elapsed:.1f}s"
     reasons = (run["results"][0].get("metrics") or {}).get("error_reasons") or {}
-    assert any("took longer than" in key for key in reasons)
+    assert "timed out" in reasons
     assert run["decisions"]

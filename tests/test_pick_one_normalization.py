@@ -127,8 +127,8 @@ def test_transient_429_is_retried_with_backoff(monkeypatch):
 def test_error_reason_labels():
     from model_selector.engine import _error_reason
 
-    assert _error_reason("provider returned HTTP 429 (daily quota exhausted)") == "daily quota exhausted (HTTP 429)"
-    assert _error_reason("provider returned HTTP 429") == "rate limited (HTTP 429)"
-    assert _error_reason("provider returned HTTP 400") == "provider HTTP 400"
+    assert _error_reason("provider returned HTTP 429 (daily quota exhausted)") == "daily quota exhausted"
+    assert _error_reason("provider returned HTTP 429") == "rate limited"
+    assert _error_reason("provider returned HTTP 400") == "provider error"
     assert _error_reason("no_code_rule") == "no code rule registered"
-    assert _error_reason("took longer than 60 seconds") == "took longer than 60 seconds"
+    assert _error_reason("took longer than 60 seconds") == "timed out"

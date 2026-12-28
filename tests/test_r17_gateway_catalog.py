@@ -24,9 +24,13 @@ def _fresh_catalog_cache():
     reset_gateway_lists_cache()
 
 
-def test_catalog_lookup_allowed_without_plan_gate():
+def test_catalog_lookup_model_calls_need_allowlisted_http():
+    from model_selector.callguard_catalog import authorize_catalog_http
+
+    authorize_catalog_http(method="GET", url="https://openrouter.ai/api/v1/models")
     with call_purpose("catalog lookup"):
-        assert authorize_call(model="gateway", provider="gateway", purpose="catalog lookup") == "catalog"
+        with pytest.raises(RuntimeError, match="allowlisted"):
+            authorize_call(model="gateway", provider="gateway", purpose="catalog lookup")
 
 
 def test_openrouter_list_fetch_caches_once(mock_models_payload):

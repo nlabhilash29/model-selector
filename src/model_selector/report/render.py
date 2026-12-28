@@ -199,6 +199,10 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
                     f"| {plain_model_name(c.get('model') or c.get('candidate_id'))} | {c.get('quality')} | {scored} | "
                     f"{failed} | {_money(c.get('cost_usd'))} | {c.get('latency_p50_ms')} | {note} |"
                 )
+            for c in cands:
+                note = _empty_answers_note(c)
+                if note:
+                    lines.append(f"- {note}")
             lines.append("")
             lines.append("Each model's answers and scores are saved in answers.json.")
             lines.append("")
@@ -308,12 +312,12 @@ def plain_model_name(model: Any, tier: Any = None, provider: Any = None) -> str:
         text = text.split(":", 1)[-1]
     if not text or text in {"None", "none"}:
         return "No model"
+    from model_selector.display_names import display_name_for_model, finalize_display_name
+
     mapped = _PLAIN_NAMES.get(text) or _catalog_names().get(text) or _catalog_names().get(text.split(":", 1)[-1])
     if mapped:
-        return mapped
+        return finalize_display_name(mapped)
     try:
-        from model_selector.display_names import display_name_for_model
-
         gateway_label = display_name_for_model(text, str(provider) if provider else None, tier=tier)
         if gateway_label:
             return gateway_label
@@ -322,8 +326,8 @@ def plain_model_name(model: Any, tier: Any = None, provider: Any = None) -> str:
     if text in {"code", "mock-code"}:
         return "Simple rules (no AI)"
     if text.startswith("decision-"):
-        return text.split("-", 1)[-1].replace("-", " ").title()
-    return prettify_model_slug(text)
+        return finalize_display_name(text.split("-", 1)[-1].replace("-", " ").title())
+    return finalize_display_name(prettify_model_slug(text))
 
 
 def plain_report_text(text: Any) -> str:
@@ -403,7 +407,9 @@ def prettify_model_slug(model: str) -> str:
             titled.append(raw[:1].upper() + raw[1:])
             continue
         titled.append(raw[:1].upper() + raw[1:] if raw.islower() else raw)
-    return " ".join(titled).strip() or "No model"
+    from model_selector.display_names import finalize_display_name
+
+    return finalize_display_name(" ".join(titled).strip() or "No model")
 
 
 def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
@@ -658,6 +664,16 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
 """
 
 
+def _empty_answers_note(row: dict[str, Any]) -> str | None:
+    metrics = row.get("metrics") or {}
+    empty = int(metrics.get("empty_answers") or 0)
+    if empty <= 0:
+        return None
+    total = int(metrics.get("n_attempts") or row.get("n_cases") or 0)
+    label = plain_model_name(row.get("model") or row.get("candidate_id"), row.get("tier"), row.get("provider"))
+    return f"**Empty answers:** {label} returned {empty} empty answers out of {total}."
+
+
 def _pick_reasons(task: dict[str, Any], pick: dict[str, Any]) -> list[str]:
     reasons = list(task.get("suggestion_why") or (task.get("evidence") or {}).get("suggestion_why") or [])
     model = str(pick.get("model") or "")
@@ -667,9 +683,13 @@ def _pick_reasons(task: dict[str, Any], pick: dict[str, Any]) -> list[str]:
         head = str(reason).split(":", 1)[0].strip()
         if head in {model, cand_id} or (model and model in str(reason)) or (cand_id and cand_id in str(reason)):
             matched.append(reason)
+    from model_selector.display_names import plain_suggestion_reason
+
     if matched:
-        return matched[:1]
-    return reasons[:1] if len(reasons) == 1 else []
+        return [plain_suggestion_reason(matched[0])]
+    if len(reasons) == 1:
+        return [plain_suggestion_reason(reasons[0])]
+    return []
 
 
 def _clean(run: dict[str, Any]) -> dict[str, Any]:

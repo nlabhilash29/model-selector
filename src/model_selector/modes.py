@@ -3175,15 +3175,53 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
                             failed.append(f"  {label}: {_failed_call_phrase(count)} ({reason})")
             for line in failed:
                 print(line, flush=True)
+            from model_selector.report.render import _empty_answers_note
+
+            for row in evidence.get("candidates") or []:
+                note = _empty_answers_note(row)
+                if note:
+                    print(f"  {note.replace('**Empty answers:** ', '')}", flush=True)
             continue
-        from model_selector.report.render import plain_report_text
+        from model_selector.report.render import plain_report_text, _empty_answers_note
 
         print(f"  {plain_report_text(task.get('why') or '')}", flush=True)
+        for row in evidence.get("candidates") or []:
+            note = _empty_answers_note(row)
+            if note:
+                print(f"  {note.replace('**Empty answers:** ', '')}", flush=True)
+    _print_run_outcome_summary(run)
     spent = (run.get("budget") or {}).get("spent_usd") or 0.0
     print(f"Total spend: ${float(spent):.4f}", flush=True)
     report_path = (reports or {}).get("markdown") or (reports or {}).get("md") or "report.md"
     print(f"Full report: {report_path}", flush=True)
     print("Each model's answers and scores are in answers.json.", flush=True)
+
+
+def _task_repeat_inconsistent(task: dict[str, Any]) -> bool:
+    return "between repeats" in str(task.get("why") or "")
+
+
+def _print_run_outcome_summary(run: dict[str, Any]) -> None:
+    inconsistent: list[dict[str, Any]] = []
+    missed: list[dict[str, Any]] = []
+    for task in run.get("decisions") or []:
+        if (task.get("pick") or {}).get("model"):
+            continue
+        if _task_repeat_inconsistent(task):
+            inconsistent.append(task)
+        else:
+            missed.append(task)
+    for task in inconsistent:
+        name = str(task.get("group_name") or task.get("task_id"))
+        closest = (task.get("evidence") or {}).get("closest") or {}
+        best = closest.get("quality")
+        if best is not None:
+            print(f"Close, but not consistent across repeats: {name} (best score {float(best):.2f}).", flush=True)
+        else:
+            print(f"Close, but not consistent across repeats: {name}.", flush=True)
+    if missed:
+        names = ", ".join(str(task.get("group_name") or task.get("task_id")) for task in missed)
+        print(f"No model met the target for: {names}.", flush=True)
 
 
 def _offer_next_round(
@@ -3204,8 +3242,9 @@ def _offer_next_round(
 
     if not stdin_is_interactive():
         return ""
-    names = ", ".join(str(task.get("group_name") or task.get("task_id")) for task in missed)
-    print(f"No model met the target for: {names}.", flush=True)
+    retry_targets = [task for task in missed if not _task_repeat_inconsistent(task)]
+    if not retry_targets:
+        print("No other round is suggested for steps that were close but inconsistent across repeats.", flush=True)
     print_next_steps(
         [
             ("r", "try another round of suggested models for those steps"),
@@ -3213,6 +3252,8 @@ def _offer_next_round(
             ("n", "stop"),
         ]
     )
+    if not retry_targets:
+        return ""
     answer = ask("Next choice: ", optional=True).strip().lower()
     if answer in {"n", "no", ""}:
         print("Stopped. The report is saved.", flush=True)

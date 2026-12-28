@@ -121,13 +121,19 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
     if network_forbidden():
         raise RuntimeError("offline mode forbids network calls")
     from model_selector.callguard import authorize_call, current_purpose
+    from model_selector.callguard_catalog import authorize_catalog_http
 
     purpose = current_purpose()
     if not purpose:
         raise RuntimeError(
             "A gateway call was blocked because this run has not named its purpose or approval. Nothing was sent."
         )
-    authorize_call(model="gateway", provider="gateway", purpose=purpose)
+    if purpose == "catalog lookup":
+        authorize_catalog_http(method=method, url=url, json_body=json_body, params=params)
+        approval_id = "catalog"
+    else:
+        approval_id = authorize_call(model="gateway", provider="gateway", purpose=purpose)
+    _ = approval_id
     _check_url(url)
     delay = 1.0
     last_error = "request failed"

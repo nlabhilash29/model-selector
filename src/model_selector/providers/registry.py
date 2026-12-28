@@ -245,11 +245,10 @@ def _test_provider(name: str) -> dict[str, Any]:
 
 def discover_models() -> list[dict[str, Any]]:
     """List models from every configured provider. Failures are recorded, not raised."""
-    from model_selector.callguard import authorize_call, call_purpose, current_purpose
+    from model_selector.callguard import call_purpose, current_purpose
 
     purpose = current_purpose() or "catalog lookup"
     with call_purpose(purpose):
-        authorize_call(model="gateway model list", provider="gateway", purpose=purpose)
         return _discover_models()
 
 
