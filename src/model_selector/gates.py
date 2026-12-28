@@ -172,7 +172,7 @@ def _approval_actions(gate: str) -> list[tuple[str, str]]:
     if gate == "flow":
         return [("y", "accept this list"), ("n", "stop")]
     if gate == "plan":
-        return [("y", "run this test"), ("c", "change the plan"), ("n", "stop"), ("d", "see the skipped models")]
+        return [("y", "run the test"), ("c", "change the models for a step"), ("n", "stop here (nothing more is spent)")]
     return [("y", "continue"), ("n", "stop")]
 
 
@@ -222,7 +222,7 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         print("Question 6 of 7: Did I find all your model calls?", flush=True)
         return
     if gate == "plan":
-        print("Question 7 of 7: Run this test?", flush=True)
+        print("Question 7 of 7: Run the test?", flush=True)
         return
     if gate == "pr":
         print("One last step: create a pull request?", flush=True)

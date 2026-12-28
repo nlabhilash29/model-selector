@@ -63,6 +63,42 @@ def test_batch_models_are_excluded(monkeypatch):
     assert short == []
 
 
+def test_run_plan_lists_each_model_under_its_step():
+    task = TaskSpec(
+        id="group_5",
+        name="Check the request against policy",
+        task_type="yes_no",
+        call_sites=[{"prompt": "Yes/No: is this person allowed?", "agent": "Sample Repo"}],
+    )
+    screen, _total = _run_plan_screen(
+        {"budget_usd": 5.0, "repeats": 1},
+        [task],
+        {
+            "tasks": [
+                {
+                    "task_id": "group_5",
+                    "suggestions": [
+                        {"candidate": {"model": "openai/gpt-4o-mini", "provider": "openrouter", "cost_per_request": 0.01}},
+                        {"candidate": {"model": "anthropic/claude-sonnet-5.6", "provider": "openrouter", "cost_per_request": 0.01}},
+                    ],
+                }
+            ]
+        },
+        {"group_5": [EvalCase(id="a", task_id="group_5", input="x", expected="Yes")]},
+    )
+    assert "Question 7 of 7: Run the test?" in screen
+    assert "For every step, I've picked the models I'll test:" in screen
+    assert "Check the request against policy" in screen
+    assert "openai/gpt-4o-mini" in screen
+    assert "anthropic/claude-sonnet-5.6" in screen
+    assert "Type 'y' to run the test" in screen
+    assert "Type 'c' to change the models for a step" in screen
+    assert "Type 'n' to stop here (nothing more is spent)" in screen
+    assert all(len(line) <= 80 for line in screen.splitlines())
+    model_lines = [line for line in screen.splitlines() if "openai/gpt-4o-mini" in line or "claude-sonnet-5.6" in line]
+    assert len(model_lines) == 2
+
+
 def test_total_under_a_cent_says_less_than_one_cent():
     task = TaskSpec(id="group_1", name="Classify request", task_type="pick_one")
     screen, _total = _run_plan_screen(
@@ -73,6 +109,8 @@ def test_total_under_a_cent_says_less_than_one_cent():
     )
     assert "$0.00" not in screen
     assert "less than $0.01" in screen
+    assert "openai/gpt-4o-mini" in screen
+    assert all(len(line) <= 80 for line in screen.splitlines())
 
 
 def test_budget_enter_asks_again(monkeypatch):

@@ -158,10 +158,11 @@ def test_run_plan_total_includes_synthetic_and_judge_costs():
         {"write": cases},
     )
     assert "openai/gpt-4o" in screen
-    assert "Write:" in screen
+    assert "Write" in screen
     # 2 cases * $0.10 benchmark, plus one synthetic generator call and judge calls.
     assert total > 0.20
-    assert "Total about $" in screen
+    assert "Estimated cost: about $" in screen
+    assert "Do you want me to run this test?" in screen
 
 
 def test_unknown_price_is_counted_conservatively_and_flagged():

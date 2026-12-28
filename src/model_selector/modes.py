@@ -1305,7 +1305,15 @@ def _run_plan_screen(
     test_plan: dict[str, Any],
     cases_by_task: dict[str, list],
 ) -> tuple[str, float]:
-    lines = ["Question 7 of 7: Run this test?"]
+    from model_selector.screens import bullet
+
+    mark = bullet()
+    lines = [
+        "Question 7 of 7: Run the test?",
+        "",
+        "For every step, I've picked the models I'll test:",
+        "",
+    ]
     total = 0.0
     skipped_models = set()
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
@@ -1334,37 +1342,59 @@ def _run_plan_screen(
                 skipped_models.add(str(dropped.get("model") or dropped.get("id") or ""))
             else:
                 skipped_models.add(str(dropped))
-        label = ", ".join(names) if names else "no model"
         cost_text = f"about ${step_cost:.2f}" if step_cost >= 0.01 else "less than $0.01"
         agents = []
         for site in task.call_sites or []:
             agent = str(site.get("agent") or "")
             if agent and agent not in agents:
                 agents.append(agent)
-        from model_selector.call_groups import agent_suffix
-
         shown = task.name if task.name and task.name != task.id else _plain_step_name(task.id)
-        prefix = f"{shown}: {label}, {cost_text}"
-        if len(agents) > 1:
-            lines.extend(agent_suffix(agents, width=80, prefix=prefix))
+        step_line = f"  {mark} {shown}"
+        if agents:
+            step_line += " (" + ", ".join(agents) + ")"
+        cost_bit = f", {cost_text}"
+        if len(step_line) + len(cost_bit) <= 80:
+            lines.append(step_line + cost_bit)
         else:
-            lines.append(prefix)
+            lines.extend(_wrap_plan_line(step_line, 80))
+            lines.append(f"      {cost_text}")
+        for model in names or ["no model"]:
+            lines.extend(_wrap_plan_line(f"      {mark} {model}", 80, cont="        "))
         from model_selector.case_format import judge_note, step_format
 
         note = judge_note(step_format(task))
         if note:
-            lines.append(note)
+            lines.extend(_wrap_plan_line(f"      {note}", 80, cont="      "))
         total += step_cost
     budget = cfg.get("budget_usd")
     total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
-    lines.append(f"Total {total_text} of ${float(budget or 0):.2f} budget.")
+    lines.append("")
+    lines.append(f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f})")
     if skipped_models:
         noun = "model" if len(skipped_models) == 1 else "models"
         lines.append(f"{len(skipped_models)} {noun} skipped.")
+    lines.append("")
+    lines.append("Do you want me to run this test?")
     from model_selector.screens import next_step_lines
 
-    lines.extend(next_step_lines([("y", "run this test"), ("c", "change the plan"), ("n", "stop"), ("d", "see the skipped models")]))
+    lines.extend(
+        next_step_lines(
+            [
+                ("y", "run the test"),
+                ("c", "change the models for a step"),
+                ("n", "stop here (nothing more is spent)"),
+            ]
+        )
+    )
     return "\n".join(lines), total
+
+
+def _wrap_plan_line(text: str, width: int, *, cont: str = "    ") -> list[str]:
+    if len(text) <= width:
+        return [text]
+    import textwrap
+
+    return textwrap.wrap(text, width=width, subsequent_indent=cont, break_long_words=False, break_on_hyphens=False) or [text]
 
 
 def _cost_text(cost: float, note: str) -> str:
