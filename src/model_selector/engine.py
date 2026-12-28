@@ -506,7 +506,7 @@ def _run_candidate(
             if not output.error and _answer_was_cut_off(output):
                 output.error = "answer was cut off"
             if not output.error and not str(output.text or "").strip() and output.parsed in (None, "", {}, []):
-                output.error = "empty answer"
+                output.error = "returned empty answers"
             if output.error:
                 n_errors += 1
                 reason = _error_reason(output.error)
@@ -544,6 +544,24 @@ def _run_candidate(
                     metadata=dict(case.metadata or {}),
                 )
             case_score = _score_case(task, graded, output, provider, cfg, offline=offline, tracker=tracker, candidate_model=cand.model)
+            if case_score.detail.get("unexpected_shape"):
+                n_errors += 1
+                reason = "answers in an unexpected shape"
+                error_reasons[reason] = error_reasons.get(reason, 0) + 1
+                outputs.append(
+                    {
+                        "case_id": case.id,
+                        "passed": False,
+                        "score": None,
+                        "latency_ms": output.latency_ms,
+                        "cost_usd": output.cost_usd,
+                        "error": reason,
+                        "unexpected_shape": True,
+                        "answer": output.text,
+                        "expected": shown_expected,
+                    }
+                )
+                continue
             if case_score.detail.get("judge_failed"):
                 n_errors += 1
                 reason = _error_reason(str(case_score.detail.get("error") or "judge failed"))
@@ -1174,8 +1192,8 @@ def _error_reason(error: Any) -> str:
         return "blocked by network guard"
     if "answer was cut off" in text or "cut off" in text:
         return "answer was cut off"
-    if "empty answer" in text:
-        return "empty answer"
+    if "returned empty answers" in text or "empty answer" in text:
+        return "returned empty answers"
     if "422" in text:
         return "the provider rejected the request (HTTP 422)"
     return "call failed"

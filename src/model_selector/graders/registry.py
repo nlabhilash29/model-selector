@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Callable
 
-from model_selector.graders.metrics import field_f1, ndcg, top1
+from model_selector.graders.metrics import ndcg, top1
 from model_selector.models import CaseScore, EvalCase, ModelOutput, TaskSpec
 
 GraderFn = Callable[[TaskSpec, EvalCase, ModelOutput], CaseScore]
@@ -104,6 +104,15 @@ def grade_rank(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore
 
 
 def grade_extraction(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:
+    from model_selector.graders.extraction_match import (
+        extraction_unexpected_shape,
+        field_f1_matched,
+        flatten_expected_fields,
+        flatten_extraction_tree,
+        pick_field_by_suffix,
+        unwrap_extraction_root,
+    )
+
     expected = case.expected.get("fields") if isinstance(case.expected, dict) and "fields" in case.expected else case.expected
     if isinstance(expected, str):
         parsed_expected = _parse_json(expected)
@@ -111,7 +120,7 @@ def grade_extraction(task: TaskSpec, case: EvalCase, output: ModelOutput) -> Cas
             expected = parsed_expected
     if not isinstance(expected, dict):
         expected = {"value": expected} if expected is not None and expected != "" else {}
-    expected = _unwrap_extraction_payload(expected)
+    expected = flatten_expected_fields(unwrap_extraction_root(expected))
     predicted = output.parsed if isinstance(output.parsed, dict) else None
     if not isinstance(predicted, dict):
         predicted = _parse_json(output.text or "")
@@ -121,18 +130,14 @@ def grade_extraction(task: TaskSpec, case: EvalCase, output: ModelOutput) -> Cas
         predicted = predicted["fields"]
     if not isinstance(predicted, dict):
         predicted = {}
-    predicted = _unwrap_extraction_payload(predicted)
-    expected = _flatten_extraction_fields(expected)
-    predicted = _flatten_extraction_fields(predicted)
-    projected = {key: _pick_extraction_field(predicted, key) for key in expected}
-    metrics = field_f1(projected, expected)
+    flat_predicted = flatten_extraction_tree(unwrap_extraction_root(predicted))
+    projected = {key: pick_field_by_suffix(flat_predicted, key) for key in expected}
+    metrics = field_f1_matched(projected, expected)
     passed = metrics["f1"] >= 0.8
-    return CaseScore(
-        case_id=case.id,
-        passed=passed,
-        score=metrics["f1"],
-        detail={"predicted": predicted, "expected": expected, **metrics},
-    )
+    detail: dict[str, Any] = {"predicted": flat_predicted, "expected": expected, **metrics}
+    if extraction_unexpected_shape(flat_predicted, expected, projected):
+        detail["unexpected_shape"] = True
+    return CaseScore(case_id=case.id, passed=passed, score=metrics["f1"], detail=detail)
 
 
 def grade_exact(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:

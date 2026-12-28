@@ -377,7 +377,7 @@ class OpenRouterPlugin(HostPlugin):
         if key:
             headers["Authorization"] = f"Bearer {key}"
         data = get_json("https://openrouter.ai/api/v1/models", headers)
-        return [{"id": row.get("id")} for row in data.get("data") or []]
+        return [{"id": row.get("id"), "name": row.get("name")} for row in data.get("data") or []]
 
 
 HOSTS = {

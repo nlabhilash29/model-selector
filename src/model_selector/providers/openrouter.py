@@ -93,11 +93,26 @@ class OpenRouterProvider(Provider):
         return self.decisions.decide(candidate, task, case_input)
 
 
+def _reasoning_as_text(message: dict[str, Any]) -> str:
+    for key in ("reasoning", "reasoning_content", "thinking"):
+        raw = message.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+        if isinstance(raw, dict):
+            chunk = raw.get("content") or raw.get("text") or raw.get("summary")
+            if isinstance(chunk, str) and chunk.strip():
+                return chunk.strip()
+    return ""
+
+
 def _from_chat(data: dict[str, Any], latency_ms: float) -> ModelOutput:
     choices = data.get("choices") or []
     text = ""
     if choices:
-        text = str((choices[0].get("message") or {}).get("content") or "")
+        message = choices[0].get("message") or {}
+        text = str(message.get("content") or "")
+        if not text.strip():
+            text = _reasoning_as_text(message) or text
     usage = data.get("usage") or {}
     from model_selector.reasoner import parse_reasoning_json
 

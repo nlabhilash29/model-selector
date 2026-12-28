@@ -300,7 +300,7 @@ def plain_answer_label(model: Any, step_name: str | None = None) -> str:
     return display
 
 
-def plain_model_name(model: Any, tier: Any = None) -> str:
+def plain_model_name(model: Any, tier: Any = None, provider: Any = None) -> str:
     if tier == "code" or str(model or "") in {"code", "mock-code"}:
         return "Simple rules (no AI)"
     text = str(model or "").strip()
@@ -308,6 +308,14 @@ def plain_model_name(model: Any, tier: Any = None) -> str:
         text = text.split(":", 1)[-1]
     if not text or text in {"None", "none"}:
         return "No model"
+    try:
+        from model_selector.display_names import display_name_for_model
+
+        gateway_label = display_name_for_model(text, str(provider) if provider else None, tier=tier)
+        if gateway_label:
+            return gateway_label
+    except Exception:
+        pass
     mapped = _PLAIN_NAMES.get(text) or _catalog_names().get(text) or _catalog_names().get(text.split(":", 1)[-1])
     if mapped:
         return mapped

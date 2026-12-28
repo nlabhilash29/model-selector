@@ -29,6 +29,22 @@ def gateway_model_ids(provider: str) -> list[str] | None:
         return None
 
 
+def is_decision_candidate(cand: Candidate) -> bool:
+    model = str(cand.model or "")
+    ident = str(cand.id or "")
+    if cand.tier == "decision" or cand.supports_decisions:
+        return True
+    if model.startswith("decision-") or ident.startswith("decision-"):
+        return True
+    if cand.provider in {"openrouter-decisions", "decisions"}:
+        return True
+    from model_selector.providers.model_ids import OPENROUTER_IDS
+
+    mapped = native_model_id(model, cand.provider or "openrouter")
+    decision_slugs = set(OPENROUTER_IDS.values())
+    return mapped in decision_slugs or model in decision_slugs
+
+
 def filter_listed_candidates(
     candidates: list[Candidate],
     *,
@@ -58,17 +74,17 @@ def filter_listed_candidates(
             messages.append(f"{cand.model}: no provider is set. Nothing is chosen for you.")
             continue
         list_provider = provider
-        if provider in {"", "openrouter", "openrouter-decisions", "litellm", "router", "auto", "decisions"} and (
-            cand.tier == "decision"
-            or str(cand.model).startswith("decision-")
-            or bool(getattr(cand, "supports_decisions", False))
-        ):
+        decision = is_decision_candidate(cand)
+        if decision and provider in {"", "openrouter", "openrouter-decisions", "litellm", "router", "auto", "decisions"}:
             list_provider = "openrouter-decisions"
         if list_provider not in cache:
             cache[list_provider] = lookup(list_provider)
         listed = cache[list_provider]
         if listed is None:
             kept.append(cand)
+            if not any("availability not checked" in msg for msg in messages):
+                label = _gateway_label(list_provider or provider)
+                messages.append(f"{label}: availability not checked (model list could not be read).")
             continue
         known = set(listed)
         short = {item.split("/")[-1] for item in known}
@@ -86,6 +102,15 @@ def filter_listed_candidates(
 def announce(messages: list[str]) -> None:
     for message in messages:
         print(message, file=sys.stderr)
+
+
+def _gateway_label(provider: str) -> str:
+    name = str(provider or "").strip().lower()
+    if name in {"openrouter-decisions", "decisions"}:
+        return "OpenRouter decisions"
+    if name == "openrouter":
+        return "OpenRouter"
+    return provider or "gateway"
 
 
 def _openrouter_ids() -> list[str]:

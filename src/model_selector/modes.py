@@ -1422,13 +1422,23 @@ def _approve_run_plan(
 def _apply_live_model_filter(test_plan: dict[str, Any] | None, *, offline: bool) -> None:
     if offline or not test_plan:
         return
+    notes: list[str] = []
     for row in test_plan.get("tasks") or []:
-        kept, dropped = _drop_unlisted_models(row.get("suggestions") or [], offline=offline)
+        kept, dropped, messages = _drop_unlisted_models(row.get("suggestions") or [], offline=offline)
         row["suggestions"] = kept
+        notes.extend(messages)
         if dropped:
             combined = list(row.get("dropped") or [])
             combined.extend(dropped)
             row["dropped"] = combined
+    if notes:
+        seen: set[str] = set()
+        unique = []
+        for msg in notes:
+            if msg not in seen:
+                seen.add(msg)
+                unique.append(msg)
+        test_plan["filter_notes"] = unique
 
 
 def _plan_screen_actions(
@@ -1488,9 +1498,13 @@ def _run_plan_screen(
         cases = cases_by_task.get(task.id) or task.examples or []
         suggestions = row.get("suggestions") or []
         names = []
+        model_providers: list[tuple[str, str, str | None]] = []
         for suggestion in suggestions:
             cand = suggestion.get("candidate") or {}
             model = str(cand.get("model") or suggestion.get("model") or "")
+            provider = str(cand.get("provider") or suggestion.get("provider") or "")
+            tier = cand.get("tier") or cand.get("class")
+            model_providers.append((model, provider, str(tier) if tier is not None else None))
             names.append(model)
         step_cost = float(plan_costs.get(task.id) or 0.0)
         for dropped in row.get("dropped") or []:
@@ -1516,8 +1530,13 @@ def _run_plan_screen(
             lines.append(f"      {cost_text}")
         from model_selector.report.render import plain_model_name
 
-        for model in names or ["no model"]:
-            shown_model = plain_model_name(model) if model != "no model" else "no model"
+        if not model_providers:
+            model_providers = [("no model", "", None)]
+        for model, provider, tier in model_providers:
+            if model == "no model":
+                shown_model = "no model"
+            else:
+                shown_model = plain_model_name(model, tier, provider)
             lines.extend(_wrap_plan_line(f"      {mark} {shown_model}", 80, cont="        "))
         from model_selector.case_format import judge_note, step_format
 
@@ -1544,6 +1563,10 @@ def _run_plan_screen(
     if skipped_models:
         noun = "model" if len(skipped_models) == 1 else "models"
         lines.append(f"{len(skipped_models)} {noun} skipped.")
+    for note in test_plan.get("filter_notes") or []:
+        if "availability not checked" in str(note):
+            lines.extend(_wrap_plan_line(f"  Note: {note}", 80))
+            break
     lines.append("")
     from model_selector.screens import next_step_lines
 
@@ -1763,7 +1786,7 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
         suggestions = grouped.get(task.id) or []
         suggestions = _map_suggestions_to_keyed_gateways(suggestions, cfg)
         kept, dropped = _drop_unreachable(suggestions)
-        kept, unlisted = _drop_unlisted_models(kept, offline=False)
+        kept, unlisted, _list_msgs = _drop_unlisted_models(kept, offline=False)
         dropped.extend(unlisted)
         if len([item for item in kept if str((item.get("candidate") or {}).get("model") or "") != "code"]) < 2:
             kept.extend(_fallback_candidates(task, catalog, kept))
@@ -1963,10 +1986,10 @@ def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any
 
 def _drop_unlisted_models(
     suggestions: list[dict[str, Any]], *, offline: bool
-) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
     """Drop suggested models that are not on the gateway's live list."""
     if offline:
-        return suggestions, []
+        return suggestions, [], []
     from model_selector.modelcheck import filter_listed_candidates
     from model_selector.models import Candidate
 
@@ -1977,6 +2000,7 @@ def _drop_unlisted_models(
         provider = str(cand.get("provider") or item.get("provider") or "")
         if provider in {"code", "mock"} or model in {"code", ""} or model.startswith("mock-"):
             continue
+        tier = cand.get("tier") or cand.get("class") or "small"
         built.append(
             Candidate.from_dict(
                 {
@@ -1984,12 +2008,15 @@ def _drop_unlisted_models(
                     "model": model,
                     "provider": provider,
                     "id": cand.get("id") or f"{model}:{provider}",
-                    "tier": cand.get("tier") or cand.get("class") or "small",
+                    "tier": tier,
+                    "supports_decisions": cand.get("supports_decisions")
+                    or tier == "decision"
+                    or str(model).startswith("decision-"),
                 }
             )
         )
     if not built:
-        return suggestions, []
+        return suggestions, [], []
     kept_rows, messages = filter_listed_candidates(built, offline=False)
     kept_keys = {(c.model, c.provider) for c in kept_rows}
     kept: list[dict[str, Any]] = []
@@ -2006,7 +2033,7 @@ def _drop_unlisted_models(
             continue
         reason = next((msg for msg in messages if model in msg), f"{model} is not on the {provider or 'gateway'} model list")
         dropped.append({"model": model, "provider": provider, "reason": reason})
-    return kept, dropped
+    return kept, dropped, messages
 
 
 def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -3085,21 +3112,34 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
     print("Results", flush=True)
     for task in run.get("decisions") or []:
         name = task.get("group_name") or task.get("task_id")
-        pick = (task.get("pick") or {}).get("model")
+        pick_row = task.get("pick") or {}
         evidence = task.get("evidence") or {}
         tested = []
         for row in evidence.get("candidates") or []:
             from model_selector.report.render import plain_model_name
 
-            tested.append(plain_model_name(row.get("model") or row.get("candidate_id")))
+            tested.append(
+                plain_model_name(
+                    row.get("model") or row.get("candidate_id"),
+                    row.get("tier"),
+                    row.get("provider"),
+                )
+            )
         print(f"{name}", flush=True)
         print("  Models tested: " + (", ".join(tested) if tested else "none"), flush=True)
-        if pick:
+        if pick_row.get("model"):
             from model_selector.report.render import plain_model_name, plain_report_text
 
-            print(f"  Primary model: {plain_model_name(pick)}", flush=True)
-            fallback = (task.get("fallback") or {}).get("model")
-            print(f"  Secondary model: {plain_model_name(fallback) if fallback else 'No second model met your targets'}", flush=True)
+            print(
+                f"  Primary model: {plain_model_name(pick_row.get('model'), pick_row.get('tier'), pick_row.get('provider'))}",
+                flush=True,
+            )
+            fallback = task.get("fallback") or {}
+            fb_model = fallback.get("model")
+            print(
+                f"  Secondary model: {plain_model_name(fb_model, fallback.get('tier'), fallback.get('provider')) if fb_model else 'No second model met your targets'}",
+                flush=True,
+            )
         else:
             print(f"  {task.get('why') or 'No model met the targets.'}", flush=True)
             failed = []
@@ -3110,7 +3150,11 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
                 n_err = int(row.get("n_errors") or 0)
                 if not reasons or n_err <= 0:
                     continue
-                label = plain_model_name(row.get("model") or row.get("candidate_id"))
+                label = plain_model_name(
+                    row.get("model") or row.get("candidate_id"),
+                    row.get("tier"),
+                    row.get("provider"),
+                )
                 n_cases = int(row.get("n_cases") or 0)
                 if len(reasons) == 1 and n_err >= n_cases > 0:
                     reason = next(iter(reasons))
