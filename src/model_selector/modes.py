@@ -1437,8 +1437,11 @@ def _run_plan_screen(
         else:
             lines.extend(_wrap_plan_line(step_line, 80))
             lines.append(f"      {cost_text}")
+        from model_selector.report.render import plain_model_name
+
         for model in names or ["no model"]:
-            lines.extend(_wrap_plan_line(f"      {mark} {model}", 80, cont="        "))
+            shown_model = plain_model_name(model) if model != "no model" else "no model"
+            lines.extend(_wrap_plan_line(f"      {mark} {shown_model}", 80, cont="        "))
         from model_selector.case_format import judge_note, step_format
 
         note = judge_note(step_format(task))
@@ -1450,7 +1453,12 @@ def _run_plan_screen(
     total = plan_total
     total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
     lines.append("")
-    lines.append(f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f})")
+    from model_selector.config import estimate_safety_margin
+
+    margin = estimate_safety_margin(cfg)
+    lines.append(
+        f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f}, includes {margin:.2f}× safety margin)"
+    )
     over = budget is not None and total > float(budget) + 1e-12
     if over:
         lines.append(
@@ -1529,9 +1537,10 @@ def _checked_plan_costs(
         offline=str(cfg.get("provider") or "") == "mock",
     )
     costs: dict[str, float] = {task.id: 0.0 for task in tasks}
+    margin_ratio = (plan.estimated_usd / plan.raw_estimated_usd) if plan.raw_estimated_usd else 1.0
     for row in plan.breakdown:
-        costs[str(row.get("task_id"))] = costs.get(str(row.get("task_id")), 0.0) + float(row.get("estimated_usd") or 0.0)
-    return costs, float(plan.raw_estimated_usd or plan.estimated_usd)
+        costs[str(row.get("task_id"))] = costs.get(str(row.get("task_id")), 0.0) + float(row.get("estimated_usd") or 0.0) * margin_ratio
+    return costs, float(plan.estimated_usd)
 
 
 def _wrap_plan_line(text: str, width: int, *, cont: str = "    ") -> list[str]:
@@ -1692,6 +1701,8 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
         suggestions = grouped.get(task.id) or []
         suggestions = _map_suggestions_to_keyed_gateways(suggestions, cfg)
         kept, dropped = _drop_unreachable(suggestions)
+        kept, unlisted = _drop_unlisted_models(kept, offline=False)
+        dropped.extend(unlisted)
         if len([item for item in kept if str((item.get("candidate") or {}).get("model") or "") != "code"]) < 2:
             kept.extend(_fallback_candidates(task, catalog, kept))
         plans.append(
@@ -1886,6 +1897,46 @@ def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any
     filtered = dict(catalog)
     filtered["models"] = kept
     return filtered, dropped
+
+
+def _drop_unlisted_models(
+    suggestions: list[dict[str, Any]], *, offline: bool
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Drop suggested models that are not on the gateway's live list."""
+    if offline:
+        return suggestions, []
+    from model_selector.modelcheck import filter_listed_candidates
+    from model_selector.models import Candidate
+
+    built: list[Candidate] = []
+    for item in suggestions:
+        cand = item.get("candidate") or {}
+        model = str(cand.get("model") or item.get("model") or "")
+        provider = str(cand.get("provider") or item.get("provider") or "")
+        if provider in {"code", "mock"} or model in {"code", ""} or model.startswith("mock-"):
+            continue
+        built.append(
+            Candidate.from_dict({**cand, "model": model, "provider": provider, "id": cand.get("id") or f"{model}:{provider}"})
+        )
+    if not built:
+        return suggestions, []
+    kept_rows, messages = filter_listed_candidates(built, offline=False)
+    kept_keys = {(c.model, c.provider) for c in kept_rows}
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, str]] = []
+    for item in suggestions:
+        cand = item.get("candidate") or {}
+        model = str(cand.get("model") or item.get("model") or "")
+        provider = str(cand.get("provider") or item.get("provider") or "")
+        if provider in {"code", "mock"} or model in {"code", ""} or model.startswith("mock-"):
+            kept.append(item)
+            continue
+        if (model, provider) in kept_keys:
+            kept.append(item)
+            continue
+        reason = next((msg for msg in messages if model in msg), f"{model} is not on the {provider or 'gateway'} model list")
+        dropped.append({"model": model, "provider": provider, "reason": reason})
+    return kept, dropped
 
 
 def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -2572,7 +2623,12 @@ def _fallback_candidates(task: TaskSpec, catalog: dict[str, Any], kept: list[dic
 
 
 def _plain_step_name(task_id: str) -> str:
-    text = str(task_id).replace("_", " ").replace("-", " ")
+    import re
+
+    text = str(task_id)
+    if re.fullmatch(r"group_\d+", text):
+        return f"Step {text.split('_', 1)[1]}"
+    text = text.replace("_", " ").replace("-", " ")
     parts = text.split()
     if parts and parts[0] == "step" and len(parts) > 1 and parts[1].isdigit():
         return f"Step {parts[1]}: {' '.join(parts[2:]).capitalize()}"
@@ -2973,10 +3029,20 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
             print(f"  {task.get('why') or 'No model met the targets.'}", flush=True)
             failed = []
             for row in evidence.get("candidates") or []:
+                from model_selector.report.render import plain_model_name
+
                 reasons = (row.get("metrics") or {}).get("error_reasons") or {}
-                if reasons and int(row.get("n_errors") or 0) >= int(row.get("n_cases") or 0) > 0:
+                n_err = int(row.get("n_errors") or 0)
+                if not reasons or n_err <= 0:
+                    continue
+                label = plain_model_name(row.get("model") or row.get("candidate_id"))
+                n_cases = int(row.get("n_cases") or 0)
+                if len(reasons) == 1 and n_err >= n_cases > 0:
                     reason = next(iter(reasons))
-                    failed.append(f"  All {row.get('n_errors')} calls failed: {reason}")
+                    failed.append(f"  {label}: all {n_err} calls failed ({reason})")
+                else:
+                    for reason, count in reasons.items():
+                        failed.append(f"  {label}: {count} calls failed ({reason})")
             for line in failed:
                 print(line, flush=True)
             continue
@@ -3191,7 +3257,7 @@ def _pull_request_body(run: dict[str, Any], report_path: Path) -> str:
         "",
     ]
     for task in run.get("decisions") or []:
-        name = task.get("group_name") or task.get("task_id")
+        name = task.get("group_name") or _plain_step_name(str(task.get("task_id") or ""))
         pick = (task.get("pick") or {}).get("model")
         evidence = task.get("evidence") or {}
         if not pick:

@@ -94,20 +94,20 @@ class CodeEditAdapter(OutputAdapter):
             "| Step | Call site | Before | After | Why |",
             "| --- | --- | --- | --- | --- |",
         ]
+        from model_selector.report.render import plain_model_name, plain_report_text
+
         for task in decisions.get("tasks") or []:
             pick = task.get("pick") or {}
-            why = (task.get("why") or "").replace("|", "/")
+            why = plain_report_text((task.get("why") or "").replace("|", "/"))
+            step = str(task.get("group_name") or task.get("name") or task.get("task_id") or "step")
+            after = plain_model_name(pick.get("model")) if pick.get("model") else "unchanged"
             sites = (task.get("evidence") or {}).get("call_sites") or task.get("call_sites") or []
             if not sites:
-                lines.append(
-                    f"| {task.get('task_id')} | — | — | {pick.get('model')} | {why} |"
-                )
+                lines.append(f"| {step} | — | — | {after} | {why} |")
             for site in sites:
                 where = f"{site.get('file')}:{site.get('line')}"
-                lines.append(
-                    f"| {task.get('task_id')} | {where} | {site.get('model') or 'unknown'} | "
-                    f"{pick.get('model')} | {why} |"
-                )
+                before = plain_model_name(site.get("model")) if site.get("model") else "not recorded"
+                lines.append(f"| {step} | {where} | {before} | {after} | {why} |")
         lines += ["", "Edit the environment variable or config key when the call site reads the model from there.", ""]
         return "\n".join(lines)
 

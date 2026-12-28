@@ -176,11 +176,11 @@ def run_eval(
                 continue
         else:
             task_candidates = _candidates_for_task(task, candidates)
-        from model_selector.interactive import progress
+        from model_selector.interactive import progress_work
 
         for model_index, cand in enumerate(task_candidates, start=1):
             step_name = task.name or task.id
-            progress(f"Testing step {step_index} of {step_total}: {step_name} (model {model_index} of {len(task_candidates)})")
+            status = f"Testing step {step_index} of {step_total}: {step_name} (model {model_index} of {len(task_candidates)})"
             cached = checkpoint.get(f"{task.id}:{cand.id}")
             if cached:
                 result = CandidateResult(**{k: cached[k] for k in CandidateResult.__dataclass_fields__ if k in cached})
@@ -188,16 +188,17 @@ def run_eval(
                 results.append(result)
                 continue
             try:
-                result = _run_candidate(
-                    task,
-                    cases,
-                    cand,
-                    repeats,
-                    provider,
-                    tracker,
-                    cfg,
-                    offline=offline,
-                )
+                with progress_work(status):
+                    result = _run_candidate(
+                        task,
+                        cases,
+                        cand,
+                        repeats,
+                        provider,
+                        tracker,
+                        cfg,
+                        offline=offline,
+                    )
             except BudgetExceeded:
                 raise
             except RuntimeError as exc:
@@ -450,13 +451,14 @@ def _run_candidate(
             tracker.reserve(0.0 if offline else conservative_estimate(cand, 400, 80))
             from model_selector.callguard import call_purpose, guard_model_call, is_local_candidate
 
+            effective = _candidate_for_call(cand, task)
             with call_purpose("benchmark"):
-                if not offline and not is_local_candidate(cand.model, cand.provider):
-                    guard_model_call(cand, purpose="benchmark")
-                if cand.tier in {"decision"} or cand.supports_decisions:
-                    output = provider.decide(cand, task, safe_input)
+                if not offline and not is_local_candidate(effective.model, effective.provider):
+                    guard_model_call(effective, purpose="benchmark")
+                if effective.tier in {"decision"} or effective.supports_decisions:
+                    output = provider.decide(effective, task, safe_input)
                 else:
-                    output = provider.complete(cand, task, safe_input, prompt)
+                    output = provider.complete(effective, task, safe_input, prompt)
             charged = billed_cost(
                 cand,
                 output.cost_usd,
@@ -481,6 +483,8 @@ def _run_candidate(
             cost += charged
             latencies.append(output.latency_ms)
             n_attempts += 1
+            if not output.error and _answer_was_cut_off(output):
+                output.error = "answer was cut off"
             if not output.error and not str(output.text or "").strip() and output.parsed in (None, "", {}, []):
                 output.error = "empty answer"
             if output.error:
@@ -898,7 +902,19 @@ def decide_task(
         "confidence_threshold": threshold,
         "handover_to_human": handover,
     }
-    why = _why(task, winner or closest, runner_up if winner else None, bar, viable, slower=slower, latency_limit=latency_limit)
+    priority = str((policy or {}).get("priority") or (cfg.get("ranking") or {}).get("priority") or "balanced")
+    why = _why(
+        task,
+        winner or closest,
+        runner_up if winner else None,
+        bar,
+        viable,
+        slower=slower,
+        latency_limit=latency_limit,
+        ranking_priority=priority,
+        results=results,
+        winner_id=winner.candidate_id if winner else None,
+    )
     evidence = {
         "quality_bar": bar,
         "latency_budget_ms": latency_limit,
@@ -962,6 +978,30 @@ def _spent_total(tracker: Any) -> float:
     return max(float(tracker.spent), spent_usd())
 
 
+def _candidate_for_call(cand: Candidate, task: TaskSpec) -> Candidate:
+    from dataclasses import replace
+
+    floor = 0
+    if task.task_type in {"rank", "extraction"} or cand.output_mode in {"json", "strict_schema"}:
+        floor = 1200
+    if floor and (cand.max_tokens or 0) < floor:
+        return replace(cand, max_tokens=floor)
+    return cand
+
+
+def _answer_was_cut_off(output) -> bool:
+    from model_selector.logquality import looks_truncated
+
+    if looks_truncated(output.text or ""):
+        return True
+    if output.parsed is not None:
+        try:
+            return looks_truncated(json.dumps(output.parsed, default=str))
+        except TypeError:
+            return looks_truncated(str(output.parsed))
+    return False
+
+
 def _why(
     task: TaskSpec,
     winner: CandidateResult | None,
@@ -971,6 +1011,9 @@ def _why(
     *,
     slower: bool = False,
     latency_limit: float | None = None,
+    ranking_priority: str = "balanced",
+    results: list[CandidateResult] | None = None,
+    winner_id: str | None = None,
 ) -> str:
     if not winner:
         return "No candidate produced a result."
@@ -996,6 +1039,14 @@ def _why(
     )
     if slower and latency_limit:
         sentence += f" It is slower than the {latency_limit:.0f} ms limit."
+    pool = viable or list(results or [])
+    if pool and winner_id:
+        best = max(pool, key=lambda r: r.quality)
+        if best.candidate_id != winner_id and best.quality > winner.quality + 0.001:
+            sentence += (
+                f" {_plain_candidate(best)} scored higher ({best.quality:.2f}) but was not chosen"
+                f" under your {ranking_priority} priority."
+            )
     if runner_up:
         sentence += f" {_plain_candidate(runner_up)} is the secondary model."
     return sentence
@@ -1081,12 +1132,18 @@ def _error_reason(error: Any) -> str:
     match = re.search(r"http (\d{3})", text)
     if match:
         return f"provider HTTP {match.group(1)}"
+    if "took longer than" in text:
+        match = re.search(r"took longer than [0-9]+(?:\.[0-9]+)? seconds", text)
+        if match:
+            return match.group(0)
     if "timed out" in text or "timeout" in text:
         return "timed out"
     if "no_code_rule" in text:
         return "no code rule registered"
     if "network guard" in text or "refusing" in text:
         return "blocked by network guard"
+    if "answer was cut off" in text:
+        return "answer was cut off"
     if "empty answer" in text:
         return "empty answer"
     if "422" in text:

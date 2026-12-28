@@ -65,7 +65,10 @@ def test_code_edit_updates_constructor_model(tmp_path: Path):
     patch = adapter.render(_doc())
     assert "openai/gpt-4o-mini" in patch
     review = adapter.review(_doc())
-    assert "openai/gpt-4o" in review
+    from model_selector.report.render import plain_model_name
+
+    assert plain_model_name("openai/gpt-4o") in review
+    assert plain_model_name("openai/gpt-4o-mini") in review
     assert "small model cleared the bar" in review
     assert "not merged" in review
 

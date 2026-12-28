@@ -488,7 +488,9 @@ def _signed_post(url: str, body: dict[str, Any], region: str, service: str) -> d
     if not purpose:
         raise RuntimeError("A gateway call was blocked because this run has not named its purpose or approval. Nothing was sent.")
     authorize_call(model="gateway", provider="bedrock", purpose=purpose)
-    with guarded_client(timeout=60) as client:
+    from model_selector.providers.http_util import request_timeout
+
+    with guarded_client(timeout=request_timeout()) as client:
         response = client.post(url, headers=headers, content=payload)
         if response.status_code >= 400:
             raise RuntimeError(f"provider returned HTTP {response.status_code}")

@@ -125,8 +125,23 @@ def _rank_item_id(item: Any, known: list[str] | None = None) -> str:
     return text
 
 
+def _explicit_rank_list(value: Any) -> list[Any] | None:
+    """Prefer keys that name a ranking over option lists in the same object."""
+    if not isinstance(value, dict):
+        return None
+    for key in _RANK_KEYS:
+        raw = value.get(key)
+        if isinstance(raw, list) and raw:
+            return raw
+    return None
+
+
 def ranking_list(value: Any, known: list[str] | None = None) -> list[str]:
     """Read a ranking from any nested list, object ids, or plain ranked text."""
+    if isinstance(value, dict):
+        explicit = _explicit_rank_list(value)
+        if explicit is not None:
+            return [item_id for item_id in (_rank_item_id(item, known) for item in explicit) if item_id]
     if isinstance(value, str):
         text = value.strip()
         if text.startswith("```"):

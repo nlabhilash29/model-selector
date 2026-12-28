@@ -148,9 +148,14 @@ def _litellm_available() -> bool:
 def _via_litellm(candidate: Candidate, prompt: str) -> ModelOutput:
     import litellm
 
+    from model_selector.providers.http_util import request_timeout
+
+    limit = request_timeout()
     kwargs: dict[str, Any] = {
         "model": candidate.model,
         "messages": [{"role": "user", "content": prompt}],
+        "timeout": limit,
+        "request_timeout": limit,
     }
     if candidate.temperature is not None:
         kwargs["temperature"] = candidate.temperature

@@ -277,8 +277,10 @@ def test_run_plan_lists_each_model_under_its_step():
     assert "Question 8 of 8: Run the test?" in screen
     assert "For every step, I've picked the models I'll test:" in screen
     assert "Check the request against policy" in screen
-    assert "openai/gpt-4o-mini" in screen
-    assert "anthropic/claude-sonnet-5.6" in screen
+    from model_selector.report.render import plain_model_name
+
+    assert plain_model_name("openai/gpt-4o-mini") in screen
+    assert plain_model_name("anthropic/claude-sonnet-5.6") in screen
     assert "Type 'y' to run the test" in screen
     assert "Type 'c' to change how many test cases each step uses" in screen
     assert "Type 'o' to open the test cases in your editor" in screen
@@ -286,7 +288,11 @@ def test_run_plan_lists_each_model_under_its_step():
     assert "Type 'v' to view all test cases" in screen
     assert "Type 'n' to stop here (nothing more is spent)" in screen
     assert all(len(line) <= 80 for line in screen.splitlines())
-    model_lines = [line for line in screen.splitlines() if "openai/gpt-4o-mini" in line or "claude-sonnet-5.6" in line]
+    model_lines = [
+        line
+        for line in screen.splitlines()
+        if plain_model_name("openai/gpt-4o-mini") in line or plain_model_name("anthropic/claude-sonnet-5.6") in line
+    ]
     assert len(model_lines) == 2
 
 
@@ -300,7 +306,9 @@ def test_total_under_a_cent_says_less_than_one_cent():
     )
     assert "$0.00" not in screen
     assert "less than $0.01" in screen
-    assert "openai/gpt-4o-mini" in screen
+    from model_selector.report.render import plain_model_name
+
+    assert plain_model_name("openai/gpt-4o-mini") in screen
     assert all(len(line) <= 80 for line in screen.splitlines())
 
 

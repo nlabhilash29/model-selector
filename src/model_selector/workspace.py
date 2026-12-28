@@ -13,11 +13,12 @@ def work_dir(root: Path | None = None) -> Path:
 
 
 def write_eval_files(eval_dir: Path, tasks: list[TaskSpec], cases_by_task: dict[str, list[EvalCase]]) -> None:
-    from model_selector.pii import scrub
     from model_selector.privacy import restrict_dir, restrict_file
 
     restrict_dir(eval_dir)
     manifest = {"version": 1, "tasks": []}
+    from model_selector.pii import fakify_written_case, scrub
+
     for task in tasks:
         manifest["tasks"].append(scrub(task.to_dict()))
         path = eval_dir / f"{task.id}.jsonl"
@@ -26,6 +27,10 @@ def write_eval_files(eval_dir: Path, tasks: list[TaskSpec], cases_by_task: dict[
                 row = case.to_dict()
                 if str(case.source or "") in {"real", "log"}:
                     row = scrub(row)
+                elif str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"}:
+                    safe_in, safe_out = fakify_written_case(case.input, case.expected)
+                    row["input"] = safe_in
+                    row["expected"] = safe_out
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
         restrict_file(path)
     manifest_path = eval_dir / "manifest.json"

@@ -15,6 +15,59 @@ def _rank_task() -> TaskSpec:
     return TaskSpec(id="rank", name="Rank the playbooks", task_type="rank")
 
 
+def test_ranking_prefers_ranked_list_over_playbooks_options():
+    task = _rank_task()
+    case = EvalCase(
+        id="1",
+        task_id="rank",
+        input={"options": ["A", "B", "C"]},
+        expected=["B", "A", "C"],
+        source="synthetic",
+    )
+    payload = {
+        "ranked_list": ["B", "A", "C"],
+        "playbooks": ["A", "B", "C"],
+    }
+    score = grade(task, case, ModelOutput(text=__import__("json").dumps(payload)))
+    assert score.passed, score.detail
+    assert score.score == 1.0
+    wrong_payload = {"ranked_list": ["A", "B", "C"], "playbooks": ["A", "B", "C"]}
+    wrong = grade(task, case, ModelOutput(text=__import__("json").dumps(wrong_payload)))
+    assert wrong.score < 1.0
+
+
+def test_plan_screen_shows_margined_total():
+    from model_selector.modes import _run_plan_screen
+
+    task = TaskSpec(id="group_1", name="Summarise the handover", task_type="summarization")
+    cases = [EvalCase(id=str(i), task_id="group_1", input=f"case {i}", expected="text") for i in range(5)]
+    plan = {
+        "tasks": [
+            {
+                "task_id": "group_1",
+                "suggestions": [
+                    {
+                        "candidate": {
+                            "model": "openai/gpt-4o-mini",
+                            "provider": "openrouter",
+                            "input_cost_per_mtok": 0.15,
+                            "output_cost_per_mtok": 0.60,
+                        }
+                    }
+                ],
+            }
+        ]
+    }
+    screen, total = _run_plan_screen({"budget_usd": 2.0, "repeats": 1}, [task], plan, {"group_1": cases})
+    _costs, raw_style = __import__("model_selector.modes", fromlist=["_checked_plan_costs"])._checked_plan_costs(
+        {"budget_usd": 2.0, "repeats": 1}, [task], plan, {"group_1": cases}
+    )
+    assert total == raw_style
+    assert "safety margin" in screen
+    if total > 2.0:
+        assert "Type 'y' to run the test" not in screen
+
+
 def test_ranking_live_shapes_score_in_order():
     task = _rank_task()
     case = EvalCase(
@@ -53,6 +106,10 @@ def test_ranking_live_shapes_score_in_order():
         assert score.passed, text
     wrong = grade(task, case, ModelOutput(text="C: Check the VPN\nB: Re-enrol MFA\nA: Reset the password"))
     assert wrong.score < 1.0
+    for key in ("rankings", "rank", "results"):
+        payload = {key: [{"id": "B"}, {"id": "A"}, {"id": "C"}]}
+        score = grade(task, case, ModelOutput(text=__import__("json").dumps(payload)))
+        assert score.score == 1.0, key
 
 
 def test_generated_classify_cases_keep_the_label_they_were_written_for():

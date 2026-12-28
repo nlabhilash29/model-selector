@@ -48,7 +48,9 @@ def test_catalog_models_map_to_openrouter_and_the_plan_says_so(openrouter_only):
         {"tasks": [{"task_id": "classify", "suggestions": suggestions[:1]}]},
         {},
     )
-    assert "openai/gpt-4o-mini" in screen
+    from model_selector.report.render import plain_model_name
+
+    assert plain_model_name("openai/gpt-4o-mini") in screen
 
 
 def test_openrouter_only_run_uses_more_than_one_case(openrouter_only):

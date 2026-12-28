@@ -227,17 +227,20 @@ def _assert_ip_allowed(addr: ipaddress._BaseAddress, *, localhost_ok: bool) -> N
 
 
 def guarded_client(timeout: float = 60.0) -> httpx.Client:
+    connect = min(10.0, timeout)
+    limits = httpx.Timeout(timeout, connect=connect, read=timeout, write=timeout, pool=timeout)
     return httpx.Client(
-        timeout=timeout,
+        timeout=limits,
         follow_redirects=False,
         verify=True,
         trust_env=True,
-        transport=_ValidatingTransport(),
+        transport=_ValidatingTransport(read_timeout=timeout),
     )
 
 
 class _ValidatingTransport(httpx.BaseTransport):
-    def __init__(self) -> None:
+    def __init__(self, *, read_timeout: float = 60.0) -> None:
+        self._read_timeout = read_timeout
         self._inner = httpx.HTTPTransport(verify=True, retries=0)
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -248,8 +251,8 @@ class _ValidatingTransport(httpx.BaseTransport):
             host = (request.url.host or "").lower()
             localhost = host in {"localhost", "localhost.localdomain", "127.0.0.1", "::1"}
             _assert_ip_allowed(peer, localhost_ok=localhost and allow_localhost())
-        # Cap body size after the fact if the server ignored our stream limit.
-        content = response.read()
+        # Read with a wall-clock deadline so a trickle stream cannot block forever.
+        content = _read_response_body(response, self._read_timeout)
         if len(content) > MAX_HTTP_BYTES:
             response.close()
             raise UnsafeURL("provider response exceeded the size limit")
@@ -257,6 +260,25 @@ class _ValidatingTransport(httpx.BaseTransport):
 
     def close(self) -> None:
         self._inner.close()
+
+
+def _read_response_body(response: httpx.Response, timeout: float) -> bytes:
+    import time
+
+    deadline = time.monotonic() + timeout
+    parts: list[bytes] = []
+    try:
+        for chunk in response.iter_bytes():
+            if time.monotonic() > deadline:
+                response.close()
+                raise httpx.ReadTimeout("read timed out", request=response.request)
+            parts.append(chunk)
+            if sum(len(p) for p in parts) > MAX_HTTP_BYTES:
+                response.close()
+                raise UnsafeURL("provider response exceeded the size limit")
+    except httpx.StreamClosed:
+        pass
+    return b"".join(parts)
 
 
 def _peer_ip(response: httpx.Response) -> ipaddress._BaseAddress | None:

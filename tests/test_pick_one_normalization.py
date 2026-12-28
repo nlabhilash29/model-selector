@@ -131,3 +131,4 @@ def test_error_reason_labels():
     assert _error_reason("provider returned HTTP 429") == "rate limited (HTTP 429)"
     assert _error_reason("provider returned HTTP 400") == "provider HTTP 400"
     assert _error_reason("no_code_rule") == "no code rule registered"
+    assert _error_reason("took longer than 60 seconds") == "took longer than 60 seconds"

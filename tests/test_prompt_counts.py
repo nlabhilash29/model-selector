@@ -157,7 +157,9 @@ def test_run_plan_total_includes_synthetic_and_judge_costs():
         {"tasks": [{"task_id": "write", "suggestions": [{"candidate": {"model": "openai/gpt-4o", "provider": "openrouter", "cost_per_request": 0.10}}]}]},
         {"write": cases},
     )
-    assert "openai/gpt-4o" in screen
+    from model_selector.report.render import plain_model_name
+
+    assert plain_model_name("openai/gpt-4o") in screen
     assert "Write" in screen
     # 2 cases * $0.10 benchmark, plus one synthetic generator call and judge calls.
     assert total > 0.20

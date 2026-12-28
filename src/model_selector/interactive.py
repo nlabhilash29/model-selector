@@ -42,26 +42,62 @@ def _windows_console(stream) -> bool:
 
 def progress(message: str) -> None:
     """Say what the tool is doing. No silent waits."""
+    with progress_work(message):
+        return
+
+
+def progress_work(message: str):
+    """Keep a spinner alive with elapsed seconds until the block finishes."""
+    from contextlib import contextmanager
+    import threading
+    import time
+
     from model_selector.screens import console_supports_unicode
 
-    stream = sys.stdout
-    tty = False
-    try:
-        tty = bool(stream is not None and stream.isatty())
-    except Exception:
+    @contextmanager
+    def _ctx():
+        stream = sys.stdout
         tty = False
-    if not tty:
-        print(message, flush=True)
-        return
-    frames = "|/-\\" if not console_supports_unicode() else "◐◓◑◒"
-    try:
-        for frame in frames:
-            stream.write("\r" + frame + " " + message)
-            stream.flush()
-        stream.write("\r" + message + " " * 4 + "\n")
-        stream.flush()
-    except UnicodeEncodeError:
-        print(message, flush=True)
+        try:
+            tty = bool(stream is not None and stream.isatty())
+        except Exception:
+            tty = False
+        if not tty:
+            print(message, flush=True)
+            yield
+            return
+        frames = "|/-\\" if not console_supports_unicode() else "◐◓◑◒"
+        stop = threading.Event()
+        started = time.monotonic()
+        idx = 0
+
+        def spin() -> None:
+            nonlocal idx
+            while not stop.wait(0.2):
+                elapsed = int(time.monotonic() - started)
+                frame = frames[idx % len(frames)]
+                idx += 1
+                try:
+                    stream.write(f"\r{frame} {message} ({elapsed}s)")
+                    stream.flush()
+                except Exception:
+                    break
+
+        worker = threading.Thread(target=spin, daemon=True)
+        worker.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            worker.join(timeout=1.0)
+            elapsed = int(time.monotonic() - started)
+            try:
+                stream.write(f"\r{message} ({elapsed}s)" + " " * 12 + "\n")
+                stream.flush()
+            except UnicodeEncodeError:
+                print(f"{message} ({elapsed}s)", flush=True)
+
+    return _ctx()
 
 
 def ask_secret(prompt: str) -> str:

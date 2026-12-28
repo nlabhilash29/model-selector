@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -176,6 +177,7 @@ def log_call(
     cost = float(cost_usd or 0.0)
     _SPENT += cost
     row = {
+        "ts": datetime.now(timezone.utc).isoformat(),
         "model": model,
         "provider": provider,
         "purpose": purpose,
