@@ -79,7 +79,7 @@ For a live run, you choose the gateway and the models. Keys stay in the environm
 | --- | --- |
 | Supported and tested | OpenRouter, Anthropic direct, LiteLLM |
 | Experimental | Azure OpenAI, Gemini (not yet tested with a live account) |
-| Coming next | Amazon Bedrock, Azure OpenAI, Gemini |
+| Coming next | Amazon Bedrock |
 
 Groq stays in the code. It is not listed as supported until a live check passes. OpenAI direct also stays in the code and is not in the alpha supported list.
 

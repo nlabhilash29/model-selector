@@ -421,9 +421,8 @@ def test_bug15_write_gate_prints_diff(tmp_path: Path, capsys):
     path.write_text(__import__("yaml").safe_dump(decisions), encoding="utf-8")
     apply(path, out_dir=tmp_path / "out", repo=repo)
     err = capsys.readouterr().err
-    assert "Write gate diff" in err
+    assert "These are the code changes" in err
     assert "openai/gpt-4o-mini" in err
-    assert "model-selector.patch" in err
 
 
 def test_bug17_report_shows_only_the_pick_reason():

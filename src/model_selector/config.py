@@ -23,6 +23,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prune_after_cases": 2,
     "confidence_threshold": 0.6,
     "synthetic_per_example": 2,
+    "cases_per_step": 10,
     "max_error_rate": 0.25,
     "estimate_safety_margin": 1.5,
     "generator_family": "",
@@ -253,6 +254,16 @@ def merge_dict(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
 
 def candidates_from_config(cfg: dict[str, Any]) -> list[Candidate]:
     return [Candidate.from_dict(item) for item in cfg.get("candidates") or []]
+
+
+def cases_per_step(cfg: dict[str, Any] | None) -> int:
+    """Default 10 test cases per step. cases_per_step in the config wins."""
+    if not cfg or cfg.get("cases_per_step") is None:
+        return 10
+    try:
+        return max(1, int(cfg.get("cases_per_step")))
+    except (TypeError, ValueError):
+        return 10
 
 
 def synthetic_count(cfg: dict[str, Any] | None) -> int:

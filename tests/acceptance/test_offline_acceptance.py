@@ -473,8 +473,8 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
         repo,
         timeout=240,
     )
-    assert output.count("Question 1 of 7") == 1
-    assert "Question 1 of 7" in output
+    assert output.count("Question 1 of 8") == 1
+    assert "Question 1 of 8" in output
     assert "flow needs --budget" not in output
     assert "Do you want me to run this test?" in output or "run the test" in output
     assert (tmp_path / "flow" / "report.md").exists()
@@ -870,6 +870,7 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                     "type y",
                     "your choice",
                     "next choice",
+                    "test cases",
                     "approve ",
                     "pick the next round",
                     "production cost limit",

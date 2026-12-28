@@ -131,7 +131,7 @@ def ensure_run_settings(
     if cfg.get("budget_usd") is None:
         if not interactive:
             raise RuntimeError("Test budget is required. Pass --budget or set budget_usd in the config. There is no default.")
-        print("Question 1 of 7: What is your test budget?", flush=True)
+        print("Question 1 of 8: What is your test budget?", flush=True)
         from model_selector.interactive import ask
         from model_selector.screens import print_next_steps
 

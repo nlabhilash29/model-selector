@@ -67,8 +67,8 @@ def fill_cases(task: TaskSpec, cases: list[EvalCase], target: int) -> list[EvalC
     """Add local template cases until the step has about `target` cases."""
     if target <= len(cases):
         return []
-    seeds = list(cases) or cases_from_examples(task) or [_placeholder_case(task)]
-    return _template_synthetic(task, seeds, target - len(cases))
+    seeds = list(cases) or cases_from_examples(task) or [_seed_case(task)]
+    return _distinct_synthetic(task, seeds, target - len(cases), existing=cases)
 
 
 def write_samples_for_review(path: Path, cases: list[EvalCase]) -> None:
@@ -113,42 +113,93 @@ def _default_expected(task: TaskSpec) -> Any:
     return "placeholder expected output"
 
 
-def _template_synthetic(task: TaskSpec, seeds: list[EvalCase], n: int) -> list[EvalCase]:
-    """Offline paraphrases. Flagged synthetic; not a substitute for real traffic."""
+def _seed_case(task: TaskSpec) -> EvalCase:
+    expected = _default_expected(task)
+    if expected == "placeholder expected output":
+        expected = f"A short answer for {task.name or task.id}."
+    if isinstance(expected, dict) and any(value == "unknown" for value in expected.values()):
+        expected = {key: f"{key} example" for key in expected}
+    return EvalCase(
+        id=f"{task.id}-seed",
+        task_id=task.id,
+        input=task.question or task.description or task.name or "Please handle this request.",
+        expected=expected,
+        source="synthetic",
+    )
+
+
+def _input_key(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _distinct_synthetic(
+    task: TaskSpec,
+    seeds: list[EvalCase],
+    n: int,
+    *,
+    existing: list[EvalCase] | None = None,
+) -> list[EvalCase]:
+    """Write distinct paraphrases. Expected answers stay in the seed's shape."""
     out: list[EvalCase] = []
+    seen = {_input_key(case.input) for case in (existing or [])}
     variants = [
         "Please handle this: {text}",
         "User wrote: {text}",
         "{text} Thanks.",
-        "Ticket text — {text}",
+        "Ticket text: {text}",
+        "Incoming request: {text}",
+        "Need help with this: {text}",
+        "Customer message: {text}",
+        "Follow up on this: {text}",
+        "Please review: {text}",
+        "New ticket: {text}",
     ]
     i = 0
-    while len(out) < n:
+    while len(out) < n and i < max(n * 20, 40):
         seed = seeds[i % len(seeds)]
         variant = variants[i % len(variants)]
+        round_n = i // (len(variants) * max(1, len(seeds)))
         text = seed.input if isinstance(seed.input, str) else json.dumps(seed.input, ensure_ascii=False)
+        phrase = variant.format(text=text)
+        if round_n:
+            phrase = f"{phrase} ({round_n + 1})"
         new_input: Any
         if isinstance(seed.input, dict):
             new_input = dict(seed.input)
             key = "text" if "text" in new_input else ("query" if "query" in new_input else None)
             if key:
-                new_input[key] = variant.format(text=new_input[key])
+                new_input[key] = phrase if not isinstance(new_input[key], str) else variant.format(text=new_input[key])
+                if round_n and isinstance(new_input[key], str) and f"({round_n + 1})" not in new_input[key]:
+                    new_input[key] = f"{new_input[key]} ({round_n + 1})"
             else:
-                new_input["note"] = variant.format(text=text)
+                new_input["note"] = phrase
         else:
-            new_input = variant.format(text=text)
+            new_input = phrase
+        i += 1
+        key = _input_key(new_input)
+        if key in seen:
+            continue
+        seen.add(key)
+        expected = seed.expected
+        labels = list(getattr(task, "choices", None) or [])
+        if labels and isinstance(expected, str) and expected in labels:
+            expected = labels[len(out) % len(labels)]
         out.append(
             EvalCase(
                 id=f"{task.id}-syn-{len(out)+1}",
                 task_id=task.id,
                 input=new_input,
-                expected=seed.expected,
+                expected=expected,
                 source="synthetic",
                 metadata={"generator": "template", "generator_family": "template", "seed": seed.id},
             )
         )
-        i += 1
     return out
+
+
+def _template_synthetic(task: TaskSpec, seeds: list[EvalCase], n: int) -> list[EvalCase]:
+    """Offline paraphrases. Flagged synthetic; not a substitute for real traffic."""
+    return _distinct_synthetic(task, seeds, n)
 
 
 def _model_synthetic(

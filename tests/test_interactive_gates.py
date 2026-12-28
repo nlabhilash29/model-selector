@@ -122,6 +122,7 @@ def _prompt_ready(output: str, answer: str) -> bool:
         "type y",
         "your choice",
         "next choice",
+        "test cases",
     )
     return any(marker in tail for marker in markers)
 
@@ -236,7 +237,7 @@ def test_logs_interactive_reject_and_approve(tmp_path: Path):
             "--out",
             str(tmp_path / "yes"),
         ],
-        ["y", "n", "n"],
+        ["y", "w", "y", "n"],
         repo,
     )
     assert "Full report:" in approved or '"status": "ok"' in approved

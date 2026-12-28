@@ -169,7 +169,7 @@ def review_lines(groups: list[dict[str, Any]], *, call_count: int, agent_count: 
     width = width or shutil.get_terminal_size((80, 24)).columns
     multi = agent_count > 1
     lines = [
-        "Question 6 of 7: Did I find all your model calls?",
+        "Question 6 of 8: Did I find all your model calls?",
         "",
     ]
     if multi:

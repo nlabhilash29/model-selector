@@ -286,7 +286,7 @@ def confirm_setup(
     from model_selector.interactive import ask
 
     if cfg.get("budget_usd") is None:
-        print("Question 1 of 7: What is your test budget?", flush=True)
+        print("Question 1 of 8: What is your test budget?", flush=True)
         from model_selector.screens import print_next_steps
 
         print_next_steps([("number", "set your budget"), ("n", "stop")])
@@ -332,7 +332,7 @@ def confirm_setup(
     options = cfg.get("_reasoning_options") or []
     chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0] if options else None)
     if chosen:
-        print("Question 2 of 7: Which model should read your code?", flush=True)
+        print("Question 2 of 8: Which model should read your code?", flush=True)
         print(
             f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter or type 'y' to keep it.",
             flush=True,
@@ -350,7 +350,7 @@ def confirm_setup(
             if typed:
                 cfg["reasoning_model"] = typed
                 cfg["reasoning_provider"] = chosen["provider"]
-    print("Question 3 of 7: Use the suggested accuracy and speed targets?", flush=True)
+    print("Question 3 of 8: Use the suggested accuracy and speed targets?", flush=True)
     from model_selector.screens import print_next_steps
 
     print_next_steps([("y", "keep accuracy 0.80 and 2000 ms"), ("c", "type new numbers"), ("n", "stop")])
@@ -365,7 +365,7 @@ def confirm_setup(
             cfg["targets"]["default"]["accuracy"] = float(accuracy)
         if latency:
             cfg["targets"]["default"]["latency_ms"] = float(latency)
-    print("Question 4 of 7: How should models be ranked?", flush=True)
+    print("Question 4 of 8: How should models be ranked?", flush=True)
     print_next_steps(
         [
             ("y", "rank by accuracy first"),
@@ -590,7 +590,7 @@ def _ask_missing_keys(repos: list[Path]) -> None:
         if token in blob and not os.environ.get(env_name):
             from model_selector.screens import print_next_steps
 
-            print(f"Question 1b of 7: {label} key", flush=True)
+            print(f"Question 1b of 8: {label} key", flush=True)
             print(f"Your code calls {label}, but no {label} key is set.", flush=True)
             via_openrouter = bool(os.environ.get("OPENROUTER_API_KEY"))
             if via_openrouter:

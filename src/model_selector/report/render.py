@@ -83,7 +83,7 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
             "",
             f"- Estimated: ${budget.get('estimated_usd', 0):.4f}",
             f"- Raw estimate: ${budget.get('raw_estimated_usd', budget.get('estimated_usd', 0)):.4f}",
-            f"- Safety margin: {budget.get('safety_margin', 1):.2f} (${budget.get('margin_usd', 0):.4f})",
+            f"- Extra room added to the estimate: ${budget.get('margin_usd', 0):.4f}",
             f"- Cap: ${budget.get('cap_usd', 0):.4f}",
             f"- Spent: {_money(budget.get('spent_usd', 0))}"
             + (f" ({budget.get('cost_source')})" if budget.get("cost_source") else ""),
@@ -179,7 +179,9 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
             lines.append("- **Honesty:** " + str(evidence.get("score_note") or "Every case has the same expected answer. The score may not reflect model quality."))
         if task.get("code_recommended"):
             lines.append("- **Code:** this step is a candidate for a deterministic rule.")
-        lines += ["", "```yaml", (task.get("config_snippet") or "").rstrip(), "```", ""]
+        snippet = _plain_snippet(task.get("config_snippet") or "")
+        if snippet:
+            lines += ["", "```yaml", snippet, "```", ""]
         cands = evidence.get("candidates") or []
         if cands:
             lines += [
@@ -198,6 +200,17 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
                 )
             lines.append("")
             lines.append("Each model's answers and scores are saved in answers.json.")
+            lines.append("")
+        tested = task.get("tested_with") or []
+        if tested:
+            lines.append("What we tested with")
+            lines.append("")
+            for case in tested:
+                lines.append(f"- Input: {_plain_case_value(case.get('input'))}")
+                lines.append(f"  Expected: {_plain_case_value(case.get('expected'))}")
+                lines.append(f"  From: {case.get('from')}")
+                for answer in case.get("answers") or []:
+                    lines.append(f"  {answer.get('model')}: {answer.get('answer')}")
             lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -230,12 +243,49 @@ def _money(value: Any) -> str:
     return f"${amount:.4f}"
 
 
+def _plain_case_value(value: Any) -> str:
+    if isinstance(value, dict):
+        parts = []
+        for key, item in value.items():
+            if key == "prompt":
+                continue
+            parts.append(f"{key}: {_plain_case_value(item)}")
+        return "; ".join(parts) if parts else json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return ", ".join(_plain_case_value(item) for item in value)
+    return str(value if value is not None else "")
+
+
+def _plain_snippet(snippet: str) -> str:
+    kept = []
+    for line in str(snippet or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith(": None") or stripped.endswith(": none") or stripped.endswith(": null"):
+            continue
+        if stripped.startswith("handover_to_human:"):
+            if stripped.endswith("true"):
+                kept.append("handover: send this step to a person when no model fits")
+            continue
+        if stripped.startswith("model: decision-") or stripped.startswith("fallback: decision-"):
+            key, value = stripped.split(":", 1)
+            kept.append(f"{key}: {plain_model_name(value.strip())}")
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def plain_model_name(model: Any, tier: Any = None) -> str:
     if tier == "code" or str(model or "") in {"code", "mock-code"}:
         return "Simple rules (no AI)"
     text = str(model or "").strip()
-    if not text:
-        return "None"
+    if not text or text in {"None", "none"}:
+        return "No model"
+    if text in {"decision-clef", "cloudflare/clef-flash"}:
+        return "Clef Flash"
+    if text in {"decision-liquid", "liquid/d1.3"}:
+        return "Liquid D1.3"
     if text in {"code", "mock-code"}:
         return "Simple rules (no AI)"
     return text
@@ -305,7 +355,7 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
             primary = "No model met the target"
             best = closest.get("quality")
             reason = f"Best score reached: {best}." if best is not None else "No score was recorded."
-            secondary = "None meets the target"
+            secondary = "No second model met your targets"
             secondary_reason = "No other model met the target either."
         else:
             primary = plain_model_name(pick.get("model"), pick.get("tier"))
@@ -359,6 +409,27 @@ def _html_results(decisions: list[dict[str, Any]]) -> str:
         + "".join(rows)
         + "</tbody></table>"
     )
+
+
+def _tested_with_html(task: dict[str, Any]) -> str:
+    tested = task.get("tested_with") or []
+    if not tested:
+        return ""
+    rows = []
+    for case in tested:
+        answers = "".join(
+            f"<li>{html.escape(str(answer.get('model')))}: {html.escape(str(answer.get('answer')))}</li>"
+            for answer in case.get("answers") or []
+        )
+        rows.append(
+            "<li>"
+            f"<p>Input: {html.escape(_plain_case_value(case.get('input')))}</p>"
+            f"<p>Expected: {html.escape(_plain_case_value(case.get('expected')))}</p>"
+            f"<p>From: {html.escape(str(case.get('from')))}</p>"
+            f"<ul>{answers}</ul>"
+            "</li>"
+        )
+    return "<h3>What we tested with</h3><ul>" + "".join(rows) + "</ul>"
 
 
 def render_html(run: dict[str, Any], *, title: str) -> str:
@@ -420,8 +491,8 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
       else f"Pick <code>{html.escape(str(pick.get('model')))}</code> <span class='tier'>{html.escape(str(pick.get('tier')))}</span>"
   )}</p>
   {("<p>Closest option: <code>" + html.escape(str((task.get("closest") or {}).get("model"))) + "</code>. Flagged for a human. Targets were not relaxed.</p>") if task.get("needs_human") and not pick.get("model") else ""}
-  <p>Fallback: <code>{html.escape(str(fallback.get('model') or ''))}</code></p>
-  <p>Handover to human: {'yes' if task.get('handover_to_human') else 'no'}</p>
+  {("<p>Fallback: <code>" + html.escape(plain_model_name(fallback.get('model'))) + "</code></p>") if fallback.get('model') else ""}
+  {("<p>If no model fits, send this step to a person.</p>") if task.get('handover_to_human') else ""}
   <p class="why">{html.escape(str(task.get('why') or ''))}</p>
   {''.join(f"<p class='why'>Suggested because: {html.escape(str(reason))}</p>" for reason in _pick_reasons(task, pick))}
   <p>Quality {evidence.get('pick_quality')} · cost ${evidence.get('pick_cost_usd')} ·
@@ -432,7 +503,8 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
     <tbody>{''.join(rows)}</tbody>
   </table>
   {sweep}
-  <pre>{html.escape(task.get('config_snippet') or '')}</pre>
+  <pre>{html.escape(_plain_snippet(task.get('config_snippet') or ''))}</pre>
+  {_tested_with_html(task)}
 </section>
 """
         )

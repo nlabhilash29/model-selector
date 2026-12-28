@@ -155,6 +155,8 @@ def _install_replay(monkeypatch, models):
 
 def _drive(monkeypatch, secrets):
     def fake_ask(prompt, optional=False):
+        if prompt.startswith("Test cases"):
+            return "w"
         if prompt.startswith("Next choice"):
             return "n"
         if prompt.startswith("Your choice") or prompt.startswith("Type y"):
@@ -209,6 +211,11 @@ def test_single_agent_replay_reaches_the_report(tmp_path: Path, monkeypatch):
     assert "pass^k" not in report
     assert "Closest is None" not in report
     assert "Models suggested and tested: None" not in report
+    assert (tmp_path / "audit" / "test-cases.md").exists()
+    assert "What we tested with" in report
+    assert "What we tested with" in (tmp_path / "audit" / "report.html").read_text(encoding="utf-8")
+    cases_text = (tmp_path / "audit" / "test-cases.md").read_text(encoding="utf-8")
+    assert cases_text.count("### Case ") >= 10
     assert (tmp_path / "audit" / "answers.json").exists()
     answers = json.loads((tmp_path / "audit" / "answers.json").read_text(encoding="utf-8"))
     assert answers and all("[NAME]" not in str(row.get("answer") or "") for row in answers)
@@ -329,6 +336,120 @@ def test_hidden_key_entry_uses_getpass(monkeypatch):
     monkeypatch.setattr("getpass.getpass", fake_getpass)
     assert ask_secret("Paste the key: ") == "hidden-key"
     assert seen == ["Paste the key: "]
+
+
+def _plan_fixture(tmp_path: Path):
+    from model_selector.cases_file import write_test_cases
+    from model_selector.models import EvalCase, TaskSpec
+
+    out = tmp_path / "out"
+    out.mkdir()
+    task = TaskSpec(id="classify", name="Classify the request", task_type="pick_one", choices=["Incident", "Change"])
+    cases = [
+        EvalCase(id=f"u{i}", task_id="classify", input=f"user case {i}", expected="Incident", source="imported")
+        for i in range(2)
+    ] + [
+        EvalCase(id=f"w{i}", task_id="classify", input=f"written case {i}", expected="Change", source="synthetic")
+        for i in range(8)
+    ]
+    write_test_cases(out / "test-cases.md", [task], {"classify": cases})
+    cfg = {
+        "budget_usd": 5.0,
+        "repeats": 1,
+        "provider": "mock",
+        "reasoning_model": "mock-frontier",
+        "reasoning_provider": "mock",
+        "_out_dir": str(out),
+        "cases_per_step": 10,
+    }
+    plan = {
+        "tasks": [
+            {
+                "task_id": "classify",
+                "suggestions": [{"candidate": {"model": "mock-small", "provider": "mock", "cost_per_request": 0.01}}],
+            }
+        ]
+    }
+    return cfg, task, {"classify": cases}, plan, out
+
+
+def _drive_plan(monkeypatch, answers):
+    replies = iter(answers)
+
+    def fake_ask(prompt, optional=False):
+        return next(replies)
+
+    monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("model_selector.interactive.ask", fake_ask)
+    monkeypatch.setattr("model_selector.gates.stdin_is_interactive", lambda: True, raising=False)
+
+
+def test_replay_edit_file_then_return_to_the_run_plan(tmp_path: Path, monkeypatch, capsys):
+    from model_selector.gates import configure
+    from model_selector.modes import _approve_run_plan
+
+    cfg, task, cases, plan, out = _plan_fixture(tmp_path)
+    path = out / "test-cases.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("user case 0", "edited printer jam"), encoding="utf-8")
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    _drive_plan(monkeypatch, ["e", "y"])
+    _approve_run_plan(cfg, offline=False, tasks=[task], test_plan=plan, cases_by_task=cases)
+    shown = capsys.readouterr().err
+    assert shown.count("Question 8 of 8: Run the test?") >= 2
+    assert "Type 'o' to open the test cases in your editor" in shown
+    assert cases["classify"][0].input == "edited printer jam"
+
+
+def test_replay_change_count_from_ten_to_five(tmp_path: Path, monkeypatch, capsys):
+    from model_selector.gates import configure
+    from model_selector.modes import _approve_run_plan
+
+    cfg, task, cases, plan, out = _plan_fixture(tmp_path)
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    _drive_plan(monkeypatch, ["c", "5", "", "y"])
+    _approve_run_plan(cfg, offline=False, tasks=[task], test_plan=plan, cases_by_task=cases)
+    shown = capsys.readouterr().err
+    assert "5 test cases" in shown
+    assert len(cases["classify"]) == 5
+    assert sum(1 for case in cases["classify"] if case.source == "imported") == 2
+    assert "written case" not in "".join(str(case.input) for case in cases["classify"] if case.source == "imported")
+
+
+def test_replay_several_run_plan_actions_in_a_row(tmp_path: Path, monkeypatch, capsys):
+    from model_selector.gates import configure
+    from model_selector.modes import _approve_run_plan
+
+    cfg, task, cases, plan, out = _plan_fixture(tmp_path)
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    monkeypatch.setattr("model_selector.cases_file.open_test_cases", lambda path: None)
+    _drive_plan(monkeypatch, ["e", "v", "o", "c", "5", "", "y"])
+    _approve_run_plan(cfg, offline=False, tasks=[task], test_plan=plan, cases_by_task=cases)
+    shown = capsys.readouterr().err
+    assert shown.count("Question 8 of 8: Run the test?") >= 5
+    assert shown.count("Type 'v' to view all test cases") >= 5
+    assert len(cases["classify"]) == 5
+
+
+def test_replay_malformed_edit_points_to_the_line(tmp_path: Path, monkeypatch, capsys):
+    from model_selector.gates import configure
+    from model_selector.modes import _approve_run_plan
+
+    cfg, task, cases, plan, out = _plan_fixture(tmp_path)
+    path = out / "test-cases.md"
+    text = path.read_text(encoding="utf-8")
+    broken = text.replace("Expected:\nIncident", "Expected:\n", 1)
+    path.write_text(broken, encoding="utf-8")
+    configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
+    _drive_plan(monkeypatch, ["v", "n"])
+    try:
+        _approve_run_plan(cfg, offline=False, tasks=[task], test_plan=plan, cases_by_task=cases)
+    except RuntimeError as exc:
+        assert "Stopped" in str(exc)
+    captured = capsys.readouterr()
+    shown = captured.out + captured.err
+    assert "Line " in shown
+    assert "missing an expected answer" in shown
+    assert shown.count("Question 8 of 8: Run the test?") >= 2
 
 
 def test_ascii_console_uses_plain_bullets(monkeypatch):

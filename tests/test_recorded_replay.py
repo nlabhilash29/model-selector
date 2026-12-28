@@ -176,6 +176,8 @@ def test_replay_asks_for_the_reasoning_model_once(tmp_path: Path, monkeypatch):
         prompts.append(prompt)
         if "budget" in prompt.lower():
             return "0.20"
+        if prompt.startswith("Test cases"):
+            return "w"
         if prompt.startswith("Next choice"):
             return "n"
         if prompt.startswith("Type y") or prompt.startswith("Your choice"):

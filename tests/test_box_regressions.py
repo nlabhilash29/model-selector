@@ -63,6 +63,62 @@ def test_batch_models_are_excluded(monkeypatch):
     assert short == []
 
 
+def test_golden_file_is_imported_and_gap_filled_to_ten(tmp_path: Path):
+    from model_selector.modes import _ask_for_golden_cases, _fill_to_cases_per_step
+
+    path = tmp_path / "cases.jsonl"
+    path.write_text(
+        '{"task_id":"classify","input":"printer down","expected":"Incident"}\n'
+        '{"task_id":"classify","input":"need a laptop","expected":"Service Request"}\n',
+        encoding="utf-8",
+    )
+    task = TaskSpec(
+        id="classify",
+        name="Classify the request",
+        task_type="pick_one",
+        choices=["Service Request", "Incident", "Problem", "Change"],
+        prompt="Pick one: Service Request, Incident, Problem, or Change.",
+        custom={"type_from_code": True},
+    )
+    cases = _ask_for_golden_cases([task], {"classify": []}, {}, tmp_path, path)
+    filled = _fill_to_cases_per_step([task], cases, {"cases_per_step": 10})
+    assert len(filled["classify"]) == 10
+    assert sum(1 for case in filled["classify"] if case.source == "imported") == 2
+    assert all(case.expected in task.choices for case in filled["classify"])
+    assert len({str(case.input) for case in filled["classify"]}) == 10
+
+
+def test_edited_test_cases_are_read_back(tmp_path: Path):
+    from model_selector.cases_file import read_test_cases, write_test_cases
+
+    task = TaskSpec(id="classify", name="Classify the request", task_type="pick_one")
+    write_test_cases(
+        tmp_path / "test-cases.md",
+        [task],
+        {"classify": [EvalCase(id="1", task_id="classify", input="printer down", expected="Incident", source="imported")]},
+    )
+    text = (tmp_path / "test-cases.md").read_text(encoding="utf-8").replace("printer down", "laptop will not boot")
+    (tmp_path / "test-cases.md").write_text(text, encoding="utf-8")
+    loaded = read_test_cases(tmp_path / "test-cases.md", [task])
+    assert loaded["classify"][0].input == "laptop will not boot"
+
+
+def test_example_and_all_case_views(capsys):
+    from model_selector.modes import _show_cases
+
+    task = TaskSpec(id="classify", name="Classify the request", task_type="pick_one")
+    cases = [
+        EvalCase(id=str(i), task_id="classify", input=f"case {i}", expected="Incident")
+        for i in range(4)
+    ]
+    _show_cases([task], {"classify": cases}, examples_only=True)
+    shown = capsys.readouterr().out
+    assert "case 0" in shown and "case 3" in shown and "case 1" not in shown
+    _show_cases([task], {"classify": cases}, examples_only=False)
+    shown = capsys.readouterr().out
+    assert "case 1" in shown and "case 2" in shown
+
+
 def test_ranking_reads_object_lists_and_comma_lists():
     from model_selector.graders.registry import grade
     from model_selector.models import ModelOutput
@@ -218,13 +274,16 @@ def test_run_plan_lists_each_model_under_its_step():
         },
         {"group_5": [EvalCase(id="a", task_id="group_5", input="x", expected="Yes")]},
     )
-    assert "Question 7 of 7: Run the test?" in screen
+    assert "Question 8 of 8: Run the test?" in screen
     assert "For every step, I've picked the models I'll test:" in screen
     assert "Check the request against policy" in screen
     assert "openai/gpt-4o-mini" in screen
     assert "anthropic/claude-sonnet-5.6" in screen
     assert "Type 'y' to run the test" in screen
-    assert "Type 'c' to change the models for a step" in screen
+    assert "Type 'c' to change how many test cases each step uses" in screen
+    assert "Type 'o' to open the test cases in your editor" in screen
+    assert "Type 'e' to see 2 example test cases per step" in screen
+    assert "Type 'v' to view all test cases" in screen
     assert "Type 'n' to stop here (nothing more is spent)" in screen
     assert all(len(line) <= 80 for line in screen.splitlines())
     model_lines = [line for line in screen.splitlines() if "openai/gpt-4o-mini" in line or "claude-sonnet-5.6" in line]

@@ -214,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                 openrouter_export=args.openrouter_export,
                 budget=args.budget,
                 per_run_cost_limit=getattr(args, "per_run_cost_limit", None),
+                cases_per_step=getattr(args, "cases_per_step", None),
                 per_step_targets=bool(getattr(args, "per_step_targets", False)),
                 approve_samples=args.approve_samples,
                 suggest_only=args.suggest_only,
@@ -403,6 +404,7 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--offline", action="store_true", help="Use the mock provider; no API keys")
     p.add_argument("--mock", action="store_true", help="Test-only mock provider. Required to run provider: mock.")
     p.add_argument("--budget", type=float, help="Test budget spend cap in USD")
+    p.add_argument("--cases-per-step", type=int, help="How many test cases to use for each step. Default 10.")
     p.add_argument("--per-run-cost-limit", type=float, help="Optional production cost limit per agent run, in USD")
     p.add_argument("--per-step-targets", action="store_true", help="Ask accuracy and speed for each step")
     p.add_argument(
