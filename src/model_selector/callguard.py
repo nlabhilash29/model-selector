@@ -127,6 +127,8 @@ def authorize_call(*, model: str, provider: str, purpose: str | None = None) -> 
     if is_local_candidate(model, provider):
         return "local"
     wanted = purpose or current_purpose()
+    if wanted == "catalog lookup":
+        return "catalog"
     if not wanted:
         raise RuntimeError(
             "A model call was blocked because it has no purpose and no approval. "

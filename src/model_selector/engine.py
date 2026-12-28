@@ -508,8 +508,23 @@ def _run_candidate(
             if not output.error and not str(output.text or "").strip() and output.parsed in (None, "", {}, []):
                 output.error = "returned empty answers"
             if output.error:
-                n_errors += 1
                 reason = _error_reason(output.error)
+                if reason == "returned empty answers":
+                    outputs.append(
+                        {
+                            "case_id": case.id,
+                            "passed": False,
+                            "score": None,
+                            "latency_ms": output.latency_ms,
+                            "cost_usd": output.cost_usd,
+                            "error": reason,
+                            "empty_answer": True,
+                            "answer": "",
+                            "expected": case.expected,
+                        }
+                    )
+                    continue
+                n_errors += 1
                 error_reasons[reason] = error_reasons.get(reason, 0) + 1
                 outputs.append(
                     {
@@ -634,6 +649,7 @@ def _run_candidate(
         "mean_score": quality,
         "pass_hat_k": pass_hat_k,
         "n_errors": n_errors,
+        "n_attempts": n_attempts,
         "n_scored": len(scores),
         "error_rate": round(error_rate, 4),
         "invalid": invalid,
@@ -1028,7 +1044,11 @@ def _candidate_for_call(cand: Candidate, task: TaskSpec) -> Candidate:
     elif task.task_type in {"extraction"} or cand.output_mode in {"json", "strict_schema"}:
         floor = 1200
     if floor and (cand.max_tokens or 0) < floor:
-        return replace(cand, max_tokens=floor)
+        cand = replace(cand, max_tokens=floor)
+    from model_selector.providers.openrouter import _model_uses_reasoning_channel
+
+    if _model_uses_reasoning_channel(cand.model) and (cand.max_tokens or 0) < 4096:
+        return replace(cand, max_tokens=max(cand.max_tokens or 0, 4096))
     return cand
 
 
@@ -1062,6 +1082,12 @@ def _why(
         return "No candidate produced a result."
     if not viable:
         best = winner.quality if winner else 0.0
+        repeat_floor = max(0.0, bar - 0.15)
+        if winner and winner.quality >= bar and winner.pass_hat_k < repeat_floor:
+            return (
+                f"Best score {winner.quality:.2f}, but answers changed between repeats, "
+                "so it wasn't picked."
+            )
         failed = ""
         if winner and float(getattr(winner, "error_rate", 0.0) or 0.0) >= 1.0:
             reasons = (winner.metrics or {}).get("error_reasons") or {}

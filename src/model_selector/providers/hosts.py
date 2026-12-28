@@ -372,12 +372,10 @@ class OpenRouterPlugin(HostPlugin):
         return OpenRouterProvider().complete(candidate, task, case_input, self._prompt(prompt))
 
     def list_models(self) -> list[dict[str, Any]]:
-        headers = {}
-        key = env_key("OPENROUTER_API_KEY")
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
-        data = get_json("https://openrouter.ai/api/v1/models", headers)
-        return [{"id": row.get("id"), "name": row.get("name")} for row in data.get("data") or []]
+        from model_selector.gateway_lists import openrouter_chat_rows
+
+        rows = openrouter_chat_rows() or []
+        return [{"id": row.get("id"), "name": row.get("name")} for row in rows]
 
 
 HOSTS = {

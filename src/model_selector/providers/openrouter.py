@@ -42,8 +42,9 @@ class OpenRouterProvider(Provider):
             body["max_tokens"] = candidate.max_tokens
         if candidate.output_mode in {"json", "strict_schema"}:
             body["response_format"] = {"type": "json_object"}
-        if candidate.reasoning_effort:
-            body["reasoning"] = {"effort": candidate.reasoning_effort}
+        reasoning = _openrouter_reasoning(candidate)
+        if reasoning:
+            body["reasoning"] = reasoning
         if candidate.provider_pin:
             body["provider"] = {"only": [candidate.provider_pin], "allow_fallbacks": False}
         # Ask the gateway to include usage.cost. Deprecated flags are ignored when unsupported.
@@ -93,16 +94,17 @@ class OpenRouterProvider(Provider):
         return self.decisions.decide(candidate, task, case_input)
 
 
-def _reasoning_as_text(message: dict[str, Any]) -> str:
-    for key in ("reasoning", "reasoning_content", "thinking"):
-        raw = message.get(key)
-        if isinstance(raw, str) and raw.strip():
-            return raw.strip()
-        if isinstance(raw, dict):
-            chunk = raw.get("content") or raw.get("text") or raw.get("summary")
-            if isinstance(chunk, str) and chunk.strip():
-                return chunk.strip()
-    return ""
+def _model_uses_reasoning_channel(model: str) -> bool:
+    slug = str(model or "").lower()
+    markers = ("qwen3.7", "qwen-3.7", "reasoner", "r1", "deepseek-r1", "o1", "o3", "thinking")
+    return any(marker in slug for marker in markers)
+
+
+def _openrouter_reasoning(candidate: Candidate) -> dict[str, str] | None:
+    if not (candidate.reasoning_effort or _model_uses_reasoning_channel(candidate.model)):
+        return None
+    effort = str(candidate.reasoning_effort or "low")
+    return {"effort": effort, "exclude": True}
 
 
 def _from_chat(data: dict[str, Any], latency_ms: float) -> ModelOutput:
@@ -111,8 +113,6 @@ def _from_chat(data: dict[str, Any], latency_ms: float) -> ModelOutput:
     if choices:
         message = choices[0].get("message") or {}
         text = str(message.get("content") or "")
-        if not text.strip():
-            text = _reasoning_as_text(message) or text
     usage = data.get("usage") or {}
     from model_selector.reasoner import parse_reasoning_json
 

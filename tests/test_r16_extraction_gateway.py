@@ -11,7 +11,7 @@ from model_selector.graders.registry import grade
 from model_selector.modelcheck import filter_listed_candidates
 from model_selector.models import Candidate, EvalCase, ModelOutput, TaskSpec
 from model_selector.modes import _run_plan_screen
-from model_selector.providers.openrouter import _from_chat, _reasoning_as_text
+from model_selector.providers.openrouter import _from_chat
 from model_selector.report.render import plain_model_name
 
 
@@ -169,11 +169,12 @@ def test_plain_model_name_uses_gateway_label(monkeypatch: pytest.MonkeyPatch):
     assert plain_model_name("mistralai/ministral-8b-2512", "small", "openrouter") == "Ministral 8B"
 
 
-def test_openrouter_reads_reasoning_when_content_empty():
+def test_openrouter_does_not_use_reasoning_when_content_empty():
+    from model_selector.providers.openrouter import _from_chat
+
     message = {"content": "", "reasoning": "The summary is complete."}
-    assert _reasoning_as_text(message) == "The summary is complete."
     out = _from_chat({"choices": [{"message": message}], "usage": {}}, 1.0)
-    assert "summary" in out.text.lower()
+    assert out.text == ""
 
 
 def test_empty_answer_error_is_plain():

@@ -177,7 +177,7 @@ def test_unknown_price_is_counted_conservatively_and_flagged():
         {"tasks": [{"task_id": "route", "suggestions": [{"candidate": {"model": "vendor/unknown-model", "provider": "openrouter"}}]}]},
         {"route": [__import__("model_selector.models", fromlist=["EvalCase"]).EvalCase(id="a", task_id="route", input="x", expected="y")]},
     )
-    assert "vendor/unknown-model" in screen
+    assert "Unknown Model" in screen
     assert total > 0
     text = "\n".join(
         summary_lines(

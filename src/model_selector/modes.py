@@ -1422,15 +1422,18 @@ def _approve_run_plan(
 def _apply_live_model_filter(test_plan: dict[str, Any] | None, *, offline: bool) -> None:
     if offline or not test_plan:
         return
+    from model_selector.callguard import call_purpose
+
     notes: list[str] = []
-    for row in test_plan.get("tasks") or []:
-        kept, dropped, messages = _drop_unlisted_models(row.get("suggestions") or [], offline=offline)
-        row["suggestions"] = kept
-        notes.extend(messages)
-        if dropped:
-            combined = list(row.get("dropped") or [])
-            combined.extend(dropped)
-            row["dropped"] = combined
+    with call_purpose("catalog lookup"):
+        for row in test_plan.get("tasks") or []:
+            kept, dropped, messages = _drop_unlisted_models(row.get("suggestions") or [], offline=offline)
+            row["suggestions"] = kept
+            notes.extend(messages)
+            if dropped:
+                combined = list(row.get("dropped") or [])
+                combined.extend(dropped)
+                row["dropped"] = combined
     if notes:
         seen: set[str] = set()
         unique = []
@@ -3156,12 +3159,20 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
                     row.get("provider"),
                 )
                 n_cases = int(row.get("n_cases") or 0)
-                if len(reasons) == 1 and n_err >= n_cases > 0:
+                n_attempts = int((row.get("metrics") or {}).get("n_attempts") or 0)
+                total_calls = n_attempts or max(n_cases, n_err)
+                if len(reasons) == 1 and n_err > 0:
                     reason = next(iter(reasons))
-                    failed.append(f"  {label}: all {_failed_call_phrase(n_err)} ({reason})")
+                    if total_calls > n_err:
+                        failed.append(f"  {label}: {n_err} of {total_calls} calls failed ({reason})")
+                    else:
+                        failed.append(f"  {label}: all {n_err} calls failed ({reason})")
                 else:
                     for reason, count in reasons.items():
-                        failed.append(f"  {label}: {_failed_call_phrase(count)} ({reason})")
+                        if total_calls > count:
+                            failed.append(f"  {label}: {count} of {total_calls} calls failed ({reason})")
+                        else:
+                            failed.append(f"  {label}: {_failed_call_phrase(count)} ({reason})")
             for line in failed:
                 print(line, flush=True)
             continue
@@ -3380,7 +3391,11 @@ def _pull_request_body(run: dict[str, Any], report_path: Path) -> str:
         pick = (task.get("pick") or {}).get("model")
         evidence = task.get("evidence") or {}
         if not pick:
-            lines.append(f"- {name}: no model met the targets, so this step was left unchanged.")
+            why = str(task.get("why") or "")
+            if "between repeats" in why:
+                lines.append(f"- {name}: {why}")
+            else:
+                lines.append(f"- {name}: no model met the targets, so this step was left unchanged.")
             continue
         from model_selector.report.render import plain_model_name
 

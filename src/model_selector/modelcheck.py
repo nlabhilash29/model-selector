@@ -17,10 +17,12 @@ def gateway_model_ids(provider: str) -> list[str] | None:
     if name in {"mock", "code", ""}:
         return None
     try:
+        from model_selector import gateway_lists
+
         if name in {"openrouter-decisions", "decisions"}:
-            return _openrouter_decision_ids()
+            return gateway_lists.openrouter_decision_ids()
         if name in {"openrouter", "litellm", "router", "auto"}:
-            return _openrouter_ids()
+            return gateway_lists.openrouter_chat_ids()
         from model_selector.providers.registry import get_plugin
 
         plugin = get_plugin(name)
@@ -82,9 +84,11 @@ def filter_listed_candidates(
         listed = cache[list_provider]
         if listed is None:
             kept.append(cand)
-            if not any("availability not checked" in msg for msg in messages):
-                label = _gateway_label(list_provider or provider)
-                messages.append(f"{label}: availability not checked (model list could not be read).")
+            from model_selector.gateway_lists import availability_note_once
+
+            note = availability_note_once(list_provider or provider)
+            if note:
+                messages.append(note)
             continue
         known = set(listed)
         short = {item.split("/")[-1] for item in known}
@@ -111,23 +115,6 @@ def _gateway_label(provider: str) -> str:
     if name == "openrouter":
         return "OpenRouter"
     return provider or "gateway"
-
-
-def _openrouter_ids() -> list[str]:
-    from model_selector.providers.hosts import OpenRouterPlugin
-
-    return [str(row.get("id")) for row in OpenRouterPlugin().list_models() if row.get("id")]
-
-
-def _openrouter_decision_ids() -> list[str]:
-    from model_selector.providers.http_util import env_key, get_json
-
-    headers = {}
-    key = env_key("OPENROUTER_API_KEY")
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-    data = get_json("https://openrouter.ai/api/v1/models?output_modalities=decisions", headers)
-    return [str(row.get("id")) for row in data.get("data") or [] if row.get("id")]
 
 
 def apply_model_ids(candidates: list[Candidate]) -> list[Candidate]:

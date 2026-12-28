@@ -323,7 +323,7 @@ def plain_model_name(model: Any, tier: Any = None, provider: Any = None) -> str:
         return "Simple rules (no AI)"
     if text.startswith("decision-"):
         return text.split("-", 1)[-1].replace("-", " ").title()
-    return text
+    return prettify_model_slug(text)
 
 
 def plain_report_text(text: Any) -> str:
@@ -359,10 +359,51 @@ def _catalog_names() -> dict[str, str]:
 
 
 def plain_model_name_fallback(model: str) -> str:
-    text = str(model or "")
+    return prettify_model_slug(model) or "No model"
+
+
+def prettify_model_slug(model: str) -> str:
+    import re
+
+    text = str(model or "").strip()
+    if not text:
+        return "No model"
+    if ":" in text and not text.startswith("http"):
+        text = text.split(":", 1)[-1]
     if "/" in text:
         text = text.split("/", 1)[1]
-    return text.replace("-", " ").replace("_", " ").strip() or "No model"
+    date_tail = re.compile(r"-(?:\d{4}|\d{3,4})$")
+    while date_tail.search(text):
+        text = date_tail.sub("", text)
+    tokens = re.split(r"[-_]+", text)
+    titled: list[str] = []
+    for raw in tokens:
+        if not raw:
+            continue
+        low = raw.lower()
+        if re.fullmatch(r"v\d+(\.\d+)*", low):
+            titled.append(raw[0].upper() + raw[1:])
+            continue
+        if re.fullmatch(r"\d+b", low):
+            titled.append(f"{raw[:-1].upper()}B")
+            continue
+        if re.fullmatch(r"\d+(\.\d+)*b", low):
+            titled.append(raw[:-1].upper() + "B")
+            continue
+        if low == "deepseek":
+            titled.append("DeepSeek")
+            continue
+        if low in {"ministral", "qwen", "mistral", "gemini", "claude", "gpt"}:
+            titled.append(raw[:1].upper() + raw[1:])
+            continue
+        if low in {"flash", "turbo", "mini", "pro", "lite", "nano", "max"}:
+            titled.append(raw.capitalize())
+            continue
+        if any(ch.isdigit() for ch in raw) and any(ch.isalpha() for ch in raw):
+            titled.append(raw[:1].upper() + raw[1:])
+            continue
+        titled.append(raw[:1].upper() + raw[1:] if raw.islower() else raw)
+    return " ".join(titled).strip() or "No model"
 
 
 def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
