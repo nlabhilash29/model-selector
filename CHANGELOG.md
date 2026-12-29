@@ -27,6 +27,7 @@
 - CI runs the tests in parallel.
 - `flow` uses the steps, labels and examples written in the design document.
 - `loop` ignores a drafted `pipeline.yaml` that has no test cases and misses a step written in the design.
+- Folder paths are no longer shown as `[PHONE]`, and GPT-4o names are spelled one way.
 
 ## 0.1.0
 

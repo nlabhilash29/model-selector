@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -113,9 +114,34 @@ def _looks_like_secret(text: str) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
 
 
+_PATH_TOKEN = re.compile(r"(?:[A-Za-z]:)?[\\/][^\s'\",:]+")
+
+
+def _scrub_keeping_paths(text: str) -> str:
+    """Scrub text, leaving paths that exist on this machine readable.
+
+    A folder named with digits is not a phone number.
+    """
+    kept: list[str] = []
+
+    def hold(match: re.Match[str]) -> str:
+        token = match.group(0).rstrip(".)]")
+        try:
+            real = len(token) > 1 and Path(token).exists()
+        except (OSError, ValueError):
+            real = False
+        if not real:
+            return match.group(0)
+        kept.append(token)
+        return f"\x00{len(kept) - 1}\x00" + match.group(0)[len(token) :]
+
+    cleaned = scrub(_PATH_TOKEN.sub(hold, text))
+    return re.sub("\x00(\\d+)\x00", lambda m: kept[int(m.group(1))], cleaned)
+
+
 def safe_error(exc: BaseException) -> str:
     text = redact_text(str(exc))
-    text = scrub(text) if isinstance(text, str) else str(text)
+    text = _scrub_keeping_paths(text) if isinstance(text, str) else str(text)
     lowered = text.lower()
     if _looks_like_secret(text):
         return "request failed; details withheld because they may contain a credential"
