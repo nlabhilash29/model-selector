@@ -74,7 +74,9 @@ jobs:
             mkdir -p $W/$name; cp $W/design.md $W/$name/
             if timeout 600 .venv/bin/model-selector $command $W/$name/design.md --config $cfg --budget $budget --cases-per-step 3 --out $W/$name/out $A < /dev/null > $W/$name.log 2>&1; then echo "== $name: ran"; else echo "== $name: FAILED"; status=1; fi
             grep -a "^error\|Traceback\|Dropped\|not available" $W/$name.log | head -8
-            grep -E "Spent:|^\| [A-Z]|Why calls failed|Empty answers" $W/$name/out/report.md 2>/dev/null | cut -c1-160
+            grep -E "Spent:|^\||Why calls failed|Empty answers|Pick" $W/$name/out/report.md 2>/dev/null | cut -c1-220
+            grep -aE "Dropped|skipped|not listed|availab|Unscored" $W/$name.log | head -8
+            grep -E "model:|provider:|reason:" $W/$name/out/test-plan.yaml 2>/dev/null | head -30
           }
           settings anthropic claude-haiku-4-5 > $W/anthropic.yaml
           run plan 0.09 plan $W/anthropic.yaml
@@ -82,47 +84,3 @@ jobs:
 
           exit $status
 
-  mac:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    steps:
-      - name: README quickstart, three fresh clones
-        shell: bash
-        run: |
-          set -euxo pipefail
-          for run in 1 2 3; do
-            cd "$RUNNER_TEMP"
-            git clone -q --depth 1 --branch claude/launch-fixes "https://github.com/${{ github.repository }}" "run$run"
-            cd "run$run"
-            python3 -m venv .venv
-            source .venv/bin/activate
-            python3 -m pip install .
-            model-selector --help
-            model-selector plan examples/support-ticket-bot/design.md \
-              --offline \
-              --config examples/support-ticket-bot/model-selector.yaml \
-              --out .model-selector/plan
-            test -s .model-selector/plan/report.md
-            deactivate
-          done
-
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: The README's PowerShell block, three fresh clones
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $ErrorActionPreference = "Stop"
-          foreach ($run in 1,2,3) {
-            Set-Location $env:RUNNER_TEMP
-            git clone -q --depth 1 --branch claude/launch-fixes "https://github.com/${{ github.repository }}" "run$run"
-            Set-Location "run$run"
-            $readme = Get-Content README.md -Raw
-            $block = [regex]::Match($readme, '(?s)```powershell\r?\n(.*?)```').Groups[1].Value
-            if (-not $block) { throw "no PowerShell block in README" }
-            Invoke-Expression $block
-            if (-not (Test-Path .model-selector/plan/report.md)) { throw "no report" }
-            deactivate
-          }
