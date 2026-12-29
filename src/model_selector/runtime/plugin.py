@@ -69,6 +69,33 @@ def load_plugin(
     raise RuntimeError(f"{root} has neither plugin.py nor pipeline.yaml")
 
 
+def is_caseless_draft(path: Path, declared_ids: list[str] | None = None) -> bool:
+    """A pipeline.yaml this tool drafted from a code scan, with nothing to test it on.
+
+    With declared_ids, only a draft that is also missing one of those steps counts.
+    """
+    root = Path(path)
+    if root.is_file():
+        root = root.parent
+    pipeline = root / "pipeline.yaml"
+    if (root / "plugin.py").exists() or not pipeline.exists():
+        return False
+    import yaml
+
+    try:
+        doc = yaml.safe_load(pipeline.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    if not (isinstance(doc, dict) and doc.get("draft") and not doc.get("cases")):
+        return False
+    if declared_ids is None:
+        return True
+    from model_selector.runstate import steps_match
+
+    listed = [str(step.get("id") or "") for unit in doc.get("units") or [] for step in unit.get("steps") or []]
+    return any(not any(steps_match(have, want) for have in listed) for want in declared_ids)
+
+
 def example_has_runtime(path: Path) -> bool:
     root = Path(path)
     if root.is_file():
