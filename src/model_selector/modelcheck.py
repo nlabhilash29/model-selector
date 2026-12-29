@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re
+
+import os
+
 import sys
 from typing import Any, Callable
 
@@ -21,6 +25,12 @@ def gateway_model_ids(provider: str) -> list[str] | None:
 
         if name in {"openrouter-decisions", "decisions"}:
             return gateway_lists.openrouter_decision_ids()
+        if name == "litellm" and os.environ.get("LITELLM_BASE_URL"):
+            from model_selector.callguard import call_purpose
+            from model_selector.providers.registry import get_plugin
+
+            with call_purpose("catalog lookup"):
+                return [str(row.get("id")) for row in get_plugin(name).list_models() if row.get("id")] or None
         if name in {"openrouter", "litellm", "router", "auto"}:
             return gateway_lists.openrouter_chat_ids()
         from model_selector.providers.registry import get_plugin
@@ -91,6 +101,8 @@ def filter_listed_candidates(
                 messages.append(note)
             continue
         known = set(listed)
+        if provider == "anthropic":
+            known |= {re.sub(r"-\d{8}$", "", item) for item in known}
         short = {item.split("/")[-1] for item in known}
         aliases = {native_model_id(cand.id, provider), native_model_id(str(cand.id).split(":", 1)[-1], provider)}
         ids_ok = {mapped, cand.model, str(cand.id), str(cand.id).split(":", 1)[-1]} | aliases

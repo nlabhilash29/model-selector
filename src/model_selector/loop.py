@@ -201,6 +201,10 @@ def run_loop(
                 "files": [{"file": Path(design_path).name}],
             },
         )
+    if not offline and reasoner is None:
+        from model_selector.modes import _filter_catalog_to_reachable
+
+        catalog = _filter_catalog_to_reachable(catalog)[0]
     active_reasoner = get_reasoner(cfg, offline=offline, override=reasoner)
     # Plan estimates use the examples already in the design. Extra synthetic cases
     # are generated only after the developer approves the plan.
@@ -338,6 +342,9 @@ def build_selection_plan(
             from model_selector.modes import _map_suggestions_to_keyed_gateways
 
             suggestions = _map_suggestions_to_keyed_gateways(suggestions, cfg)
+            from model_selector.modes import _drop_unreachable
+
+            suggestions = _drop_unreachable(suggestions)[0]
         candidates = []
         for item in suggestions:
             raw = dict(item.get("candidate") or {})
