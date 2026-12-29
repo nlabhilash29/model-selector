@@ -87,7 +87,7 @@ Groq stays in the code. It is not listed as supported until a live check passes.
 
 - Azure OpenAI and Gemini are Experimental. They are in the code, but they have not been tested with a live account.
 - Amazon Bedrock is not supported in this release.
-- Live runs do not work behind an HTTP proxy. The network guard connects directly and ignores `HTTPS_PROXY`.
+- Behind a proxy (`HTTPS_PROXY`), the proxy looks up provider names, so the tool cannot check the address it resolves to. The host allowlist and TLS verification still apply.
 
 ## Add your own model gateway
 
