@@ -310,7 +310,11 @@ def _peer_ip(response: httpx.Response) -> ipaddress._BaseAddress | None:
     elif isinstance(sock, tuple) and sock:
         peer = sock[0]
     if not peer:
-        server = getter("server_addr")
+        try:
+            server = getter("server_addr")
+        except OSError:
+            # The server already closed the connection, so there is no address to read.
+            server = None
         if isinstance(server, tuple) and server:
             peer = server[0]
     if not peer:
