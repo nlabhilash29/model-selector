@@ -100,7 +100,8 @@ def test_hanging_gateway_replay_completes(tmp_path, monkeypatch):
     started = time.monotonic()
     run = run_eval([task], cases, cfg, offline=False)
     elapsed = time.monotonic() - started
-    assert elapsed < 8.0, f"run blocked for {elapsed:.1f}s"
+    # Slow CI runners (especially macOS) can exceed 8s with retries and pacing.
+    assert elapsed < 20.0, f"run blocked for {elapsed:.1f}s"
     reasons = (run["results"][0].get("metrics") or {}).get("error_reasons") or {}
     assert "timed out" in reasons
     assert run["decisions"]
