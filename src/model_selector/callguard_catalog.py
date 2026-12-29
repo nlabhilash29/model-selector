@@ -44,9 +44,9 @@ def _catalog_path_allowed(host: str, path: str, query: str) -> bool:
         return True
     if host == "generativelanguage.googleapis.com" and path == "/v1beta/models":
         return True
-    if host.endswith(".amazonaws.com") and path == "/foundation-models":
+    if re.fullmatch(r"bedrock\.[a-z0-9-]+\.amazonaws\.com", host) and path == "/foundation-models":
         return True
-    if host.endswith("-aiplatform.googleapis.com") and path.endswith("/publishers/google/models"):
+    if re.fullmatch(r"[a-z0-9-]+-aiplatform\.googleapis\.com", host) and path.endswith("/publishers/google/models"):
         return True
     if path.endswith("/openai/models") and "api-version=" in (query or ""):
         return True
