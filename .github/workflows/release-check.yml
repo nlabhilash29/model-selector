@@ -82,6 +82,6 @@ jobs:
           run plan 0.09 plan $W/anthropic.yaml
 
           cat $W/plan/out/answers.json
-          cat $W/plan/out/evals/*.jsonl; grep -A6 "^### What\|Input:" $W/plan/out/report.md | head -20
+          echo CASES; cat $W/plan/out/test-cases.md; echo ENDCASES
           exit $status
 
