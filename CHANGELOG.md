@@ -23,6 +23,8 @@
 - `--cases-per-step` applies to every command, not only `audit`.
 - A live run with no key for the chosen provider stops, even when another provider's key is set.
 - `answers.json` is readable only by its owner.
+- A connection the server closes early no longer fails the request.
+- CI runs the tests in parallel.
 
 ## 0.1.0
 
