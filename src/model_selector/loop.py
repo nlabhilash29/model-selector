@@ -185,6 +185,18 @@ def run_loop(
 
         cfg["_out_dir"] = str(out_dir)
         ensure_reasoning_model(cfg, offline=False, config_path=config_path)
+    if not offline and reasoner is None:
+        from model_selector.gates import require
+
+        require(
+            "design-send",
+            {
+                "model": cfg.get("reasoning_model"),
+                "gateway": cfg.get("reasoning_provider"),
+                "purpose": "candidate suggestion",
+                "files": [{"file": Path(design_path).name}],
+            },
+        )
     active_reasoner = get_reasoner(cfg, offline=offline, override=reasoner)
     # Plan estimates use the examples already in the design. Extra synthetic cases
     # are generated only after the developer approves the plan.
@@ -318,6 +330,10 @@ def build_selection_plan(
             "cost_sensitivity": task.cost_sensitivity,
         }
         suggestions = reasoner.suggest_candidates(task, catalog, limits)
+        if not offline:
+            from model_selector.modes import _map_suggestions_to_keyed_gateways
+
+            suggestions = _map_suggestions_to_keyed_gateways(suggestions, cfg)
         candidates = []
         for item in suggestions:
             raw = dict(item.get("candidate") or {})
@@ -709,6 +725,23 @@ def _run_round(
     from model_selector.modes import _save_answers
 
     _save_answers(out_dir, run_payload)
+    from model_selector.config import dump_yaml as _dump
+    from model_selector.decisions import empty_decisions
+
+    doc = empty_decisions()
+    doc["tasks"] = [_report_decision(d) for d in decisions]
+    named = {cand.id: cand for group in _candidates_from_plan(plan, pending_only=False).values() for cand in group}
+    for row in doc["tasks"]:
+        measured = []
+        for item in (row.get("evidence") or {}).get("candidates") or []:
+            cand = named.get(item.get("candidate_id"))
+            measured.append({**item, "model": cand.model, "provider": cand.provider} if cand else item)
+        if measured:
+            row["evidence"]["candidates"] = measured
+        backup = (row.get("fallback") or {}).get("model")
+        if not backup or backup == (row.get("pick") or {}).get("model"):
+            row.pop("fallback", None)
+    _dump(out_dir / "model-decisions.yaml", doc)
     write_report(out_dir, run_payload, title="Selection loop report")
     save_run(out_dir, run_payload)
     _write_plan(out_dir, plan)

@@ -13,6 +13,13 @@
 - The summary table shows the tested pick for a step that also looks like a fixed rule.
 - `plan`, `run` and `loop` write `answers.json`.
 - `audit` says when it writes a draft `pipeline.yaml` into the repository.
+- Cost estimates use OpenRouter's listed price when known, not a per-tier minimum.
+- A pick-one step with no label list takes its labels from the test cases.
+- `watch` stops with an error when there are no saved test cases.
+- `loop` asks for design-send approval before it requests model suggestions.
+- `loop` sends suggested models through a gateway you have a key for.
+- `watch` re-tests the models in the decisions file when the config lists none.
+- `loop` writes `model-decisions.yaml`, so `watch` and `apply` can use its results.
 
 ## 0.1.0
 

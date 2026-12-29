@@ -30,6 +30,26 @@ from model_selector.pii import scrub
 from model_selector.providers.base import Provider, get_provider, render_prompt
 
 
+_MAX_DERIVED_CHOICES = 30
+_MAX_CHOICE_CHARS = 60
+
+
+def _fill_missing_choices(tasks: list[TaskSpec], cases_by_task: dict[str, list[EvalCase]]) -> None:
+    """A pick-one step with no label list cannot tell a model what to pick.
+
+    Use the labels its test cases expect, when they look like a short label set.
+    """
+    for task in tasks:
+        if task.task_type != "pick_one" or task.choices:
+            continue
+        labels = [case.expected for case in cases_by_task.get(task.id) or []]
+        if not all(isinstance(label, str) and 0 < len(label.strip()) <= _MAX_CHOICE_CHARS for label in labels):
+            continue
+        unique = sorted({label.strip() for label in labels})
+        if 2 <= len(unique) <= _MAX_DERIVED_CHOICES:
+            task.choices = unique
+
+
 def run_eval(
     tasks: list[TaskSpec],
     cases_by_task: dict[str, list[EvalCase]],
@@ -58,6 +78,7 @@ def run_eval(
                 }
             )
         )
+    _fill_missing_choices(tasks, cases_by_task)
     candidates = candidates_from_config(cfg)
     model_warnings: list[str] = []
     if not offline and provider is None:

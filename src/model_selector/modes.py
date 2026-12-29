@@ -771,6 +771,7 @@ def rerun(
     budget: float | None = None,
     test_plan_path: Path | None = None,
     confirm_yes: bool = False,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from model_selector.runstate import resolve_settings
 
@@ -787,6 +788,12 @@ def rerun(
         plan_doc = load_test_plan(test_plan_path)
         by_task, why = _candidates_and_why(plan_doc)
         tasks, skipped_tasks = _keep_planned_tasks(tasks, plan_doc)
+    elif previous and not cfg.get("candidates"):
+        by_task = _candidates_from_decisions(previous, tasks, cfg) or None
+        if not by_task and not offline:
+            raise RuntimeError(
+                "No models to test. List candidates in the config, or pass the model-decisions.yaml that named them."
+            )
     run = run_eval(
         tasks,
         cases_by_task,
@@ -1046,6 +1053,8 @@ def watch(
             }
         )
     )
+    if not any(load_eval_files(Path(evals_dir))[1].values()):
+        raise RuntimeError(f"No saved test cases in {evals_dir}. Run plan, audit or loop first, then point --evals at its evals folder.")
     previous = read_decisions(decisions_path) if decisions_path.exists() else {"tasks": []}
     require(
         "watch",
@@ -1068,6 +1077,7 @@ def watch(
         offline=offline,
         budget=budget,
         confirm_yes=confirm_yes,
+        previous=previous,
     )
     current = read_decisions(Path(result["decisions"]))
     changes = _better_changes(previous, current)
@@ -1080,6 +1090,37 @@ def watch(
     }
     (out_dir / "watch.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
+
+
+def _candidates_from_decisions(previous: dict[str, Any], tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, list]:
+    """The models an earlier run measured, so watch can measure them again."""
+    from model_selector.models import Candidate
+    from model_selector.runstate import steps_match
+
+    found: dict[str, list] = {}
+    for task in tasks:
+        row = next((item for item in previous.get("tasks") or [] if steps_match(str(item.get("task_id") or ""), task.id)), None)
+        if not row:
+            continue
+        pick = row.get("pick") or {}
+        entries = [pick, row.get("fallback") or {}, *((row.get("evidence") or {}).get("candidates") or [])]
+        seen: dict[str, Any] = {}
+        for entry in entries:
+            suffix = str(entry.get("candidate_id") or "").partition(":")[2]
+            model = str(entry.get("model") or (suffix if "/" in suffix else ""))
+            if not model or model in seen or entry.get("tier") == "code":
+                continue
+            raw = {key: value for key, value in entry.items() if key in {"tier", "temperature", "max_tokens", "output_mode", "reasoning_effort"} and value is not None}
+            raw.update(
+                id=f"{task.id}:{model}",
+                model=model,
+                provider=entry.get("provider") or pick.get("provider") or cfg.get("provider"),
+            )
+            raw.setdefault("tier", "small")
+            seen[model] = Candidate.from_dict(raw)
+        if seen:
+            found[task.id] = list(seen.values())
+    return found
 
 
 def _estimate_local_records(logs: list[Path] | None) -> str | int:

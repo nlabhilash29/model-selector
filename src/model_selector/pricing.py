@@ -73,6 +73,9 @@ def estimate_call_cost(candidate: Candidate, input_tokens: int = 400, output_tok
 
 def conservative_estimate(candidate: Candidate, input_tokens: int = 400, output_tokens: int = 80) -> float:
     """Live estimates cannot be driven to zero by a hostile or mistaken config."""
+    listed = _listed_estimate(candidate, input_tokens, output_tokens)
+    if listed is not None:
+        return listed
     declared = estimate_call_cost(candidate, input_tokens, output_tokens)
     if candidate.provider in {"mock", "code"} or str(candidate.model).startswith("mock-") or candidate.tier == "code":
         return declared
@@ -81,6 +84,23 @@ def conservative_estimate(candidate: Candidate, input_tokens: int = 400, output_
     if candidate.cost_per_request is not None:
         floor = max(floor, 0.00001)
     return max(declared, floor)
+
+
+def _listed_estimate(candidate: Candidate, input_tokens: int, output_tokens: int) -> float | None:
+    """Cost at OpenRouter's own listed price, if this run already read the model list.
+
+    The listed price is what the gateway charges, so no tier minimum is applied.
+    Nothing is fetched here.
+    """
+    if candidate.provider != "openrouter" or candidate.cost_per_request is not None:
+        return None
+    from model_selector.catalog import load
+
+    row = (load._OPENROUTER_CACHE or {}).get(candidate.model) or {}
+    prompt, completion = row.get("prompt"), row.get("completion")
+    if not prompt or not completion or prompt < 0 or completion < 0:
+        return None
+    return input_tokens * float(prompt) + output_tokens * float(completion)
 
 
 def call_reached_provider(error: str | None, *, reached: bool = True) -> bool:
