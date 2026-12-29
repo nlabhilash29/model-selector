@@ -466,6 +466,7 @@ def _run_candidate(
     n_empty_retries = 0
     empty_retry_failures = 0
     more_room = False
+    answered_with: dict[str, Any] = {}
     error_details: dict[str, int] = {}
     error_reasons: dict[str, int] = {}
     n_attempts = 0
@@ -578,6 +579,8 @@ def _run_candidate(
                         empty_retry_failures += 1
                     else:
                         more_room = True
+                        answered_with = {"max_tokens": roomier.max_tokens, "reasoning_effort": roomier.reasoning_effort}
+                    second.latency_ms += output.latency_ms
                     latencies[-1] = second.latency_ms
                     output = second
             if output.error:
@@ -748,6 +751,8 @@ def _run_candidate(
         metrics["empty_answers"] = n_empty_answers
     if n_empty_retries:
         metrics["empty_retries"] = n_empty_retries
+    if answered_with:
+        metrics["answered_with"] = answered_with
     if error_details:
         metrics["error_details"] = dict(sorted(error_details.items()))
     if cost_sources:
@@ -1033,6 +1038,9 @@ def decide_task(
         "prompt_variant": pick_cand.prompt_variant if pick_cand else None,
         "provider_pin": pick_cand.provider_pin if pick_cand else None,
     }
+    # A model that only answered with more room needs that room in production too.
+    if winner:
+        pick.update((winner.metrics or {}).get("answered_with") or {})
     fallback_model = fb_cand.model if fb_cand else None
     if not fallback_model and winner and declared_model and declared_model.lower() not in {"frontier", "human", "llm"}:
         declared_result = next((result_by_id[c.id] for c in cand_by_id.values() if c.model == declared_model and c.id in result_by_id), None)
