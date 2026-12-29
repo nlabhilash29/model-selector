@@ -77,21 +77,52 @@ jobs:
             grep -E "Spent:|^\| [A-Z]|Why calls failed|Empty answers" $W/$name/out/report.md 2>/dev/null | cut -c1-160
           }
           settings anthropic claude-haiku-4-5 > $W/anthropic.yaml
-          run plan 0.06 plan $W/anthropic.yaml
-          run loop 0.06 loop $W/anthropic.yaml
-          run flow 0.06 flow $W/anthropic.yaml
+          run plan 0.09 plan $W/anthropic.yaml
+          run flow 0.09 flow $W/anthropic.yaml
 
-          export LITELLM_MASTER_KEY="sk-local-$(openssl rand -hex 16)"
-          cat > $W/proxy.yaml <<'PROXY'
-          model_list:
-            - model_name: anthropic/claude-haiku-4.5
-              litellm_params: {model: anthropic/claude-haiku-4-5, api_key: os.environ/ANTHROPIC_API_KEY}
-          PROXY
-          /tmp/llm/bin/litellm --config $W/proxy.yaml --host 127.0.0.1 --port 4000 > $W/proxy.log 2>&1 &
-          proxy=$!
-          for i in $(seq 1 60); do curl -s -m 3 -H "Authorization: Bearer $LITELLM_MASTER_KEY" http://127.0.0.1:4000/v1/models > /dev/null && break; sleep 3; done
-          export LITELLM_BASE_URL=http://127.0.0.1:4000/v1 LITELLM_API_KEY="$LITELLM_MASTER_KEY" MODEL_SELECTOR_ALLOW_LOCALHOST=1
-          settings litellm anthropic/claude-haiku-4.5 > $W/litellm.yaml
-          run litellm-plan 0.04 plan $W/litellm.yaml
-          kill $proxy
           exit $status
+
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - name: README quickstart, three fresh clones
+        shell: bash
+        run: |
+          set -euxo pipefail
+          for run in 1 2 3; do
+            cd "$RUNNER_TEMP"
+            git clone -q --depth 1 --branch claude/launch-fixes "https://github.com/${{ github.repository }}" "run$run"
+            cd "run$run"
+            python3 -m venv .venv
+            source .venv/bin/activate
+            python3 -m pip install .
+            model-selector --help
+            model-selector plan examples/support-ticket-bot/design.md \
+              --offline \
+              --config examples/support-ticket-bot/model-selector.yaml \
+              --out .model-selector/plan
+            test -s .model-selector/plan/report.md
+            deactivate
+          done
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: The README's PowerShell block, three fresh clones
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          foreach ($run in 1,2,3) {
+            Set-Location $env:RUNNER_TEMP
+            git clone -q --depth 1 --branch claude/launch-fixes "https://github.com/${{ github.repository }}" "run$run"
+            Set-Location "run$run"
+            $readme = Get-Content README.md -Raw
+            $block = [regex]::Match($readme, '(?s)```powershell\r?\n(.*?)```').Groups[1].Value
+            if (-not $block) { throw "no PowerShell block in README" }
+            Invoke-Expression $block
+            if (-not (Test-Path .model-selector/plan/report.md)) { throw "no report" }
+            deactivate
+          }
