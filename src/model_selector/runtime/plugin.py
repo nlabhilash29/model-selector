@@ -69,6 +69,23 @@ def load_plugin(
     raise RuntimeError(f"{root} has neither plugin.py nor pipeline.yaml")
 
 
+def is_caseless_draft(path: Path) -> bool:
+    """A pipeline.yaml this tool drafted from a code scan, with nothing to test it on."""
+    root = Path(path)
+    if root.is_file():
+        root = root.parent
+    pipeline = root / "pipeline.yaml"
+    if (root / "plugin.py").exists() or not pipeline.exists():
+        return False
+    import yaml
+
+    try:
+        doc = yaml.safe_load(pipeline.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    return bool(isinstance(doc, dict) and doc.get("draft") and not doc.get("cases"))
+
+
 def example_has_runtime(path: Path) -> bool:
     root = Path(path)
     if root.is_file():
