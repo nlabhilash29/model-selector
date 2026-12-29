@@ -147,7 +147,11 @@ def proxy_for(url: str) -> str | None:
     proxies = urllib.request.getproxies_environment()
     if urllib.request.proxy_bypass_environment(parsed.netloc, proxies):
         return None
-    return proxies.get(parsed.scheme) or proxies.get("all") or None
+    proxy = proxies.get(parsed.scheme) or proxies.get("all") or None
+    # "host:port" with no scheme is common, and curl reads it as an HTTP proxy.
+    if proxy and "://" not in proxy:
+        proxy = f"http://{proxy}"
+    return proxy
 
 
 def check_url(url: str) -> str:
@@ -269,6 +273,9 @@ class _ValidatingTransport(httpx.BaseTransport):
         check_url(str(request.url))
         proxy = proxy_for(str(request.url))
         if proxy:
+            if urlparse(proxy).scheme not in {"http", "https"}:
+                # The address is left out of the message; it can hold a password.
+                raise RuntimeError("provider proxy must be an http:// or https:// address. Check HTTPS_PROXY.")
             if proxy not in self._proxied:
                 self._proxied[proxy] = httpx.HTTPTransport(verify=True, retries=0, proxy=proxy)
             response = self._proxied[proxy].handle_request(request)

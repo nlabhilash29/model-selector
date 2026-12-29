@@ -51,3 +51,18 @@ def test_local_and_excluded_hosts_skip_the_proxy(no_dns):
     no_dns.setenv("NO_PROXY", "openrouter.ai")
     assert netguard.proxy_for("https://openrouter.ai/api/v1/models") is None
     assert netguard.proxy_for("http://127.0.0.1:4000/v1") is None
+
+
+def test_a_proxy_without_a_scheme_is_read_as_http(no_dns):
+    no_dns.setenv("HTTPS_PROXY", "proxy.example:3128")
+    assert netguard.proxy_for("https://openrouter.ai/api/v1/models") == "http://proxy.example:3128"
+
+
+def test_an_unsupported_proxy_says_why_without_leaking_it(no_dns):
+    import httpx
+
+    no_dns.setenv("HTTPS_PROXY", "socks5://user:s3cret@proxy.example:1080")
+    transport = netguard._ValidatingTransport()
+    with pytest.raises(RuntimeError, match="http:// or https://") as error:
+        transport.handle_request(httpx.Request("GET", "https://openrouter.ai/api/v1/models"))
+    assert "s3cret" not in str(error.value)
