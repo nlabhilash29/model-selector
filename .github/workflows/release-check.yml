@@ -8,80 +8,47 @@ permissions:
   contents: read
 
 jobs:
-  anthropic:
-    runs-on: ubuntu-latest
+  mac:
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install
+      - name: README quickstart, three fresh clones
+        shell: bash
         run: |
-          python -m venv .venv
-          .venv/bin/pip install -q .
-          python -m venv /tmp/llm
-          /tmp/llm/bin/pip install -q 'litellm[proxy]==1.115.1'
-      - name: Anthropic direct and LiteLLM proxy
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          set -euxo pipefail
+          for run in 1 2 3; do
+            cd "$RUNNER_TEMP"
+            git clone -q --depth 1 --branch claude/launch-fixes "https://github.com/${{ github.repository }}" "run$run"
+            cd "run$run"
+            python3 -m venv .venv
+            source .venv/bin/activate
+            python3 -m pip install .
+            model-selector --help
+            model-selector plan examples/support-ticket-bot/design.md \
+              --offline \
+              --config examples/support-ticket-bot/model-selector.yaml \
+              --out .model-selector/plan
+            test -s .model-selector/plan/report.md
+            deactivate
+          done
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: README quickstart, three fresh clones
+        shell: pwsh
         run: |
-          set -u
-          test -n "$ANTHROPIC_API_KEY" || { echo "ANTHROPIC_API_KEY secret is empty"; exit 1; }
-          W=/tmp/w; mkdir -p $W
-          cat > $W/design.md <<'DESIGN'
-          # Ticket classifier
-
-          ## Tasks
-
-          ### classify-ticket
-          - id: classify-ticket
-          - task_type: pick_one
-          - choices: billing, bug, how_to
-          - question: Classify the ticket as billing, bug, or how-to
-
-          Examples:
-          - input: I was charged twice on my invoice
-            expected: billing
-          - input: The export button crashes the page
-            expected: bug
-          - input: How do I reset my password?
-            expected: how_to
-          DESIGN
-          settings() {
-            cat <<CFG
-          version: 1
-          budget_usd: 0.06
-          targets:
-            default: {accuracy: 0.8, latency_ms: 5000}
-          repeats: 1
-          synthetic_per_example: 0
-          max_rounds: 2
-          provider: $1
-          reasoning_provider: $1
-          reasoning_model: $2
-          judge_model: $2
-          judge_family: anthropic
-          generator_model: $2
-          ranking:
-            priority: accuracy
-            limits: {accuracy: hard, cost: hard, latency: soft}
-          CFG
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          foreach ($run in 1,2,3) {
+            Set-Location $env:RUNNER_TEMP
+            git clone -q --depth 1 --branch claude/launch-fixes "https://github.com/${{ github.repository }}" "run$run"
+            Set-Location "run$run"
+            $readme = Get-Content README.md -Raw
+            $code = [regex]::Match($readme, '(?s)```powershell\r?\n(.*?)```').Groups[1].Value
+            if (-not $code) { throw "no PowerShell block in README" }
+            Invoke-Expression $code
+            if (-not (Test-Path .model-selector/plan/report.md)) { throw "no report" }
+            deactivate
           }
-          A="--approver test --approve-calibration --approve-design-send --approve-flow-send --approve-flow --approve-plan --approve-send --approve-spend --approve-judge --approve-lookup --approve-round"
-          status=0
-          run() {
-            name=$1; budget=$2; command=$3; cfg=$4
-            mkdir -p $W/$name; cp $W/design.md $W/$name/
-            if timeout 600 .venv/bin/model-selector $command $W/$name/design.md --config $cfg --budget $budget --cases-per-step 3 --out $W/$name/out $A < /dev/null > $W/$name.log 2>&1; then echo "== $name: ran"; else echo "== $name: FAILED"; status=1; fi
-            grep -a "^error\|Traceback\|Dropped\|not available" $W/$name.log | head -8
-            grep -E "Spent:|^\||Why calls failed|Empty answers|Pick" $W/$name/out/report.md 2>/dev/null | cut -c1-220
-            grep -aE "Dropped|skipped|not listed|availab|Unscored" $W/$name.log | head -8
-            grep -E "model:|provider:|reason:" $W/$name/out/test-plan.yaml 2>/dev/null | head -30
-          }
-          settings anthropic claude-haiku-4-5 > $W/anthropic.yaml
-          run plan 0.09 plan $W/anthropic.yaml
-
-          cat $W/plan/out/answers.json
-          echo CASES; cat $W/plan/out/test-cases.md; echo ENDCASES
-          exit $status
-
