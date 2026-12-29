@@ -237,6 +237,9 @@ def plan(
 
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(design_path).parent)
     cases_by_task = _ensure_case_counts(tasks, cases_by_task, cfg)
+    from model_selector.runstate import limit_to_cases_override
+
+    cases_by_task = limit_to_cases_override(cases_by_task)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     eval_dir = out_dir / "evals"
@@ -262,6 +265,9 @@ def plan(
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
     cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
     cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
+    from model_selector.runstate import limit_to_cases_override
+
+    cases_by_task = limit_to_cases_override(cases_by_task)
     from model_selector.cases_file import write_test_cases
 
     write_test_cases(out_dir / "test-cases.md", tasks, cases_by_task)
@@ -283,6 +289,7 @@ def plan(
     )
     run["ranking"] = cfg.get("ranking")
     _attach_scenario_tables(run, design_path, out_dir)
+    _save_answers(out_dir, run)
     reports = write_report(out_dir, run, title="Plan report")
     save_run(out_dir, run)
     apply_adapters(read_decisions(decisions_path), out_dir / "adapters")
@@ -408,7 +415,12 @@ def audit(
     from model_selector.runtime.plugin import example_has_runtime
 
     if not example_has_runtime(Path(repo)):
-        _write_draft_pipeline(Path(repo))
+        draft = _write_draft_pipeline(Path(repo))
+        print(
+            f"Wrote a draft step list into your repository: {draft}. "
+            "Add it to .gitignore or delete it if you do not want to keep it.",
+            file=__import__("sys").stderr,
+        )
     from model_selector.scanners.scan import scan_repos
 
     from model_selector.interactive import progress
@@ -765,6 +777,7 @@ def rerun(
     budget: float | None = None,
     test_plan_path: Path | None = None,
     confirm_yes: bool = False,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from model_selector.runstate import resolve_settings
 
@@ -781,6 +794,12 @@ def rerun(
         plan_doc = load_test_plan(test_plan_path)
         by_task, why = _candidates_and_why(plan_doc)
         tasks, skipped_tasks = _keep_planned_tasks(tasks, plan_doc)
+    elif previous and not cfg.get("candidates"):
+        by_task = _candidates_from_decisions(previous, tasks, cfg) or None
+        if not by_task and not offline:
+            raise RuntimeError(
+                "No models to test. List candidates in the config, or pass the model-decisions.yaml that named them."
+            )
     run = run_eval(
         tasks,
         cases_by_task,
@@ -794,6 +813,7 @@ def rerun(
     decisions_path = out_dir / "model-decisions.yaml"
     write_decisions(decisions_path, run["decision_objects"], weights=cfg.get("weights"), quality_bar=cfg.get("quality_bar"))
     run["skipped_tasks"] = skipped_tasks
+    _save_answers(out_dir, run)
     reports = write_report(out_dir, run, title="Eval run report")
     save_run(out_dir, run)
     return {"status": "ok", "decisions": str(decisions_path), "report": reports, "skipped_tasks": skipped_tasks}
@@ -851,6 +871,11 @@ def apply(
         diff_text = diff_path.read_text(encoding="utf-8")
         diff_lines = diff_text.count("\n")
         diff_preview = _print_write_diff(diff_text, diff_path)
+    review_file = preview.get("review")
+    if review_file and Path(review_file).exists():
+        _, marker, notes = Path(review_file).read_text(encoding="utf-8").partition("## Before you apply")
+        if marker:
+            print(f"Before you apply:{notes.rstrip()}", file=__import__("sys").stderr)
     require(
         "write",
         {
@@ -1034,6 +1059,8 @@ def watch(
             }
         )
     )
+    if not any(load_eval_files(Path(evals_dir))[1].values()):
+        raise RuntimeError(f"No saved test cases in {evals_dir}. Run plan, audit or loop first, then point --evals at its evals folder.")
     previous = read_decisions(decisions_path) if decisions_path.exists() else {"tasks": []}
     require(
         "watch",
@@ -1056,6 +1083,7 @@ def watch(
         offline=offline,
         budget=budget,
         confirm_yes=confirm_yes,
+        previous=previous,
     )
     current = read_decisions(Path(result["decisions"]))
     changes = _better_changes(previous, current)
@@ -1068,6 +1096,37 @@ def watch(
     }
     (out_dir / "watch.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
+
+
+def _candidates_from_decisions(previous: dict[str, Any], tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, list]:
+    """The models an earlier run measured, so watch can measure them again."""
+    from model_selector.models import Candidate
+    from model_selector.runstate import steps_match
+
+    found: dict[str, list] = {}
+    for task in tasks:
+        row = next((item for item in previous.get("tasks") or [] if steps_match(str(item.get("task_id") or ""), task.id)), None)
+        if not row:
+            continue
+        pick = row.get("pick") or {}
+        entries = [pick, row.get("fallback") or {}, *((row.get("evidence") or {}).get("candidates") or [])]
+        seen: dict[str, Any] = {}
+        for entry in entries:
+            suffix = str(entry.get("candidate_id") or "").partition(":")[2]
+            model = str(entry.get("model") or (suffix if "/" in suffix else ""))
+            if not model or model in seen or entry.get("tier") == "code":
+                continue
+            raw = {key: value for key, value in entry.items() if key in {"tier", "temperature", "max_tokens", "output_mode", "reasoning_effort"} and value is not None}
+            raw.update(
+                id=f"{task.id}:{model}",
+                model=model,
+                provider=entry.get("provider") or pick.get("provider") or cfg.get("provider"),
+            )
+            raw.setdefault("tier", "small")
+            seen[model] = Candidate.from_dict(raw)
+        if seen:
+            found[task.id] = list(seen.values())
+    return found
 
 
 def _estimate_local_records(logs: list[Path] | None) -> str | int:
@@ -1310,7 +1369,7 @@ def _approve_run_plan(
                 answer = ask(CHOICE_PROMPT, optional=True).strip().lower()
             else:
                 answer = ask_yes_no(CHOICE_PROMPT)
-            if answer in {"y", "yes"}:
+            if answer in {"y", "yes"} or (answer == "f" and over_cap):
                 if over_cap:
                     fit_n, _fit_cost = _cases_that_fit(cfg, tasks, test_plan or {}, cases_by_task or {})
                     if fit_n:
@@ -1368,14 +1427,6 @@ def _approve_run_plan(
                     row = next((item for item in (test_plan or {}).get("tasks") or [] if item.get("task_id") == task.id), {})
                     for dropped in row.get("dropped") or []:
                         print(f"{dropped.get('model')} was skipped.", file=__import__("sys").stderr)
-                _refresh_cases_from_file(cfg, tasks, cases_by_task)
-                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
-                print(screen, file=__import__("sys").stderr)
-                continue
-            if answer == "f":
-                fit_n, _fit_cost = _cases_that_fit(cfg, tasks, test_plan or {}, cases_by_task or {})
-                if fit_n:
-                    _apply_case_count(cfg, tasks, cases_by_task or {}, fit_n)
                 _refresh_cases_from_file(cfg, tasks, cases_by_task)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                 print(screen, file=__import__("sys").stderr)
@@ -1458,8 +1509,7 @@ def _plan_screen_actions(
         fit_n, fit_cost = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
         if fit_n:
             fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
-            actions.append(("y", f"run with {fit_n} test cases per step ({fit_text})"))
-            actions.append(("f", f"use {fit_n} test cases per step, {fit_text}, fits your budget"))
+            actions.append(("y", f"run with {fit_n} test cases per step ({fit_text}), fits your budget"))
     else:
         actions.append(("y", "run the test"))
     actions.extend(
@@ -3108,6 +3158,9 @@ def _save_answers(out_dir: Path, run: dict[str, Any]) -> None:
             )
     path = Path(out_dir) / "answers.json"
     path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
+    from model_selector.privacy import restrict_file
+
+    restrict_file(path)
 
 
 def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None:
@@ -3564,7 +3617,12 @@ def _attach_scenario_tables(
         for group in groups
         for step in group.get("steps") or []
     }
-    if decision_ids and scenario_ids and not (decision_ids & scenario_ids):
+    from model_selector.runstate import canonical_step_id
+
+    listed = {canonical_step_id(item) for item in scenario_ids}
+    # The table must cover every tested step. If the step lists differ, it would
+    # contradict the decisions, so the report uses the decisions alone.
+    if scenario_ids and any(canonical_step_id(item) not in listed for item in decision_ids):
         return
     request = _request_from_run_outputs(out_dir, logs_approved=logs_approved)
     if request:

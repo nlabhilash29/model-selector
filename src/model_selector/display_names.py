@@ -69,6 +69,26 @@ _GATEWAY_VENDOR_PREFIXES = frozenset(
 )
 
 
+_RELEASE_DATE = re.compile(
+    r"(?<![\w.])(?:"
+    r"20\d{2}[- ](?:0[1-9]|1[0-2])[- ](?:0[1-9]|[12]\d|3[01])"  # 2024-07-18
+    r"|20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"  # 20250514
+    r"|(?:0[1-9]|1[0-2])[- ]20\d{2}"  # 09-2025
+    r"|(?:0[1-9]|1[0-2])[- ](?:0[1-9]|[12]\d|3[01])(?=$|\s*\))"  # 05-06 at the end
+    r"|2[3-7](?:0[1-9]|1[0-2])"  # 2507
+    r"|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"  # 0528
+    r")(?![\w.])"
+)
+
+
+def _strip_release_dates(text: str) -> str:
+    text = _RELEASE_DATE.sub("", text)
+    text = re.sub(r"\bPreview\s*(?=\)|$)", "Preview", text)
+    text = re.sub(r"\(\s*\)", "", text)
+    text = re.sub(r"\s+\)", ")", text)
+    return re.sub(r"\s{2,}", " ", text).strip(" -")
+
+
 def finalize_display_name(name: str) -> str:
     """Plain name for UI: dedupe vendor prefixes, dates, and known token casing."""
     text = str(name or "").strip()
@@ -83,7 +103,9 @@ def finalize_display_name(name: str) -> str:
             or v.lower() in _GATEWAY_VENDOR_PREFIXES
         ):
             text = r
-    text = re.sub(r"(?<!\d)\b(?:12|25)\d{2}\b(?!\d)", "", text)
+    text = _strip_release_dates(text)
+    text = re.sub(r"\b[Aa](\d+)[Bb]\b", r"A\1B", text)
+    text = re.sub(r"\bIt\b(?=$|\s*\()", "IT", text)
     text = re.sub(r"\s{2,}", " ", text).strip()
     text = re.sub(r"\bGpt\b", "GPT", text)
     text = re.sub(r"\bGpt-", "GPT-", text, flags=re.IGNORECASE)

@@ -25,7 +25,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "synthetic_per_example": 2,
     "cases_per_step": 10,
     "max_error_rate": 0.25,
-    "estimate_safety_margin": 1.5,
+    "estimate_safety_margin": 1.2,
     "generator_family": "",
     "judge_family": "",
     "judge_model": "",
@@ -286,7 +286,7 @@ def max_error_rate(cfg: dict[str, Any] | None) -> float:
 
 def estimate_safety_margin(cfg: dict[str, Any] | None) -> float:
     try:
-        value = float((cfg or {}).get("estimate_safety_margin", 1.5))
+        value = float((cfg or {}).get("estimate_safety_margin", 1.2))
     except (TypeError, ValueError):
-        return 1.5
+        return 1.2
     return max(1.0, value)

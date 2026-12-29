@@ -163,6 +163,9 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "mock", False):
         args.offline = True
     enforce_retention()
+    from model_selector.runstate import set_cases_override
+
+    set_cases_override(getattr(args, "cases_per_step", None))
     try:
         if args.cmd == "suggest":
             result = suggest(

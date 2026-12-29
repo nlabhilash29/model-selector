@@ -23,6 +23,8 @@ ENV_PATTERNS = [
     re.compile(r"""process\.env\.([A-Z0-9_]+)"""),
     re.compile(r"""process\.env\[['"]([A-Z0-9_]+)['"]\]"""),
 ]
+_BARE_CLIENT = re.compile(r"""\b((?:Async)?OpenAI)\(\s*\)""")
+_OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 MODEL_ASSIGN = re.compile(r"""(model\s*[:=]\s*['"])([^'"]+)(['"])""")
 
 
@@ -43,6 +45,7 @@ class CodeEditAdapter(OutputAdapter):
         if not changes:
             return _snippet_only(decisions, repo=self.repo)
         patches = []
+        self.warnings: list[str] = []
         by_file: dict[str, list[dict[str, Any]]] = {}
         for change in changes:
             if change["kind"] == "env" and not change.get("rewrite_source"):
@@ -60,6 +63,7 @@ class CodeEditAdapter(OutputAdapter):
             for item in ordered:
                 updated = _apply_one(updated, item)
             if updated != original:
+                updated = self._point_client(str(rel), updated, items)
                 patches.append(
                     "".join(
                         difflib.unified_diff(
@@ -84,6 +88,30 @@ class CodeEditAdapter(OutputAdapter):
                 )
             )
         return "\n".join(patches) if patches else _snippet_only(decisions, repo=self.repo)
+
+    def _point_client(self, rel: str, source: str, items: list[dict[str, Any]]) -> str:
+        """Point a bare OpenAI() client at OpenRouter, or say that it must be done by hand."""
+        moved = {
+            str(item["after"])
+            for item in items
+            if str(item.get("provider") or "").startswith("openrouter") and "/" in str(item["after"])
+        }
+        if not moved or "openrouter.ai" in source:
+            return source
+        literals = re.findall(r"""\bmodel\s*=\s*(['"][^'"]*['"]|[^\s,)]+)""", source)
+        every_call_moves = bool(literals) and all(value[1:-1] in moved for value in literals)
+        if rel.endswith(".py") and every_call_moves and _BARE_CLIENT.search(source):
+            updated = _BARE_CLIENT.sub(
+                lambda m: f'{m.group(1)}(base_url="{_OPENROUTER_BASE}", api_key=os.environ["OPENROUTER_API_KEY"])',
+                source,
+            )
+            self.warnings.append(f"{rel}: the client now calls OpenRouter. Set OPENROUTER_API_KEY before you run it.")
+            return _ensure_import_os(updated)
+        self.warnings.append(
+            f"{rel}: {', '.join(sorted(moved))} is an OpenRouter model name. "
+            "Check that this code sends it to OpenRouter, or the call will fail. The client was not changed."
+        )
+        return source
 
     def review(self, decisions: dict[str, Any]) -> str:
         lines = [
@@ -111,6 +139,11 @@ class CodeEditAdapter(OutputAdapter):
                 before = plain_model_name(site.get("model")) if site.get("model") else "not recorded"
                 lines.append(f"| {step} | {where} | {before} | {after} | {why} |")
         lines += ["", "Edit the environment variable or config key when the call site reads the model from there.", ""]
+        self.render(decisions)
+        warnings = list(getattr(self, "warnings", []))
+        warnings += _indirect_warnings(self.plan_changes(decisions))
+        if warnings:
+            lines += ["## Before you apply", ""] + [f"- {note}" for note in warnings] + [""]
         return "\n".join(lines)
 
     def plan_changes(self, decisions: dict[str, Any]) -> list[dict[str, Any]]:
@@ -129,6 +162,7 @@ class CodeEditAdapter(OutputAdapter):
                     changes.append(
                         {
                             "kind": "config",
+                            "provider": pick.get("provider"),
                             "file": site.get("config_file"),
                             "line": 0,
                             "config_key": site.get("config_key"),
@@ -164,6 +198,7 @@ class CodeEditAdapter(OutputAdapter):
                     changes.append(
                         {
                             "kind": "env",
+                            "provider": pick.get("provider"),
                             "file": rel,
                             "line": line,
                             "env": assigned,
@@ -178,6 +213,7 @@ class CodeEditAdapter(OutputAdapter):
                 changes.append(
                     {
                         "kind": "source",
+                            "provider": pick.get("provider"),
                         "file": rel,
                         "line": line,
                         "before": site.get("model"),
@@ -186,6 +222,33 @@ class CodeEditAdapter(OutputAdapter):
                     }
                 )
         return changes
+
+
+def _ensure_import_os(source: str) -> str:
+    if re.search(r"^import os\b", source, re.M):
+        return source
+    newline = "\r\n" if "\r\n" in source else "\n"
+    lines = source.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.startswith(("import ", "from ")) and not line.startswith("from __future__"):
+            lines.insert(index, "import os" + newline)
+            return "".join(lines)
+    return "import os" + newline + source
+
+
+def _indirect_warnings(changes: list[dict[str, Any]]) -> list[str]:
+    """Models read from env or config: the client is set up somewhere we do not edit."""
+    notes = []
+    for change in changes:
+        if change.get("kind") == "source" or not str(change.get("provider") or "").startswith("openrouter"):
+            continue
+        note = (
+            f"{change.get('file')}: {change.get('after')} is an OpenRouter model name. "
+            "Check that the code reading it sends calls to OpenRouter."
+        )
+        if note not in notes:
+            notes.append(note)
+    return notes
 
 
 def _unique_env_lines(changes: list[dict[str, Any]]) -> list[tuple[str, str]]:

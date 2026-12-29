@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- An empty answer is retried once with more output room and light reasoning. Empty answers now count toward the error limit.
+- Reports say why calls failed.
+- The over-budget screen offers one key, 'y', to run with fewer cases.
+- Model names drop release dates.
+- The default estimate safety margin is 1.2 (was 1.5). Set `estimate_safety_margin` to change it.
+- Model-list lookups are limited to known providers and your configured gateways.
+- Pick-one and yes/no steps no longer use JSON mode unless the prompt asks for JSON.
+- `apply` points a bare `OpenAI()` client at OpenRouter when every call in the file moves there, and warns otherwise.
+- The summary table shows the tested pick for a step that also looks like a fixed rule.
+- `plan`, `run` and `loop` write `answers.json`.
+- `audit` says when it writes a draft `pipeline.yaml` into the repository.
+- Cost estimates use OpenRouter's listed price when known, not a per-tier minimum.
+- A pick-one step with no label list takes its labels from the test cases.
+- `watch` stops with an error when there are no saved test cases.
+- `loop` asks for design-send approval before it requests model suggestions.
+- `loop` sends suggested models through a gateway you have a key for.
+- `watch` re-tests the models in the decisions file when the config lists none.
+- `loop` writes `model-decisions.yaml`, so `watch` and `apply` can use its results.
+- `--cases-per-step` applies to every command, not only `audit`.
+- A live run with no key for the chosen provider stops, even when another provider's key is set.
+- `answers.json` is readable only by its owner.
+
 ## 0.1.0
 
 - First tagged release of the offline and live model-selection workflow.

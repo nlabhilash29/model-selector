@@ -203,6 +203,9 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
                 note = _empty_answers_note(c)
                 if note:
                     lines.append(f"- {note}")
+                failures = _failed_calls_note(c)
+                if failures:
+                    lines.append(f"- {failures}")
             lines.append("")
             lines.append("Each model's answers and scores are saved in answers.json.")
             lines.append("")
@@ -425,7 +428,14 @@ def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
         ]
         for row in table.get("steps") or []:
             decision = dict(row.get("decision") or {})
-            if row.get("handling") == "code":
+            measured = (decision.get("pick") or {})
+            tested_model = bool(measured.get("model")) and measured.get("tier") != "code" and not decision.get("code_recommended")
+            if row.get("handling") == "code" and tested_model:
+                decision["why"] = (
+                    f"{decision.get('why') or ''} This step looks like a fixed rule, so it may not need a model."
+                ).strip()
+                decision["task_id"] = row.get("step")
+            elif row.get("handling") == "code":
                 decision = {
                     "task_id": row.get("step"),
                     "pick": {"tier": "code", "model": "code"},
@@ -554,6 +564,11 @@ def _tested_with_html(task: dict[str, Any]) -> str:
     return "<h3>What we tested with</h3><ul>" + "".join(rows) + "</ul>"
 
 
+def _html_call_problems(candidates: list[dict[str, Any]]) -> str:
+    notes = [note for row in candidates for note in (_empty_answers_note(row), _failed_calls_note(row)) if note]
+    return "".join(f"<p class='why'>{html.escape(note.replace('**', ''))}</p>" for note in notes)
+
+
 def render_html(run: dict[str, Any], *, title: str) -> str:
     header = "".join(f"<p>{html.escape(line)}</p>" for line in _target_header_md(run) if line and not line.startswith("#"))
     header += (
@@ -624,6 +639,7 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
     <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
     <tbody>{''.join(rows)}</tbody>
   </table>
+  {_html_call_problems(evidence.get('candidates') or [])}
   {sweep}
   <pre>{html.escape(_plain_snippet(task.get('config_snippet') or ''))}</pre>
   {_tested_with_html(task)}
@@ -662,6 +678,16 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
 </body>
 </html>
 """
+
+
+def _failed_calls_note(row: dict[str, Any]) -> str | None:
+    metrics = row.get("metrics") or {}
+    details = metrics.get("error_details") or metrics.get("error_reasons") or {}
+    if not details:
+        return None
+    label = plain_model_name(row.get("model") or row.get("candidate_id"), row.get("tier"), row.get("provider"))
+    parts = "; ".join(f"{reason}: {count}" for reason, count in sorted(details.items(), key=lambda item: (-item[1], item[0])))
+    return f"**Why calls failed:** {label}: {parts}."
 
 
 def _empty_answers_note(row: dict[str, Any]) -> str | None:

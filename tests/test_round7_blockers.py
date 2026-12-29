@@ -187,7 +187,8 @@ def test_over_budget_screen_offers_a_case_count_that_fits():
     screen, total = _run_plan_screen({"budget_usd": 0.20, "repeats": 1}, [task], plan, {"group_1": cases})
     assert total > 0.20
     assert "Your budget is $0.20" in screen
-    assert "Type 'f' to use" in screen
+    assert "Type 'y' to run with" in screen
+    assert "Type 'f'" not in screen
     assert "fits your budget" in screen
     assert "Type 'b' to raise the budget" in screen
     assert "Type 'y' to run the test" not in screen
