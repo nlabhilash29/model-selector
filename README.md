@@ -1,64 +1,59 @@
 # model-selector
 
-model-selector is a local tool for choosing which model, if any, should handle each step of an application. You set the targets, the budget, and how models are ranked. The tool tests candidates on your cases and writes a report. It does not change production by itself.
+**Find the right AI model for each step of your app, and know why.**
 
-## What it does
+An AI app often does several jobs: sort a request, look something up, write a reply. Using one large model for all of them can cost more and be slower than needed. model-selector tries different models on each job, using examples with known answers, and tells you which one to use and which to keep as a backup.
 
-You describe the steps, or point the tool at a repository that already calls models. After you approve the plan and the spend, it runs the candidates you chose and writes a primary model and a secondary model for each step. A step that is a fixed rule can stay as **Simple rules (no AI)**.
+It runs on your own computer. It asks before it spends money, and it never changes your live app by itself.
 
-The recommendation is a file and, if you ask, a reviewable pull request. The tool never merges that pull request.
+> **Alpha release.** Tried with OpenRouter, Anthropic and a LiteLLM proxy. Azure OpenAI and Gemini are experimental.
 
-## Three ways to start
+## Which way should I start?
 
-```mermaid
-flowchart TD
-  start[What do you have today?]
-  start -->|A design, and no code yet| plan[Plan]
-  start -->|Code that already calls models| audit[Audit]
-  start -->|A live app and saved evals| watch[Watch]
-  plan --> report[Report: primary and secondary model per step]
-  audit --> report
-  watch --> changed{Did another model win under your ranking?}
-  changed -->|Yes| report
-  changed -->|No| quiet[No change recommended]
-```
-
-| Entry point | Use it when | What you get |
+| You have | Use | You get |
 | --- | --- | --- |
-| **Plan** | You have a design doc, a PDF, or a diagram, and the code is not written yet | Inferred steps, a test plan, and a recommendation for each step |
-| **Audit** | The code already calls models | The call sites, a re-test, and a patch you can review |
-| **Watch** | A choice is already live | A re-run when candidates change, and a report only if another model wins under your ranking |
+| An idea or a design document, no code yet | **Plan** | The steps in your app and a model for each |
+| An app that already calls AI models | **Audit** | A second opinion on the models you use, and the code changes to review |
+| A live app and saved test examples | **Watch** | A check on whether another model now does better |
 
-## Several repos and a reasoned flow
+## What you get
 
-Audit and Plan can take more than one repo. Repeat `--repo`, or list the repos in `model-selector.yaml`. One repo behaves as before.
+A report like this one:
 
-By default, Plan and Audit draft an ordered list of steps before testing. Each step gets a short purpose and the steps it feeds, including links across repos. A live run asks before any code or design text leaves the machine. The approval shows the files, the size, the model, and the host. Secrets and personal data are scrubbed first. You then edit `flow.yaml` and approve it before testing starts. Nothing advances on its own.
+| Step | Use this model | Backup |
+| --- | --- | --- |
+| Sort the request | A small, cheap model | Another small model |
+| Look up the account | No AI needed, a simple rule will do | |
+| Write the reply | A stronger model | |
 
-A live Plan or Audit needs a reasoning model. There is no default model and no default gateway. Set `MODEL_SELECTOR_REASONING_MODEL` and `MODEL_SELECTOR_REASONING_PROVIDER`, or set `reasoning_model` and `reasoning_provider` in `model-selector.yaml`, or set `judge_model` and `provider`. If none of those is set, an interactive run asks once. A non-interactive run stops and writes no plan.
+Each choice comes with its score, cost and speed. If no model is good enough, the report says so instead of guessing.
 
-If you decline the send, or the reasoning model fails or returns nothing usable, the run stops and writes no plan. `--offline` stays local and labels the result as offline test output, not a real plan. Structured YAML task blocks in a design doc stay exactly as written. `--no-reasoned-flow` means the run will use only those YAML steps. If the doc has none, the run stops.
+## How it works
 
-No model call runs without an approval already given in this run. A first interactive run asks one question per screen. It starts with the budget, for example `1` or `$1`. Before any code is sent, it says which model will read the code and waits for `y`. The summary offers three reasoning models from your gateways. The run plan lists each step's candidates, gateway, sample cases, and cost against the budget. One run-plan approval covers synthetic generation and the spend cap. A repeat run with a saved config asks three times, and asks for the flow review again only when the steps changed. A limit is **Must meet** or **Preferred**. Matching `preapprovals` let a CI run ask nothing.
+1. **You say what matters.** Accuracy, speed or cost, and the most you are willing to spend on testing.
+2. **It gets test examples.** Use your own, or let it write some for you.
+3. **It asks before spending.** You see the models it will try and the estimated cost.
+4. **It tests and reports.** You decide what to do with the result.
 
-## Quickstart
+If it writes the examples, **read them before trusting the scores**. An AI can write a wrong "correct answer". The report flags cases where every model disagrees with the expected answer, but it cannot catch every mistake.
 
-You need Python 3.10 or newer. Check with `python3 --version`.
+## Try it in five minutes (free, no account needed)
 
-From a fresh checkout:
+This practice run uses pretend models, so it costs nothing. Its scores are not real; it shows you how the tool works.
+
+You need [Python](https://www.python.org/downloads/) 3.10 or newer. Check with `python3 --version`. Download the project, open a terminal in its folder, and run:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install .
-model-selector --help
 model-selector plan examples/support-ticket-bot/design.md \
   --offline \
   --config examples/support-ticket-bot/model-selector.yaml \
   --out .model-selector/plan
 ```
 
-On Windows, use PowerShell. The `\` line breaks above do not work there, so run the command on one line:
+On Windows, use PowerShell and run this instead:
 
 ```powershell
 python3 -m venv .venv
@@ -67,166 +62,85 @@ python3 -m pip install .
 model-selector plan examples/support-ticket-bot/design.md --offline --config examples/support-ticket-bot/model-selector.yaml --out .model-selector/plan
 ```
 
-The offline run uses a mock provider. It does not need API keys. Open `.model-selector/plan/report.md`.
+Then open `.model-selector/plan/report.html` in your browser.
 
-To audit a repository that already calls models:
+## Run it with real models
+
+**1. Set your key.** For OpenRouter:
 
 ```bash
-model-selector audit path/to/your-repo \
-  --offline \
-  --config path/to/model-selector.yaml \
-  --logs path/to/calls.jsonl \
-  --out .model-selector/audit
+export OPENROUTER_API_KEY=your-key
 ```
 
+In PowerShell, use `$env:OPENROUTER_API_KEY="your-key"`.
 
-For a live run, you choose the gateway and the models. Keys stay in the environment.
+**2. Describe your app** in a file called `design.md`:
 
-## Gateway support for this alpha
+```markdown
+## Tasks
 
-| Status | Gateways |
-| --- | --- |
-| Supported and tested | OpenRouter, Anthropic direct, LiteLLM |
-| Experimental | Azure OpenAI, Gemini (not yet tested with a live account) |
-| Coming next | Amazon Bedrock |
+### classify-ticket
+- id: classify-ticket
+- task_type: pick_one
+- choices: billing, bug, how_to
+- question: Classify the ticket as billing, bug, or how-to
 
-Groq stays in the code. It is not listed as supported until a live check passes. OpenAI direct also stays in the code and is not in the alpha supported list.
+Examples:
+- input: I was charged twice on my invoice
+  expected: billing
+- input: The export button crashes the page
+  expected: bug
+```
 
-A LiteLLM proxy on your own machine needs `MODEL_SELECTOR_ALLOW_LOCALHOST=1` when you name it with `LITELLM_BASE_URL`.
-
-## Known issues for this alpha
-
-- Azure OpenAI and Gemini are Experimental. They are in the code, but they have not been tested with a live account.
-- Amazon Bedrock is not supported in this release.
-- Behind a proxy (`HTTPS_PROXY`), the proxy looks up provider names, so the tool cannot check the address it resolves to. The host allowlist and TLS verification still apply.
-
-## Add your own model gateway
-
-Any OpenAI-compatible gateway can be added in `model-selector.yaml`. The key stays in the environment variable you name. The host is allowed because the config names its base URL. You can also add hosts with `MODEL_SELECTOR_ALLOWED_HOSTS`.
+**3. Save your settings** in a file called `model-selector.yaml`:
 
 ```yaml
-providers:
-  - name: my-gateway
-    type: openai-compatible
-    base_url: https://gateway.example/v1
-    api_key_env: MY_GATEWAY_API_KEY
-models:
-  - id: my-gateway-small
-    model: my-org/my-model
-    provider: my-gateway
-    class: small
-    input_cost_per_mtok: 0.10
-    output_cost_per_mtok: 0.40
+version: 1
+budget_usd: 0.50          # the most this test may spend
+provider: openrouter
+judge_model: anthropic/claude-haiku-4.5
+judge_family: anthropic
+generator_model: openai/gpt-4o-mini
+max_rounds: 2
+targets:
+  default:
+    accuracy: 0.80        # 80% of answers must be right
+    latency_ms: 2000      # preferred answer time
+ranking:
+  priority: accuracy      # or speed, or cost
+  limits:
+    accuracy: hard
+    cost: hard
+    latency: soft
 ```
+
+To use Anthropic instead, set `ANTHROPIC_API_KEY`, `provider: anthropic`, and `judge_model: claude-haiku-4-5`.
+
+**4. Run it.**
 
 ```bash
-export MY_GATEWAY_API_KEY=...
-model-selector plan path/to/design.md --config model-selector.yaml --out .model-selector/plan
+model-selector plan design.md --config model-selector.yaml --out .model-selector/plan
 ```
 
-A localhost gateway is allowed when that base URL is in the same config.
+It shows what it will send and what it will cost, then waits for your yes. For an app that already has code, use `model-selector audit path/to/your-app --config model-selector.yaml --out .model-selector/audit`.
 
-```bash
-model-selector plan path/to/your-design.md --config path/to/model-selector.yaml --out .model-selector/plan
-model-selector audit path/to/your-repo --config path/to/model-selector.yaml --logs path/to/calls.jsonl --out .model-selector/audit
-```
+## Your data
 
-See [docs/getting-started.md](docs/getting-started.md) for the knobs you set.
+Before anything is sent to a model, the tool removes emails, phone numbers and similar details. This can miss things, so do not test with sensitive data you could not afford to share. Reports contain your test examples and the models' answers. Read one before you pass it on.
 
-## Knobs you decide
+## Good to know
 
-The tool does not pick these for you. A non-interactive run stops with an error if a required choice is missing.
+- Cost estimates are rough. Your budget still caps the spend.
+- Azure OpenAI and Gemini have not been tried with real accounts.
+- Behind a company proxy, the tool cannot check where a provider's web address leads. It still only contacts approved providers over a secure connection.
 
-- **Ranking priority.** Accuracy, speed, cost, or a custom order or weights.
-- **Hard or soft limits.** A hard limit rejects a model that misses it. A soft limit still allows the model, and the report flags the miss.
-- **Test budget.** The spend cap for the whole evaluation.
-- **Production cost limit per agent run.** Optional. The recommended combination must fit this limit.
-- **Accuracy and speed targets.** One global pair, or per-step overrides. The tool asks whether every step uses the same targets.
-- **Max rounds.** How many selection rounds you allow.
-- **Judge model and candidate models.** You name them in config. The tool does not ship a default model for a tier.
-- **Calibration.** You approve or change whether each step is code or a model.
+See [open issues](https://github.com/nlabhilash29/model-selector/issues) for what is being worked on.
 
-At the run-plan approval gate, the tool shows these ranking options and records your choice in `approvals.yaml`.
+## Learn more
 
-## Approval gates
-
-Nothing paid runs without approval. The ordered flow is `model-selector flow`.
-
-1. **Calibration.** You approve or change the proposed handling of each step.
-2. **Data access.** Logs are not read until you approve this gate.
-3. **Run plan.** You review the steps, candidates, targets, ranking, and budget.
-4. **Spend cap.** The estimate is checked before any paid call.
-5. **Between-rounds pick.** If a step misses, the loop pauses and you choose the next round.
-6. **PR output.** A pull request can be opened for review. It is never merged by the tool.
-
-## Privacy
-
-Before a case is sent to a model, the tool scrubs emails, phone numbers, and similar identifiers. You can list catalog terms that should stay readable. Reports show scores, model names, and the test inputs and answers, after that scrubbing. `answers.json` holds each model's answers and is readable only by you on macOS and Linux. Scrubbing can miss things, so read a report before you share it, and keep the output folder out of version control.
-
-## How to read the results
-
-The report shows the ranking priority you chose and the targets for each step, then a full table for each scenario type. Steps are numbered. The Step column describes the step in terms of the request being tested, not a generic stage name.
-
-| Step | Models suggested and tested | Primary model | Reason | Secondary model | Reason |
-| --- | --- | --- | --- | --- | --- |
-
-If no model meets a hard limit, the primary column says **No model meets the target yet** and names the closest model.
-
-If Audit finds no call sites, it warns and asks you to declare wrappers or call sites in `model-selector.yaml`. Nested logs with a `steps` list are split by step. Generated files `pipeline.yaml`, `calibration.yaml`, and `approvals.yaml` belong in the target repo's ignore list unless you mean to commit them. Scrubbed log cases are written owner-only to `log-cases.jsonl` in the run output directory. See [docs/getting-started.md](docs/getting-started.md).
-
-## Cost
-
-You set the budget. The tool estimates the run before any paid call and stops if the estimate is over the cap you approved.
-
-The estimate is approximate. It adds a 1.2× margin (`estimate_safety_margin` in the config) and does not include the calls that draft the flow and suggest models. On OpenRouter it uses the listed price of each model.
-
-## Samples
-
-Folders under `examples/` are samples. Their config files contain that sample's settings, not rules of the tool. `examples/support-ticket-bot` is a small three-step app. `examples/acme-service-desk` is a larger fictional service-desk sample. `tests/fixtures/parcel-router` is a warehouse fixture with CSV logs.
-
-## FAQ
-
-**Does the tool prefer accuracy, speed, or cost?** You choose. The report shows the priority you recorded.
-
-**What if a limit is soft?** A model that misses a soft limit can still be recommended, and the reason says which limit it missed.
-
-**What if nothing meets a hard limit?** The report says no model meets the target yet. It does not change your target.
-
-**Can I use my own gateway?** Yes. See [docs/providers.md](docs/providers.md).
-
-**Will it change production by itself?** No.
-
-## Docs
-
-- [docs/getting-started.md](docs/getting-started.md)
-- [docs/providers.md](docs/providers.md)
-- [docs/architecture.md](docs/architecture.md)
-- [docs/security.md](docs/security.md)
-
-## Known limitations
-
-- Offline runs use a mock provider. Those scores validate that the flow, graders, and logs are wired correctly. They do not measure model quality.
-- If a logged expected answer is not determined by the logged input, the offline mock cannot recover that answer. A low score in that case is a mock limitation, not a live-model measurement.
-- The offline mock answers from the input shape only. It does not use practice-agent step ids, field names, or domain words such as contractor or admin access. A lower fixture score after that change is a mock limitation.
-- Audit and loop score the same cases with the same grader. A pick can still differ only when the two runs were given different candidate lists.
-- Plan does not read production logs. Steps with no design examples or approved eval cases are listed as having no cases.
-- A logged input that is truncated or invalid JSON is reported and left unscored. The tool does not invent the missing text.
-- An empty ranking or a missing expected answer is reported and left unscored.
-- Step ids match across hyphen, underscore, and case differences. An explicit `log_mapping.step_map` still wins.
-- `apply --open-pr` commits the review branch locally. If the remote is GitHub and `gh` is installed, it can open a pull request. If `gh` is missing, the branch stays local and the command says to install `gh` or open the pull request yourself. Any other remote is left for you to open on that host. The tool never merges.
-- A repository `plugin.py` runs only after `--allow-plugin`.
-- Live calls need the gateway key in the environment. Offline mode needs no key.
-
-## Tests
-
-```bash
-python3 -m pip install -e ".[dev]"
-pytest
-```
-
-## Contributing and security
-
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- [Reference](docs/reference.md): all settings, approvals, gateways and limitations
+- [Getting started](docs/getting-started.md), [providers](docs/providers.md), [architecture](docs/architecture.md), [security](docs/security.md)
+- [Contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md), [reporting a security problem](SECURITY.md)
 
 ## License
 
