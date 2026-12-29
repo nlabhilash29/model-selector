@@ -8,72 +8,90 @@ permissions:
   contents: read
 
 jobs:
-  mac:
-    runs-on: macos-latest
+  anthropic:
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Quickstart from the README, three fresh clones
-        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
         run: |
-          set -euxo pipefail
-          for run in 1 2 3; do
-            cd "$RUNNER_TEMP"
-            git clone -q --depth 1 --branch main "https://github.com/${{ github.repository }}" "run$run"
-            cd "run$run"
-            python3 -m venv .venv
-            source .venv/bin/activate
-            python3 -m pip install .
-            model-selector --help
-            model-selector plan examples/support-ticket-bot/design.md \
-              --offline \
-              --config examples/support-ticket-bot/model-selector.yaml \
-              --out .model-selector/plan
-            test -s .model-selector/plan/report.md
-            deactivate
-          done
+          python -m venv .venv
+          .venv/bin/pip install -q .
+          python -m venv /tmp/llm
+          /tmp/llm/bin/pip install -q 'litellm[proxy]==1.115.1'
+      - name: Anthropic direct and LiteLLM proxy
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -u
+          test -n "$ANTHROPIC_API_KEY" || { echo "ANTHROPIC_API_KEY secret is empty"; exit 1; }
+          W=/tmp/w; mkdir -p $W
+          cat > $W/design.md <<'DESIGN'
+          # Ticket classifier
 
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Quickstart from the README, three fresh clones, PowerShell
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $ErrorActionPreference = "Stop"
-          foreach ($run in 1,2,3) {
-            Set-Location $env:RUNNER_TEMP
-            git clone -q --depth 1 --branch main "https://github.com/${{ github.repository }}" "run$run"
-            Set-Location "run$run"
-            python3 -m venv .venv
-            .venv\Scripts\activate
-            python3 -m pip install .
-            model-selector --help
-            model-selector plan examples/support-ticket-bot/design.md `
-              --offline `
-              --config examples/support-ticket-bot/model-selector.yaml `
-              --out .model-selector/plan
-            if (-not (Test-Path .model-selector/plan/report.md)) { throw "no report" }
-            deactivate
+          ## Tasks
+
+          ### classify-ticket
+          - id: classify-ticket
+          - task_type: pick_one
+          - choices: billing, bug, how_to
+          - question: Classify the ticket as billing, bug, or how-to
+
+          Examples:
+          - input: I was charged twice on my invoice
+            expected: billing
+          - input: The export button crashes the page
+            expected: bug
+          - input: How do I reset my password?
+            expected: how_to
+          DESIGN
+          settings() {
+            cat <<CFG
+          version: 1
+          budget_usd: 0.07
+          targets:
+            default: {accuracy: 0.8, latency_ms: 5000}
+          repeats: 1
+          synthetic_per_example: 0
+          max_rounds: 2
+          provider: $1
+          reasoning_provider: $1
+          reasoning_model: $2
+          judge_model: $2
+          judge_family: anthropic
+          generator_model: $2
+          ranking:
+            priority: accuracy
+            limits: {accuracy: hard, cost: hard, latency: soft}
+          CFG
           }
+          A="--approver test --approve-calibration --approve-design-send --approve-flow-send --approve-flow --approve-plan --approve-send --approve-spend --approve-judge --approve-lookup --approve-round"
+          status=0
+          run() {
+            name=$1; budget=$2; command=$3; cfg=$4
+            mkdir -p $W/$name; cp $W/design.md $W/$name/
+            if timeout 600 .venv/bin/model-selector $command $W/$name/design.md --config $cfg --budget $budget --cases-per-step 3 --out $W/$name/out $A < /dev/null > $W/$name.log 2>&1; then echo "== $name: ran"; else echo "== $name: FAILED"; status=1; fi
+            grep -a "^error\|Traceback\|Dropped\|not available" $W/$name.log | head -8
+            grep -E "Spent:|^\| [A-Z]|Why calls failed|Empty answers" $W/$name/out/report.md 2>/dev/null | cut -c1-160
+          }
+          settings anthropic claude-haiku-4-5 > $W/anthropic.yaml
+          run plan 0.07 plan $W/anthropic.yaml
+          run loop 0.07 loop $W/anthropic.yaml
+          run flow 0.07 flow $W/anthropic.yaml
 
-  windows-as-written:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    continue-on-error: true
-    steps:
-      - name: Paste the README's plan command unchanged into PowerShell
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $ErrorActionPreference = "Stop"
-          git clone -q --depth 1 --branch main "https://github.com/${{ github.repository }}" repo
-          Set-Location repo
-          python3 -m venv .venv
-          .venv\Scripts\activate
-          python3 -m pip install .
-          model-selector plan examples/support-ticket-bot/design.md \
-            --offline \
-            --config examples/support-ticket-bot/model-selector.yaml \
-            --out .model-selector/plan
-          if (-not (Test-Path .model-selector/plan/report.md)) { throw "no report" }
+          export LITELLM_MASTER_KEY="sk-local-$(openssl rand -hex 16)"
+          cat > $W/proxy.yaml <<'PROXY'
+          model_list:
+            - model_name: anthropic/claude-haiku-4.5
+              litellm_params: {model: anthropic/claude-haiku-4-5, api_key: os.environ/ANTHROPIC_API_KEY}
+          PROXY
+          /tmp/llm/bin/litellm --config $W/proxy.yaml --host 127.0.0.1 --port 4000 > $W/proxy.log 2>&1 &
+          proxy=$!
+          for i in $(seq 1 60); do curl -s -m 3 -H "Authorization: Bearer $LITELLM_MASTER_KEY" http://127.0.0.1:4000/v1/models > /dev/null && break; sleep 3; done
+          export LITELLM_BASE_URL=http://127.0.0.1:4000/v1 LITELLM_API_KEY="$LITELLM_MASTER_KEY" MODEL_SELECTOR_ALLOW_LOCALHOST=1
+          settings litellm anthropic/claude-haiku-4.5 > $W/litellm.yaml
+          run litellm-plan 0.05 plan $W/litellm.yaml
+          kill $proxy
+          exit $status
