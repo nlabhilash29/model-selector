@@ -334,6 +334,7 @@ def audit(
     resume: bool = False,
     reason_flow: bool | None = None,
     design_path: Path | None = None,
+    declared_tasks: list[TaskSpec] | None = None,
 ) -> dict[str, Any]:
     from model_selector.repos import normalize_repos, primary_repo
 
@@ -443,7 +444,9 @@ def audit(
         from model_selector.reasoned_flow import YAML_ONLY
 
         raise RuntimeError(YAML_ONLY)
-    if offline:
+    if declared_tasks:
+        tasks = _declared_with_sites(declared_tasks, _tasks_from_sites(sites))
+    elif offline:
         print(
             "Offline test output. This is not a real plan. The static call-site list was used. No code was sent.",
             file=__import__("sys").stderr,
@@ -634,6 +637,12 @@ def audit(
     set_run_log(out_dir)
     if cfg.get("budget_usd") is not None:
         set_spend_cap(float(cfg["budget_usd"]))
+    if declared_tasks:
+        for task in tasks:
+            have = list(cases_by_task.get(task.id) or [])
+            seen = {str(case.input) for case in have}
+            have += [case for case in cases_from_examples(task) if str(case.input) not in seen]
+            cases_by_task[task.id] = have
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(repo))
     cases_by_task = _ensure_case_counts(tasks, cases_by_task, cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1127,6 +1136,20 @@ def _candidates_from_decisions(previous: dict[str, Any], tasks: list[TaskSpec], 
         if seen:
             found[task.id] = list(seen.values())
     return found
+
+
+def _declared_with_sites(declared: list[TaskSpec], scanned: list[TaskSpec]) -> list[TaskSpec]:
+    """Keep the declared steps and their labels, and attach the matching call sites."""
+    import copy
+
+    from model_selector.runstate import steps_match
+
+    tasks = copy.deepcopy(declared)
+    for task in tasks:
+        for found in scanned:
+            if steps_match(found.id, task.id):
+                task.call_sites = list(task.call_sites or []) + list(found.call_sites or [])
+    return tasks
 
 
 def _estimate_local_records(logs: list[Path] | None) -> str | int:

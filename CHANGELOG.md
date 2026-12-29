@@ -25,6 +25,8 @@
 - `answers.json` is readable only by its owner.
 - A connection the server closes early no longer fails the request.
 - CI runs the tests in parallel.
+- `flow` uses the steps, labels and examples written in the design document.
+- `loop` ignores a drafted `pipeline.yaml` that has no test cases and misses a step written in the design.
 
 ## 0.1.0
 

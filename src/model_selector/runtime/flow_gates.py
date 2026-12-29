@@ -240,7 +240,25 @@ def run_flow(
         from model_selector.config import load_yaml
 
         cfg_for_flow = load_yaml(Path(config_path))
-    if reasoned_flow_enabled(cfg_for_flow, 1, None) and not offline:
+    declared = []
+    if design_path and Path(design_path).is_file():
+        from model_selector.design import parse_design_file
+
+        declared = parse_design_file(Path(design_path))
+    if declared:
+        print(f"Using the {len(declared)} step(s) written in the design document.", file=sys.stderr)
+        if not offline:
+            require(
+                "design-send",
+                {
+                    "model": cfg_for_flow.get("reasoning_model"),
+                    "gateway": cfg_for_flow.get("reasoning_provider"),
+                    "purpose": "candidate suggestion",
+                    "files": [{"file": Path(design_path).name}],
+                },
+            )
+            steps.append("design-send")
+    elif reasoned_flow_enabled(cfg_for_flow, 1, None) and not offline:
         sites = scan_repo(example)
         draft_flow(sites, [example], cfg=cfg_for_flow, offline=False, out_dir=out_dir)
         steps.append("flow-send")
@@ -338,6 +356,7 @@ def run_flow(
         logs=logs,
         budget=cap,
         resume=True,
+        declared_tasks=declared or None,
     )
     decisions = Path(evaluated.get("decisions") or out_dir / "model-decisions.yaml")
     missed = _missed_from_decisions(decisions)
