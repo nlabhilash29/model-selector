@@ -1,0 +1,79 @@
+name: release-check
+
+on:
+  push:
+    branches: [claude/release-check]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Quickstart from the README, three fresh clones
+        shell: bash
+        run: |
+          set -euxo pipefail
+          for run in 1 2 3; do
+            cd "$RUNNER_TEMP"
+            git clone -q --depth 1 --branch main "https://github.com/${{ github.repository }}" "run$run"
+            cd "run$run"
+            python3 -m venv .venv
+            source .venv/bin/activate
+            python3 -m pip install .
+            model-selector --help
+            model-selector plan examples/support-ticket-bot/design.md \
+              --offline \
+              --config examples/support-ticket-bot/model-selector.yaml \
+              --out .model-selector/plan
+            test -s .model-selector/plan/report.md
+            deactivate
+          done
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Quickstart from the README, three fresh clones, PowerShell
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          foreach ($run in 1,2,3) {
+            Set-Location $env:RUNNER_TEMP
+            git clone -q --depth 1 --branch main "https://github.com/${{ github.repository }}" "run$run"
+            Set-Location "run$run"
+            python3 -m venv .venv
+            .venv\Scripts\activate
+            python3 -m pip install .
+            model-selector --help
+            model-selector plan examples/support-ticket-bot/design.md `
+              --offline `
+              --config examples/support-ticket-bot/model-selector.yaml `
+              --out .model-selector/plan
+            if (-not (Test-Path .model-selector/plan/report.md)) { throw "no report" }
+            deactivate
+          }
+
+  windows-as-written:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - name: Paste the README's plan command unchanged into PowerShell
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = "Stop"
+          git clone -q --depth 1 --branch main "https://github.com/${{ github.repository }}" repo
+          Set-Location repo
+          python3 -m venv .venv
+          .venv\Scripts\activate
+          python3 -m pip install .
+          model-selector plan examples/support-ticket-bot/design.md \
+            --offline \
+            --config examples/support-ticket-bot/model-selector.yaml \
+            --out .model-selector/plan
+          if (-not (Test-Path .model-selector/plan/report.md)) { throw "no report" }
