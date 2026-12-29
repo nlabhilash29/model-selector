@@ -2106,7 +2106,7 @@ def _drop_unlisted_models(
     if not built:
         return suggestions, [], []
     kept_rows, messages = filter_listed_candidates(built, offline=False)
-    kept_keys = {(c.model, c.provider) for c in kept_rows}
+    kept_ids = {c.id for c in kept_rows}
     kept: list[dict[str, Any]] = []
     dropped: list[dict[str, str]] = []
     for item in suggestions:
@@ -2116,7 +2116,7 @@ def _drop_unlisted_models(
         if provider in {"code", "mock"} or model in {"code", ""} or model.startswith("mock-"):
             kept.append(item)
             continue
-        if (model, provider) in kept_keys:
+        if (cand.get("id") or f"{model}:{provider}") in kept_ids:
             kept.append(item)
             continue
         reason = next((msg for msg in messages if model in msg), f"{model} is not on the {provider or 'gateway'} model list")

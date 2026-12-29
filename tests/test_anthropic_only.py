@@ -20,3 +20,10 @@ def test_dated_anthropic_ids_count_as_listed():
     cand = Candidate(id="a:small", tier="small", model="anthropic/claude-haiku-4.5", provider="anthropic")
     kept, messages = modelcheck.filter_listed_candidates([cand], offline=False, list_ids=lambda _p: ["claude-haiku-4-5-20251001"])
     assert kept and not messages
+
+
+def test_a_renamed_model_is_not_reported_as_unlisted(monkeypatch):
+    monkeypatch.setattr(modelcheck, "gateway_model_ids", lambda _p: ["claude-haiku-4-5-20251001"])
+    suggestion = {"candidate": {"id": "a:small", "model": "anthropic/claude-haiku-4.5", "provider": "anthropic", "tier": "small"}}
+    kept, dropped, _messages = modes._drop_unlisted_models([suggestion], offline=False)
+    assert kept and not dropped
