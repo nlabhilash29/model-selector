@@ -50,7 +50,7 @@ jobs:
           settings() {
             cat <<CFG
           version: 1
-          budget_usd: 0.07
+          budget_usd: 0.06
           targets:
             default: {accuracy: 0.8, latency_ms: 5000}
           repeats: 1
@@ -77,9 +77,9 @@ jobs:
             grep -E "Spent:|^\| [A-Z]|Why calls failed|Empty answers" $W/$name/out/report.md 2>/dev/null | cut -c1-160
           }
           settings anthropic claude-haiku-4-5 > $W/anthropic.yaml
-          run plan 0.07 plan $W/anthropic.yaml
-          run loop 0.07 loop $W/anthropic.yaml
-          run flow 0.07 flow $W/anthropic.yaml
+          run plan 0.06 plan $W/anthropic.yaml
+          run loop 0.06 loop $W/anthropic.yaml
+          run flow 0.06 flow $W/anthropic.yaml
 
           export LITELLM_MASTER_KEY="sk-local-$(openssl rand -hex 16)"
           cat > $W/proxy.yaml <<'PROXY'
@@ -92,6 +92,6 @@ jobs:
           for i in $(seq 1 60); do curl -s -m 3 -H "Authorization: Bearer $LITELLM_MASTER_KEY" http://127.0.0.1:4000/v1/models > /dev/null && break; sleep 3; done
           export LITELLM_BASE_URL=http://127.0.0.1:4000/v1 LITELLM_API_KEY="$LITELLM_MASTER_KEY" MODEL_SELECTOR_ALLOW_LOCALHOST=1
           settings litellm anthropic/claude-haiku-4.5 > $W/litellm.yaml
-          run litellm-plan 0.05 plan $W/litellm.yaml
+          run litellm-plan 0.04 plan $W/litellm.yaml
           kill $proxy
           exit $status
