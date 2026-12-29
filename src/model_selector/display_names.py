@@ -49,6 +49,26 @@ def display_name_for_model(model: str, provider: str | None = None, *, tier: Any
     return None
 
 
+_GATEWAY_VENDOR_PREFIXES = frozenset(
+    {
+        "openai",
+        "anthropic",
+        "google",
+        "meta",
+        "mistral",
+        "deepseek",
+        "qwen",
+        "cloudflare",
+        "microsoft",
+        "cohere",
+        "nvidia",
+        "amazon",
+        "xai",
+        "perplexity",
+    }
+)
+
+
 def finalize_display_name(name: str) -> str:
     """Plain name for UI: dedupe vendor prefixes, dates, and known token casing."""
     text = str(name or "").strip()
@@ -58,7 +78,10 @@ def finalize_display_name(name: str) -> str:
         vendor, rest = text.split(":", 1)
         v = vendor.strip()
         r = rest.strip()
-        if v and r.lower().startswith(v.lower()):
+        if v and (
+            r.lower().startswith(v.lower())
+            or v.lower() in _GATEWAY_VENDOR_PREFIXES
+        ):
             text = r
     text = re.sub(r"(?<!\d)\b(?:12|25)\d{2}\b(?!\d)", "", text)
     text = re.sub(r"\s{2,}", " ", text).strip()
