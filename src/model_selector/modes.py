@@ -1310,7 +1310,7 @@ def _approve_run_plan(
                 answer = ask(CHOICE_PROMPT, optional=True).strip().lower()
             else:
                 answer = ask_yes_no(CHOICE_PROMPT)
-            if answer in {"y", "yes"}:
+            if answer in {"y", "yes"} or (answer == "f" and over_cap):
                 if over_cap:
                     fit_n, _fit_cost = _cases_that_fit(cfg, tasks, test_plan or {}, cases_by_task or {})
                     if fit_n:
@@ -1368,14 +1368,6 @@ def _approve_run_plan(
                     row = next((item for item in (test_plan or {}).get("tasks") or [] if item.get("task_id") == task.id), {})
                     for dropped in row.get("dropped") or []:
                         print(f"{dropped.get('model')} was skipped.", file=__import__("sys").stderr)
-                _refresh_cases_from_file(cfg, tasks, cases_by_task)
-                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
-                print(screen, file=__import__("sys").stderr)
-                continue
-            if answer == "f":
-                fit_n, _fit_cost = _cases_that_fit(cfg, tasks, test_plan or {}, cases_by_task or {})
-                if fit_n:
-                    _apply_case_count(cfg, tasks, cases_by_task or {}, fit_n)
                 _refresh_cases_from_file(cfg, tasks, cases_by_task)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                 print(screen, file=__import__("sys").stderr)
@@ -1458,8 +1450,7 @@ def _plan_screen_actions(
         fit_n, fit_cost = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
         if fit_n:
             fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
-            actions.append(("y", f"run with {fit_n} test cases per step ({fit_text})"))
-            actions.append(("f", f"use {fit_n} test cases per step, {fit_text}, fits your budget"))
+            actions.append(("y", f"run with {fit_n} test cases per step ({fit_text}), fits your budget"))
     else:
         actions.append(("y", "run the test"))
     actions.extend(

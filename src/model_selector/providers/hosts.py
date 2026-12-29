@@ -24,6 +24,9 @@ class HostPlugin:
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         self.config = config or {}
+        from model_selector.callguard_catalog import register_gateway
+
+        register_gateway(self.config.get("base_url"))
 
     def complete(self, candidate: Candidate, task: TaskSpec, case_input: Any, prompt: str) -> ModelOutput:
         raise NotImplementedError

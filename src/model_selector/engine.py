@@ -439,6 +439,10 @@ def _run_candidate(
     error_limit = max_error_rate(cfg)
     n_errors = 0
     n_empty_answers = 0
+    n_empty_retries = 0
+    empty_retry_failures = 0
+    more_room = False
+    error_details: dict[str, int] = {}
     error_reasons: dict[str, int] = {}
     n_attempts = 0
     cost_sources: dict[str, int] = {}
@@ -451,6 +455,7 @@ def _run_candidate(
         if unavailable:
             n_errors += 1
             error_reasons[unavailable] = error_reasons.get(unavailable, 0) + 1
+            error_details[unavailable] = error_details.get(unavailable, 0) + 1
             outputs.append(
                 {
                     "case_id": case.id,
@@ -473,6 +478,8 @@ def _run_candidate(
             from model_selector.callguard import call_purpose, guard_model_call, is_local_candidate
 
             effective = _candidate_for_call(cand, task)
+            if more_room:
+                effective = _with_more_room(effective)
             with call_purpose("benchmark"):
                 if not offline and not is_local_candidate(effective.model, effective.provider):
                     guard_model_call(effective, purpose="benchmark")
@@ -506,12 +513,54 @@ def _run_candidate(
             n_attempts += 1
             if not output.error and _answer_was_cut_off(output):
                 output.error = "answer was cut off"
-            if not output.error and not str(output.text or "").strip() and output.parsed in (None, "", {}, []):
+            if not output.error and _is_empty_answer(output):
                 output.error = "returned empty answers"
+            # An empty answer usually means the model used its whole output allowance
+            # on reasoning. Ask once more with more room and light reasoning.
+            retryable = (
+                output.error
+                and _error_reason(output.error) == "returned empty answers"
+                and effective.tier != "decision"
+                and not effective.supports_decisions
+                and empty_retry_failures < _MAX_FAILED_EMPTY_RETRIES
+            )
+            if retryable:
+                roomier = _with_more_room(_candidate_for_call(cand, task))
+                estimate = 0.0 if offline else conservative_estimate(roomier, 400, int(roomier.max_tokens or 0))
+                if offline or tracker.spent + estimate <= tracker.cap_usd:
+                    with call_purpose("benchmark"):
+                        if not offline and not is_local_candidate(roomier.model, roomier.provider):
+                            guard_model_call(roomier, purpose="benchmark")
+                        second = provider.complete(roomier, task, safe_input, prompt)
+                    second_charged = billed_cost(
+                        cand,
+                        second.cost_usd,
+                        second.input_tokens,
+                        second.output_tokens,
+                        offline=offline,
+                        cost_reported=bool(second.cost_reported),
+                        reached_provider=bool(second.reached_provider),
+                        error=second.error,
+                    )
+                    if not offline:
+                        tracker.add(second_charged)
+                    cost += second_charged
+                    n_empty_retries += 1
+                    if not second.error and _answer_was_cut_off(second):
+                        second.error = "answer was cut off"
+                    if not second.error and _is_empty_answer(second):
+                        second.error = "returned empty answers"
+                    if second.error:
+                        empty_retry_failures += 1
+                    else:
+                        more_room = True
+                    latencies[-1] = second.latency_ms
+                    output = second
             if output.error:
                 reason = _error_reason(output.error)
                 if reason == "returned empty answers":
                     n_empty_answers += 1
+                    error_details[reason] = error_details.get(reason, 0) + 1
                     outputs.append(
                         {
                             "case_id": case.id,
@@ -528,6 +577,8 @@ def _run_candidate(
                     continue
                 n_errors += 1
                 error_reasons[reason] = error_reasons.get(reason, 0) + 1
+                detail = _error_detail(output.error)
+                error_details[detail] = error_details.get(detail, 0) + 1
                 outputs.append(
                     {
                         "case_id": case.id,
@@ -565,6 +616,7 @@ def _run_candidate(
                 n_errors += 1
                 reason = "answers in an unexpected shape"
                 error_reasons[reason] = error_reasons.get(reason, 0) + 1
+                error_details[reason] = error_details.get(reason, 0) + 1
                 outputs.append(
                     {
                         "case_id": case.id,
@@ -583,6 +635,8 @@ def _run_candidate(
                 n_errors += 1
                 reason = _error_reason(str(case_score.detail.get("error") or "judge failed"))
                 error_reasons[reason] = error_reasons.get(reason, 0) + 1
+                judge_detail = "grading call failed: " + _error_detail(case_score.detail.get("error") or "judge failed")
+                error_details[judge_detail] = error_details.get(judge_detail, 0) + 1
                 outputs.append(
                     {
                         "case_id": case.id,
@@ -631,7 +685,14 @@ def _run_candidate(
                     latency_p95_ms=round(percentile(latencies, 95), 1),
                     n_cases=idx + 1,
                     n_repeats=repeats,
-                    metrics={"running_quality": quality, "n_errors": n_errors, "error_rate": (n_errors / n_attempts) if n_attempts else 0.0},
+                    metrics={
+                        "running_quality": quality,
+                        "n_errors": n_errors,
+                        "n_attempts": n_attempts,
+                        "error_rate": (n_errors / n_attempts) if n_attempts else 0.0,
+                        **({"error_details": dict(sorted(error_details.items()))} if error_details else {}),
+                        **({"empty_answers": n_empty_answers} if n_empty_answers else {}),
+                    },
                     pruned=True,
                     prune_reason=f"quality {quality:.2f} after {idx+1} cases is well below bar {bar:.2f}",
                     synthetic_only=_synthetic_only(cases),
@@ -640,13 +701,14 @@ def _run_candidate(
                     n_errors=n_errors,
                     n_scored=len(scores),
                     error_rate=round((n_errors / n_attempts) if n_attempts else 0.0, 4),
-                    invalid=bool(n_attempts and (n_errors / n_attempts) > error_limit),
+                    invalid=bool(n_attempts and ((n_errors + n_empty_answers) / n_attempts) > error_limit),
                 )
 
     quality = (sum(scores) / len(scores)) if scores else 0.0
     pass_hat_k = _pass_hat_k(per_case_pass)
     error_rate = (n_errors / n_attempts) if n_attempts else 0.0
-    invalid = error_rate > error_limit or (n_attempts > 0 and not scores)
+    unanswered = ((n_errors + n_empty_answers) / n_attempts) if n_attempts else 0.0
+    invalid = unanswered > error_limit or (n_attempts > 0 and not scores)
     metrics: dict[str, Any] = {
         "mean_score": quality,
         "pass_hat_k": pass_hat_k,
@@ -660,6 +722,10 @@ def _run_candidate(
         metrics["error_reasons"] = dict(sorted(error_reasons.items()))
     if n_empty_answers:
         metrics["empty_answers"] = n_empty_answers
+    if n_empty_retries:
+        metrics["empty_retries"] = n_empty_retries
+    if error_details:
+        metrics["error_details"] = dict(sorted(error_details.items()))
     if cost_sources:
         metrics["cost_sources"] = dict(sorted(cost_sources.items()))
     if task.task_type in {"yes_no", "pick_one"} and confidences:
@@ -1054,6 +1120,46 @@ def _candidate_for_call(cand: Candidate, task: TaskSpec) -> Candidate:
     if _model_uses_reasoning_channel(cand.model) and (cand.max_tokens or 0) < 4096:
         return replace(cand, max_tokens=max(cand.max_tokens or 0, 4096))
     return cand
+
+
+_MAX_FAILED_EMPTY_RETRIES = 2
+
+
+def _with_more_room(cand: Candidate) -> Candidate:
+    from dataclasses import replace
+
+    return replace(
+        cand,
+        max_tokens=max(2 * int(cand.max_tokens or 0), 4096),
+        reasoning_effort=cand.reasoning_effort or "low",
+    )
+
+
+def _is_empty_answer(output) -> bool:
+    return not str(output.text or "").strip() and output.parsed in (None, "", {}, [])
+
+
+def _error_detail(error: Any) -> str:
+    """The plain reason plus the HTTP status and rejected settings. No response text."""
+    reason = _error_reason(error)
+    text = str(error or "")
+    lowered = text.lower()
+    missing = re.search(r"missing ([A-Z][A-Z0-9_]+)", text)
+    if missing:
+        return f"missing {missing.group(1)}"
+    status = re.search(r"http (\d{3})", lowered)
+    if not status:
+        return reason
+    code = status.group(1)
+    meaning = {
+        "400": "the request was rejected",
+        "401": "the API key was rejected",
+        "402": "not enough credit",
+        "403": "access was refused",
+    }.get(code, reason)
+    rejected = re.search(r"unsupported ([a-z_,]+)", lowered)
+    extra = f", unsupported {rejected.group(1)}" if rejected else ""
+    return f"{meaning} (HTTP {code}{extra})"
 
 
 def _answer_was_cut_off(output) -> bool:

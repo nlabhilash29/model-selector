@@ -77,7 +77,7 @@ def estimate_run(
     judge_calls: bool = True,
     *,
     judge_model: str | None = None,
-    safety_margin: float = 1.5,
+    safety_margin: float = 1.2,
     candidates_by_task: dict[str, list[Candidate]] | None = None,
     max_cases_per_task: int | None = None,
     offline: bool = False,

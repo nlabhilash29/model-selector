@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- An empty answer is retried once with more output room and light reasoning. Empty answers now count toward the error limit.
+- Reports say why calls failed.
+- The over-budget screen offers one key, 'y', to run with fewer cases.
+- Model names drop release dates.
+- The default estimate safety margin is 1.2 (was 1.5). Set `estimate_safety_margin` to change it.
+- Model-list lookups are limited to known providers and your configured gateways.
+
 ## 0.1.0
 
 - First tagged release of the offline and live model-selection workflow.
