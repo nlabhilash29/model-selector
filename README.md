@@ -56,7 +56,14 @@ model-selector plan examples/support-ticket-bot/design.md \
   --out .model-selector/plan
 ```
 
-On Windows, activate with `.venv\Scripts\activate`.
+On Windows, use PowerShell. The `\` line breaks above do not work there, so run the command on one line:
+
+```powershell
+python3 -m venv .venv
+.venv\Scripts\activate
+python3 -m pip install .
+model-selector plan examples/support-ticket-bot/design.md --offline --config examples/support-ticket-bot/model-selector.yaml --out .model-selector/plan
+```
 
 The offline run uses a mock provider. It does not need API keys. Open `.model-selector/plan/report.md`.
 
@@ -82,6 +89,8 @@ For a live run, you choose the gateway and the models. Keys stay in the environm
 | Coming next | Amazon Bedrock |
 
 Groq stays in the code. It is not listed as supported until a live check passes. OpenAI direct also stays in the code and is not in the alpha supported list.
+
+A LiteLLM proxy on your own machine needs `MODEL_SELECTOR_ALLOW_LOCALHOST=1` when you name it with `LITELLM_BASE_URL`.
 
 ## Known issues for this alpha
 
