@@ -42,7 +42,8 @@ jobs:
 
   macos:
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    # Full pytest on Intel macOS is ~90m; acceptance and replay add more.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
