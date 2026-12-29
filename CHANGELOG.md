@@ -24,7 +24,7 @@
 - A live run with no key for the chosen provider stops, even when another provider's key is set.
 - `answers.json` is readable only by its owner.
 - `flow` uses the steps, labels and examples written in the design document.
-- `loop` ignores a drafted `pipeline.yaml` that has no test cases.
+- `loop` ignores a drafted `pipeline.yaml` that has no test cases and misses a step written in the design.
 
 ## 0.1.0
 

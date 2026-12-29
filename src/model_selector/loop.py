@@ -124,8 +124,9 @@ def run_loop(
 
     from model_selector.runtime.plugin import is_caseless_draft
 
-    # Steps written in the design win over a draft that has no cases of its own.
-    if example_has_runtime(runtime_dir) and not (design_tasks and is_caseless_draft(runtime_dir)):
+    # A caseless draft that misses a step written in the design is not used.
+    declared_ids = [task.id for task in design_tasks]
+    if example_has_runtime(runtime_dir) and not (design_tasks and is_caseless_draft(runtime_dir, declared_ids)):
         from model_selector.runtime.calibration import build_calibration, load_calibration, render_calibration, unapproved_steps
 
         plugin = load_plugin(runtime_dir)

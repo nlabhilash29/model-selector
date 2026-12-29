@@ -88,3 +88,9 @@ def test_loop_ignores_a_draft_with_no_cases(tmp_path: Path):
 def test_a_draft_with_cases_is_still_used(tmp_path: Path):
     (tmp_path / "pipeline.yaml").write_text(DRAFT + "cases:\n- {id: c1, task_id: classify, input: x, expected: y}\n", encoding="utf-8")
     assert not is_caseless_draft(tmp_path)
+
+
+def test_a_draft_covering_the_declared_steps_is_still_used(tmp_path: Path):
+    (tmp_path / "pipeline.yaml").write_text(DRAFT, encoding="utf-8")
+    assert not is_caseless_draft(tmp_path, ["classify"])
+    assert is_caseless_draft(tmp_path, ["classify", "draft-reply"])
