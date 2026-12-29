@@ -428,7 +428,14 @@ def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
         ]
         for row in table.get("steps") or []:
             decision = dict(row.get("decision") or {})
-            if row.get("handling") == "code":
+            measured = (decision.get("pick") or {})
+            tested_model = bool(measured.get("model")) and measured.get("tier") != "code" and not decision.get("code_recommended")
+            if row.get("handling") == "code" and tested_model:
+                decision["why"] = (
+                    f"{decision.get('why') or ''} This step looks like a fixed rule, so it may not need a model."
+                ).strip()
+                decision["task_id"] = row.get("step")
+            elif row.get("handling") == "code":
                 decision = {
                     "task_id": row.get("step"),
                     "pick": {"tier": "code", "model": "code"},

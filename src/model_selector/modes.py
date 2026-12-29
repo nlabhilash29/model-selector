@@ -283,6 +283,7 @@ def plan(
     )
     run["ranking"] = cfg.get("ranking")
     _attach_scenario_tables(run, design_path, out_dir)
+    _save_answers(out_dir, run)
     reports = write_report(out_dir, run, title="Plan report")
     save_run(out_dir, run)
     apply_adapters(read_decisions(decisions_path), out_dir / "adapters")
@@ -408,7 +409,12 @@ def audit(
     from model_selector.runtime.plugin import example_has_runtime
 
     if not example_has_runtime(Path(repo)):
-        _write_draft_pipeline(Path(repo))
+        draft = _write_draft_pipeline(Path(repo))
+        print(
+            f"Wrote a draft step list into your repository: {draft}. "
+            "Add it to .gitignore or delete it if you do not want to keep it.",
+            file=__import__("sys").stderr,
+        )
     from model_selector.scanners.scan import scan_repos
 
     from model_selector.interactive import progress
@@ -794,6 +800,7 @@ def rerun(
     decisions_path = out_dir / "model-decisions.yaml"
     write_decisions(decisions_path, run["decision_objects"], weights=cfg.get("weights"), quality_bar=cfg.get("quality_bar"))
     run["skipped_tasks"] = skipped_tasks
+    _save_answers(out_dir, run)
     reports = write_report(out_dir, run, title="Eval run report")
     save_run(out_dir, run)
     return {"status": "ok", "decisions": str(decisions_path), "report": reports, "skipped_tasks": skipped_tasks}
@@ -851,6 +858,11 @@ def apply(
         diff_text = diff_path.read_text(encoding="utf-8")
         diff_lines = diff_text.count("\n")
         diff_preview = _print_write_diff(diff_text, diff_path)
+    review_file = preview.get("review")
+    if review_file and Path(review_file).exists():
+        _, marker, notes = Path(review_file).read_text(encoding="utf-8").partition("## Before you apply")
+        if marker:
+            print(f"Before you apply:{notes.rstrip()}", file=__import__("sys").stderr)
     require(
         "write",
         {
@@ -3555,7 +3567,12 @@ def _attach_scenario_tables(
         for group in groups
         for step in group.get("steps") or []
     }
-    if decision_ids and scenario_ids and not (decision_ids & scenario_ids):
+    from model_selector.runstate import canonical_step_id
+
+    listed = {canonical_step_id(item) for item in scenario_ids}
+    # The table must cover every tested step. If the step lists differ, it would
+    # contradict the decisions, so the report uses the decisions alone.
+    if scenario_ids and any(canonical_step_id(item) not in listed for item in decision_ids):
         return
     request = _request_from_run_outputs(out_dir, logs_approved=logs_approved)
     if request:

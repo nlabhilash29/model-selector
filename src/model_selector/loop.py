@@ -706,6 +706,9 @@ def _run_round(
         from model_selector.modes import _attach_scenario_tables
 
         _attach_scenario_tables(run_payload, design_for_tables, out_dir)
+    from model_selector.modes import _save_answers
+
+    _save_answers(out_dir, run_payload)
     write_report(out_dir, run_payload, title="Selection loop report")
     save_run(out_dir, run_payload)
     _write_plan(out_dir, plan)

@@ -1005,7 +1005,7 @@ def decide_task(
         "temperature": pick_cand.temperature if pick_cand else None,
         "max_tokens": pick_cand.max_tokens if pick_cand else None,
         "reasoning_effort": pick_cand.reasoning_effort if pick_cand else None,
-        "output_mode": pick_cand.output_mode if pick_cand else None,
+        "output_mode": _output_mode_for(pick_cand, task) if pick_cand else None,
         "prompt_variant": pick_cand.prompt_variant if pick_cand else None,
         "provider_pin": pick_cand.provider_pin if pick_cand else None,
     }
@@ -1118,8 +1118,18 @@ def _candidate_for_call(cand: Candidate, task: TaskSpec) -> Candidate:
     from model_selector.providers.openrouter import _model_uses_reasoning_channel
 
     if _model_uses_reasoning_channel(cand.model) and (cand.max_tokens or 0) < 4096:
-        return replace(cand, max_tokens=max(cand.max_tokens or 0, 4096))
+        cand = replace(cand, max_tokens=max(cand.max_tokens or 0, 4096))
+    if _output_mode_for(cand, task) != cand.output_mode:
+        cand = replace(cand, output_mode="text")
     return cand
+
+
+def _output_mode_for(cand: Candidate, task: TaskSpec) -> str:
+    """Pick-one and yes/no prompts ask for the bare option, which JSON mode contradicts."""
+    if cand.output_mode != "json" or task.task_type not in {"pick_one", "yes_no"}:
+        return cand.output_mode
+    wording = f"{task.prompt or task.question or task.description or task.name}"
+    return "json" if "json" in wording.lower() else "text"
 
 
 _MAX_FAILED_EMPTY_RETRIES = 2
@@ -1157,7 +1167,7 @@ def _error_detail(error: Any) -> str:
         "402": "not enough credit",
         "403": "access was refused",
     }.get(code, reason)
-    rejected = re.search(r"unsupported ([a-z_,]+)", lowered)
+    rejected = re.search(r"unsupported ([a-z_,]+)", lowered) if code in {"400", "422"} else None
     extra = f", unsupported {rejected.group(1)}" if rejected else ""
     return f"{meaning} (HTTP {code}{extra})"
 

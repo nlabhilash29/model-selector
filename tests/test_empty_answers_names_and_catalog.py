@@ -75,6 +75,7 @@ def test_mostly_empty_model_is_not_eligible():
         ("provider returned HTTP 402", "not enough credit (HTTP 402)"),
         ("provider returned HTTP 400 unsupported temperature", "the request was rejected (HTTP 400, unsupported temperature)"),
         ("provider returned HTTP 503", "provider error (HTTP 503)"),
+        ("provider returned HTTP 429 unsupported provider", "rate limited (HTTP 429)"),
         ("missing OPENROUTER_API_KEY", "missing OPENROUTER_API_KEY"),
         ("took longer than 60 seconds", "timed out"),
     ],

@@ -8,6 +8,11 @@
 - Model names drop release dates.
 - The default estimate safety margin is 1.2 (was 1.5). Set `estimate_safety_margin` to change it.
 - Model-list lookups are limited to known providers and your configured gateways.
+- Pick-one and yes/no steps no longer use JSON mode unless the prompt asks for JSON.
+- `apply` points a bare `OpenAI()` client at OpenRouter when every call in the file moves there, and warns otherwise.
+- The summary table shows the tested pick for a step that also looks like a fixed rule.
+- `plan`, `run` and `loop` write `answers.json`.
+- `audit` says when it writes a draft `pipeline.yaml` into the repository.
 
 ## 0.1.0
 
