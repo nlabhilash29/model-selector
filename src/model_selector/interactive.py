@@ -40,6 +40,89 @@ def _windows_console(stream) -> bool:
         return False
 
 
+def progress(message: str) -> None:
+    """Say what the tool is doing. No silent waits."""
+    with progress_work(message):
+        return
+
+
+def progress_work(message: str):
+    """Keep a spinner alive with elapsed seconds until the block finishes."""
+    from contextlib import contextmanager
+    import threading
+    import time
+
+    from model_selector.screens import console_supports_unicode
+
+    @contextmanager
+    def _ctx():
+        stream = sys.stdout
+        tty = False
+        try:
+            tty = bool(stream is not None and stream.isatty())
+        except Exception:
+            tty = False
+        if not tty:
+            print(message, flush=True)
+            yield
+            return
+        frames = "|/-\\" if not console_supports_unicode() else "◐◓◑◒"
+        stop = threading.Event()
+        started = time.monotonic()
+        idx = 0
+
+        def spin() -> None:
+            nonlocal idx
+            while not stop.wait(0.2):
+                elapsed = int(time.monotonic() - started)
+                frame = frames[idx % len(frames)]
+                idx += 1
+                try:
+                    stream.write(f"\r{frame} {message} ({elapsed}s)")
+                    stream.flush()
+                except Exception:
+                    break
+
+        worker = threading.Thread(target=spin, daemon=True)
+        worker.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            worker.join(timeout=1.0)
+            elapsed = int(time.monotonic() - started)
+            try:
+                stream.write(f"\r{message} ({elapsed}s)" + " " * 12 + "\n")
+                stream.flush()
+            except UnicodeEncodeError:
+                print(f"{message} ({elapsed}s)", flush=True)
+
+    return _ctx()
+
+
+def ask_secret(prompt: str) -> str:
+    """Read a key without showing it. The value stays in memory."""
+    import getpass
+
+    try:
+        if sys.stdin is not None and sys.stdin.isatty():
+            return getpass.getpass(prompt)
+        return ask(prompt)
+    except EOFError:
+        raise NoInteractiveInput(
+            "A key is required. No interactive input is available. Set the key in the environment."
+        ) from None
+
+
+def ask_yes_no(prompt: str) -> str:
+    """Ask until the person types y or n. A bare Enter asks again."""
+    while True:
+        answer = ask(prompt, optional=True).strip().lower()
+        if answer in {"y", "yes", "n", "no", "f", "e", "v", "o", "c", "b", "d", "r", "a", "s", "w"}:
+            return answer
+        print("Please type y or n.", flush=True)
+
+
 def ask(prompt: str, *, optional: bool = False) -> str:
     """Read one line. Optional prompts treat end-of-input as an empty answer."""
     try:

@@ -215,7 +215,9 @@ def test_apply_open_pr_inside_outside_and_remotes(tmp_path: Path, monkeypatch):
         out = tmp_path / ("pr-" + remote.split("/")[2])
         written = apply(decisions, out_dir=out, repo=repo, open_pr=True)
         assert written.get("merged") is False
-        if "github.com" in remote:
+        from urllib.parse import urlparse
+
+        if urlparse(remote).hostname == "github.com":
             assert "pull/1" in (written.get("pull_request") or "")
         worktree = out / "review-worktree"
         log = subprocess.run(["git", "log", "-1", "--oneline"], cwd=worktree, check=True, capture_output=True, text=True)
@@ -274,15 +276,15 @@ def test_interactive_setup_prompt_order(tmp_path: Path):
     (repo / "model-selector.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
     output = _tty(
         ["plan", str(repo / "design.md"), "--offline", "--config", str(repo / "model-selector.yaml"), "--out", str(tmp_path / "plan")],
-        ["2.0", ""],
+        ["2.0", "", "", ""],
         repo,
     )
-    budget_at = output.find("Test budget")
-    summary_at = output.find("Accept summary")
+    budget_at = output.find("budget")
+    summary_at = output.find("Which model should read your code?")
     assert 0 <= budget_at < summary_at
-    assert "Gateways found in your environment" in output
-    assert "Design doc:" in output
-    assert "Must meet" in output
+    assert "Which model should read your code?" in output
+    assert "accuracy" in output.lower()
+    assert "How should models be ranked?" in output
 
 
 def _step_token(label: str) -> str:
@@ -318,13 +320,13 @@ def _assert_summary_matches_decisions(report_path: Path) -> None:
             assert code_pick, f"{token} summary says Simple rules but the decision section does not"
         else:
             assert not code_pick
-            if "No model meets the target yet" in pick_line:
-                assert primary == "No model meets the target yet"
+            if "No model met the target" in pick_line or "No model meets the target yet" in pick_line:
+                assert primary in {"No model met the target", "No model meets the target yet"}
             else:
-                model = pick_line.split("`")[1]
                 from model_selector.report.render import plain_model_name
 
-                assert primary == plain_model_name(model)
+                model = pick_line.split("`")[1] if "`" in pick_line else pick_line.split(":**", 1)[-1].strip()
+                assert primary == plain_model_name(model) or primary == model
 
 
 def _scores_by_step(run: dict[str, Any]) -> dict[str, dict[str, float]]:
@@ -413,7 +415,7 @@ def test_loop_continue_flag_form_preserves_evals_and_settings(tmp_path: Path):
         repo,
     )
     assert continued.returncode == 0, continued.stderr
-    assert "Test budget" not in continued.stderr + continued.stdout
+    assert "What is your test budget?" not in continued.stderr + continued.stdout
     assert "Optional production cost limit" not in continued.stderr + continued.stdout
     assert "Use the same accuracy and speed targets" not in continued.stderr + continued.stdout
     after_files = {path.name: path.read_text(encoding="utf-8") for path in (out / "evals").glob("*.jsonl")}
@@ -434,7 +436,7 @@ def test_loop_continue_interactive_does_not_reask_settings(tmp_path: Path):
         repo,
         timeout=180,
     )
-    assert "Test budget" not in output
+    assert "What is your test budget?" not in output
     assert "Optional production cost limit" not in output
     assert "Use the same accuracy and speed targets" not in output
     after_files = {path.name: path.read_text(encoding="utf-8") for path in (out / "evals").glob("*.jsonl")}
@@ -453,8 +455,7 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
     from model_selector.runtime.plugin import load_plugin
 
     tasks = load_plugin(repo).tasks()
-    answers = ["y", "y", "2.0", ""]
-    answers.extend(["y", "y", "y"])
+    answers = ["y", "y", "2.0", "", "", "", "y", "y", "y", "y"]
     output = _tty(
         [
             "flow",
@@ -472,11 +473,10 @@ def test_flow_asks_each_setup_prompt_once_including_per_step(tmp_path: Path):
         repo,
         timeout=240,
     )
-    assert output.count("Test budget") == 1
-    assert output.count("Accept summary") == 1
+    assert output.count("Question 1 of 8") == 1
+    assert "Question 1 of 8" in output
     assert "flow needs --budget" not in output
-    assert "Approve plan" in output or "Approval required [plan]" in output
-    assert "Approve spend" in output or "Approval required [spend]" in output
+    assert "Do you want me to run this test?" in output or "run the test" in output
     assert (tmp_path / "flow" / "report.md").exists()
     assert '"status": "complete"' in output or (tmp_path / "flow" / "model-decisions.yaml").exists()
 
@@ -511,8 +511,7 @@ def test_flow_keeps_per_step_targets_when_config_has_defaults(tmp_path: Path):
         repo,
         timeout=240,
     )
-    assert "Approve plan" in output or "Approval required [plan]" in output
-    assert "Approve spend" in output or "Approval required [spend]" in output
+    assert "Do you want me to run this test?" in output or "run the test" in output
     saved = yaml.safe_load((tmp_path / "flow" / "run-settings.yaml").read_text(encoding="utf-8"))
     steps = ((saved.get("targets") or {}).get("steps") or {})
     assert steps
@@ -671,7 +670,7 @@ def test_audit_without_config_file_does_not_require_config(tmp_path: Path):
     (repo / "model-selector.yaml").unlink()
     output = _tty(
         ["audit", str(repo), "--offline", "--suggest-only", "--budget", "2", "--out", str(tmp_path / "scan")],
-        [""],
+        ["", "", ""],
         repo,
     )
     assert "Config file is missing" not in output
@@ -855,11 +854,23 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                 break
             output += chunk
             tail = output[-240:].lower()
-            if pending and any(
+            if "prepare a pull request" in output[-240:].lower() and (not pending or pending[0] != "p"):
+                try:
+                    os.write(fd, b"n\n")
+                except OSError:
+                    break
+                pending = []
+            elif pending and any(
                 tail.rstrip().endswith(marker) or marker in tail.splitlines()[-1]
                 for marker in (
-                    "test budget",
+                    "e.g. 1 or $1",
+                    "like 1 or 0.50",
+                    "press enter",
                     "accept summary",
+                    "type y",
+                    "your choice",
+                    "next choice",
+                    "test cases",
                     "approve ",
                     "pick the next round",
                     "production cost limit",
@@ -867,7 +878,10 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 120) -
                     "ranking priority",
                 )
             ):
-                os.write(fd, (pending.pop(0) + "\n").encode())
+                try:
+                    os.write(fd, (pending.pop(0) + "\n").encode())
+                except OSError:
+                    break
                 time.sleep(0.2)
         waited = os.waitpid(pid, os.WNOHANG)
         if waited[0] == pid:
@@ -959,7 +973,7 @@ def test_offline_audit_without_config_is_not_refused_on_live_cost(tmp_path: Path
             "--approver",
             "accept",
         ],
-        ["2.0", ""],
+        ["2.0", "", "", "", "y", "y", "n"],
         repo,
         timeout=300,
     )

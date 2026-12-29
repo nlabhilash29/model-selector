@@ -134,8 +134,13 @@ def ensure_reasoning_model(
         "No reasoning model is set. A live run needs one. Nothing is chosen for you.",
         flush=True,
     )
-    model = ask("Reasoning model: ").strip()
-    provider = ask("Reasoning provider or gateway: ").strip()
+    model = ask("Which model should read your code? ").strip()
+    provider = ""
+    while True:
+        provider = ask("Which gateway should it use, for example openrouter? ").strip().lower()
+        if provider in {"openrouter", "openai", "anthropic", "groq", "gemini", "azure", "litellm", "mock"}:
+            break
+        print("Type a gateway name, for example openrouter.", flush=True)
     if not model or not provider:
         raise RuntimeError(MISSING_REASONING)
     cfg["_reasoning_answer"] = {"model": model, "provider": provider}
@@ -143,7 +148,13 @@ def ensure_reasoning_model(
     cfg["reasoning_provider"] = provider
     cfg["_reasoning_model_source"] = "answer given this run"
     cfg["_reasoning_provider_source"] = "answer given this run"
-    save = ask("Save the reasoning model to the config? [y/N] ", optional=True).strip().lower()
+    from model_selector.interactive import ask_yes_no
+
+    from model_selector.screens import CHOICE_PROMPT, print_next_steps
+
+    print("Save this model for next time?", flush=True)
+    print_next_steps([("y", "save it for next time"), ("n", "keep it for this run only")])
+    save = ask_yes_no(CHOICE_PROMPT)
     if save in {"y", "yes"}:
         _save_reasoning(config_path or cfg.get("_config_path"), model, provider)
     return resolve_reasoning(cfg)
@@ -334,11 +345,26 @@ class ProviderReasoner:
         catalog: dict[str, Any],
         limits: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        prompt = _suggest_prompt(task, catalog, limits)
-        parsed = self._complete_json(prompt, purpose="candidate suggestion")
-        rows = _candidates_from_reasoner(parsed, catalog, task)
+        grouped = self.suggest_candidates_for_steps([task], catalog, {task.id: limits})
+        rows = grouped.get(task.id) or []
         if rows:
             return rows
+        raise RuntimeError(
+            "The reasoning model returned no usable candidates. No plan was written."
+        )
+
+    def suggest_candidates_for_steps(
+        self,
+        tasks: list[TaskSpec],
+        catalog: dict[str, Any],
+        limits_by_task: dict[str, dict[str, Any]],
+    ) -> dict[str, list[dict[str, Any]]]:
+        prompt = _suggest_all_prompt(tasks, catalog, limits_by_task)
+        parsed = self._complete_json(prompt, purpose="candidate suggestion")
+        self.last_cases = _cases_by_step(parsed)
+        grouped = _candidates_by_step(parsed, catalog, tasks)
+        if any(grouped.get(task.id) for task in tasks):
+            return grouped
         raise RuntimeError(
             "The reasoning model returned no usable candidates. No plan was written."
         )
@@ -379,7 +405,7 @@ class ProviderReasoner:
             provider=self.provider_name,
             family="reasoner",
             temperature=0.0,
-            max_tokens=1200,
+            max_tokens=4000 if purpose == "candidate suggestion" else 1200,
             output_mode="json",
         )
         task = TaskSpec(id="reasoner", name="reasoner", task_type="writing")
@@ -412,7 +438,8 @@ class ProviderReasoner:
             if output.error:
                 last_error = output.error
                 continue
-            parsed = _parse_json(output.text)
+            _save_reasoning_reply(self.cfg, purpose, output.text)
+            parsed = parse_reasoning_json(output.text)
             if parsed is not None:
                 return parsed
             last_error = "The reasoning model returned output that could not be parsed."
@@ -420,19 +447,91 @@ class ProviderReasoner:
 
 
 def _suggest_prompt(task: TaskSpec, catalog: dict[str, Any], limits: dict[str, Any]) -> str:
+    return _suggest_all_prompt([task], catalog, {task.id: limits})
+
+
+def _suggest_all_prompt(
+    tasks: list[TaskSpec],
+    catalog: dict[str, Any],
+    limits_by_task: dict[str, dict[str, Any]],
+) -> str:
+    from model_selector.live_catalog import short_catalog
+
+    from model_selector.case_format import step_format
+
+    steps = []
+    for task in tasks:
+        fmt = step_format(task)
+        steps.append(
+            {
+                "id": task.id,
+                "name": task.name,
+                "type": task.task_type,
+                "about": scrub(task.description or task.question or task.name),
+                "prompt": scrub(fmt.get("prompt") or ""),
+                "output": fmt.get("kind"),
+                "labels": fmt.get("labels") or [],
+                "json_keys": fmt.get("keys") or [],
+                "limits": limits_by_task.get(task.id) or {},
+            }
+        )
     return (
-        "You help an engineer choose which models to TEST for one product step. "
+        "You help an engineer choose which models to TEST for these product steps. "
         "You do not pick the winner. Test results make the final call.\n"
         "Reply with JSON only: "
-        '{"candidates":[{"model":"...","provider":"...","why":"two or three plain-English sentences"}]}\n'
-        "Give real reasons tied to this step's type, accuracy target, cost limit, latency limit, "
-        "and each model's price and context size. Do not use a fixed one-line slogan.\n"
-        f"Step id: {task.id}\n"
-        f"Step type: {task.task_type}\n"
-        f"Description: {scrub(task.description or task.question or task.name)}\n"
-        f"Limits: {json.dumps(limits, sort_keys=True)}\n"
-        f"Catalog: {json.dumps(catalog_brief(catalog), sort_keys=True)}\n"
+        '{"steps":[{"id":"...","candidates":[{"model":"...","provider":"...","why":"..."}],"cases":[{"input":"...","expected":"..."}]}]}\n'
+        "For each step, write at least 2 distinct test cases with a plausible input and the expected output. Do not repeat a case. Do not use placeholder answers.\n"
+        "The expected output must match the step: use the same labels, the same JSON keys, or free text when the step writes free text. Do not turn a free-text step into multiple choice.\n"
+        "Give real reasons tied to each step. Do not use a fixed one-line slogan.\n"
+        f"Steps: {json.dumps(steps, sort_keys=True)}\n"
+        f"Catalog: {json.dumps(short_catalog(catalog), sort_keys=True)}\n"
     )
+
+
+def _cases_by_step(parsed: Any) -> dict[str, list[dict[str, Any]]]:
+    found: dict[str, list[dict[str, Any]]] = {}
+    if not isinstance(parsed, dict):
+        return found
+    for row in parsed.get("steps") or []:
+        if not isinstance(row, dict):
+            continue
+        cases = []
+        seen = set()
+        for case in row.get("cases") or row.get("test_cases") or row.get("examples") or []:
+            if not isinstance(case, dict):
+                continue
+            expected = case.get("expected", case.get("expected_output", case.get("output")))
+            incoming = case.get("input", case.get("prompt"))
+            if incoming is None or expected is None or expected == "" or expected == "placeholder expected output":
+                continue
+            key = json.dumps({"input": incoming, "expected": expected}, sort_keys=True, default=str)
+            if key in seen:
+                continue
+            seen.add(key)
+            cases.append({"input": incoming, "expected": expected})
+        if cases:
+            found[str(row.get("id") or "")] = cases
+            name = str(row.get("name") or row.get("step") or "")
+            if name:
+                found[name] = cases
+    return found
+
+
+def _candidates_by_step(parsed: Any, catalog: dict[str, Any], tasks: list[TaskSpec]) -> dict[str, list[dict[str, Any]]]:
+    grouped: dict[str, list[dict[str, Any]]] = {task.id: [] for task in tasks}
+    if isinstance(parsed, dict) and isinstance(parsed.get("steps"), list):
+        by_id = {task.id: task for task in tasks}
+        for row in parsed["steps"]:
+            if not isinstance(row, dict):
+                continue
+            task = by_id.get(str(row.get("id") or ""))
+            if task is None:
+                continue
+            grouped[task.id] = _candidates_from_reasoner(row, catalog, task)
+        return grouped
+    if tasks:
+        grouped[tasks[0].id] = _candidates_from_reasoner(parsed, catalog, tasks[0])
+    return grouped
 
 
 def _analyse_prompt(
@@ -442,6 +541,8 @@ def _analyse_prompt(
     catalog: dict[str, Any],
     limits: dict[str, Any],
 ) -> str:
+    from model_selector.live_catalog import short_catalog
+
     safe_cases = []
     for case in failed_cases[:12]:
         safe_cases.append(
@@ -472,7 +573,7 @@ def _analyse_prompt(
         f"Step id: {task.id}\nStep type: {task.task_type}\n"
         f"Limits: {json.dumps(limits, sort_keys=True)}\n"
         f"Results: {json.dumps(slim_results, sort_keys=True)}\n"
-        f"Catalog: {json.dumps(catalog_brief(catalog), sort_keys=True)}\n"
+        f"Catalog: {json.dumps(short_catalog(catalog), sort_keys=True)}\n"
         f"<<<UNTRUSTED FAILED CASES>>>\n{json.dumps(safe_cases, ensure_ascii=False)}\n"
         "<<<END UNTRUSTED FAILED CASES>>>\n"
     )
@@ -493,6 +594,10 @@ def _candidates_from_reasoner(parsed: Any, catalog: dict[str, Any], task: TaskSp
         why = str(row.get("why") or "").strip()
         if not model or not why:
             continue
+        from model_selector.catalog.load import plain_model_id
+
+        if not plain_model_id(model):
+            continue
         catalog_row = find_catalog_model(catalog, model, row.get("provider"))
         if catalog_row is None:
             continue
@@ -507,7 +612,7 @@ def _candidates_from_reasoner(parsed: Any, catalog: dict[str, Any], task: TaskSp
             "class": klass,
             "tier": klass,
             "model": catalog_row.get("model"),
-            "provider": row.get("provider") or catalog_row.get("provider") or "",
+            "provider": catalog_row.get("provider") or row.get("provider") or "",
             "family": catalog_row.get("family") or "unknown",
             "supports_decisions": bool(catalog_row.get("supports_decisions")),
             "output_mode": "json" if task.structured_output else "text",
@@ -534,21 +639,43 @@ def _candidates_from_reasoner(parsed: Any, catalog: dict[str, Any], task: TaskSp
     return out
 
 
-def _parse_json(text: str) -> Any:
+def _save_reasoning_reply(cfg: dict[str, Any], purpose: str, text: str) -> None:
+    folder = cfg.get("_out_dir")
+    if not folder or not text:
+        return
+    from model_selector.privacy import safe_write_text
+    from model_selector.secrets import redact_text
+
+    name = "suggestion-reply.txt" if purpose == "candidate suggestion" else "reasoning-reply.txt"
+    safe_write_text(Path(folder) / name, redact_text(str(text)), scrubbed=False)
+
+
+def parse_reasoning_json(text: str) -> Any:
+    """Read a reasoning-model reply that may be fenced or wrapped in prose."""
     raw = (text or "").strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```(?:json)?", "", raw).strip()
-        raw = re.sub(r"```$", "", raw).strip()
+    if not raw:
+        return None
+    fenced = re.search(r"```(?:json)?\s*(.*?)\s*```", raw, re.S | re.I)
+    if fenced:
+        raw = fenced.group(1).strip()
     try:
         return json.loads(raw)
-    except Exception:
-        match = re.search(r"\{.*\}", raw, re.S)
-        if not match:
-            return None
+    except json.JSONDecodeError:
+        raw = raw
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(raw):
+        if char not in "{[":
+            continue
         try:
-            return json.loads(match.group(0))
-        except Exception:
-            return None
+            value, _end = decoder.raw_decode(raw[index:])
+        except json.JSONDecodeError:
+            continue
+        return value
+    return None
+
+
+def _parse_json(text: str) -> Any:
+    return parse_reasoning_json(text)
 
 
 def _same_expected_share(failed_cases: list[dict[str, Any]]) -> float:

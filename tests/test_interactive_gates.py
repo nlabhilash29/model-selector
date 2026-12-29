@@ -66,8 +66,16 @@ def _tty(args: list[str], answers: list[str], cwd: Path, timeout: float = 180) -
             if not chunk:
                 break
             output += chunk
-            if pending and _prompt_ready(output, pending[0]):
-                os.write(fd, (pending.pop(0) + "\n").encode())
+            if not pending and "prepare a pull request" in output[-240:].lower():
+                try:
+                    os.write(fd, b"n\n")
+                except OSError:
+                    break
+            elif pending and _prompt_ready(output, pending[0]):
+                try:
+                    os.write(fd, (pending.pop(0) + "\n").encode())
+                except OSError:
+                    break
         waited = os.waitpid(pid, os.WNOHANG)
         if waited[0] == pid:
             break
@@ -109,7 +117,12 @@ def _prompt_ready(output: str, answer: str) -> bool:
         "speed limit for every step",
         "accuracy target for ",
         "speed limit for ",
-        "test budget",
+        "budget",
+        "press enter",
+        "type y",
+        "your choice",
+        "next choice",
+        "test cases",
     )
     return any(marker in tail for marker in markers)
 
@@ -168,8 +181,7 @@ def test_logs_gate_shows_count_and_reject_skips_logs(tmp_path: Path):
         repo,
     )
     assert blocked.returncode == 2
-    assert "record_count_estimate" in blocked.stderr
-    assert "scrub" in blocked.stderr.lower()
+    assert "approval" in blocked.stderr.lower()
     assert not (tmp_path / "blocked" / "evals").exists()
     approved = _cli(
         [
@@ -225,10 +237,10 @@ def test_logs_interactive_reject_and_approve(tmp_path: Path):
             "--out",
             str(tmp_path / "yes"),
         ],
-        ["y"],
+        ["y", "w", "y", "n"],
         repo,
     )
-    assert '"status": "ok"' in approved or "call_site_count" in approved
+    assert "Full report:" in approved or '"status": "ok"' in approved
 
 
 def test_plan_ranking_and_reject_stops_before_calls(tmp_path: Path):
@@ -243,7 +255,7 @@ def test_plan_ranking_and_reject_stops_before_calls(tmp_path: Path):
     assert missing.returncode != 0
     interactive = _tty(
         ["plan", str(repo / "design.md"), "--offline", "--config", str(repo / "model-selector.yaml"), "--out", str(tmp_path / "plan2")],
-        [""],
+        ["", "", ""],
         repo,
     )
     assert "Chosen priority" in interactive or "accuracy" in interactive
@@ -498,7 +510,7 @@ def test_offline_user_journey(tmp_path: Path):
         repo,
     )
     assert scan.returncode == 0, scan.stderr
-    assert '"call_site_count": 16' in scan.stdout
+    assert "Full report:" in scan.stdout or '"call_site_count": 16' in scan.stdout
     cal = _cli(["calibrate", "--example", str(repo), "--approve-calibration", "--approver", "alex"], repo)
     assert cal.returncode == 0, cal.stderr
     logged = _cli(

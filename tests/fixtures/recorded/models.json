@@ -1,0 +1,1984 @@
+{
+  "data": [
+    {
+      "id": "openai/gpt-4o-mini",
+      "name": "OpenAI: GPT-4o mini",
+      "context_length": 128000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.00000015",
+        "completion": "0.0000006"
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.6",
+      "name": "Anthropic: Claude Sonnet 5.6",
+      "context_length": 200000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "openai/gpt-5.6-luna-pro",
+      "name": "OpenAI: GPT-5.6 Luna Pro",
+      "context_length": 400000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "openai/gpt-5.6",
+      "name": "OpenAI: GPT-5.6",
+      "context_length": 400000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "mistralai/ministral-8b-2512:batch",
+      "name": "Mistral: Ministral 8B batch",
+      "context_length": 128000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.00000005",
+        "completion": "0.0000001"
+      }
+    },
+    {
+      "id": "openai/gpt-oss-120b:batch",
+      "name": "OpenAI: GPT OSS 120B batch",
+      "context_length": 128000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.00000004",
+        "completion": "0.00000008"
+      }
+    },
+    {
+      "id": "google/lyria-4",
+      "name": "Google: Lyria 4",
+      "context_length": 32000,
+      "architecture": {
+        "modality": "text->audio",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "audio"
+        ]
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-1",
+      "name": "anthropic replay chat 1",
+      "context_length": 17000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "google/replay-chat-2",
+      "name": "google replay chat 2",
+      "context_length": 18000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-3",
+      "name": "meta-llama replay chat 3",
+      "context_length": 19000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-4",
+      "name": "mistralai replay chat 4",
+      "context_length": 20000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-5",
+      "name": "qwen replay chat 5",
+      "context_length": 21000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-6",
+      "name": "deepseek replay chat 6",
+      "context_length": 22000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-7",
+      "name": "x-ai replay chat 7",
+      "context_length": 23000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "openai/replay-chat-8",
+      "name": "openai replay chat 8",
+      "context_length": 24000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-9",
+      "name": "anthropic replay chat 9",
+      "context_length": 25000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "google/replay-chat-10",
+      "name": "google replay chat 10",
+      "context_length": 26000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-11",
+      "name": "meta-llama replay chat 11",
+      "context_length": 27000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-12",
+      "name": "mistralai replay chat 12",
+      "context_length": 28000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-13",
+      "name": "qwen replay chat 13",
+      "context_length": 29000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-14",
+      "name": "deepseek replay chat 14",
+      "context_length": 30000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-15",
+      "name": "x-ai replay chat 15",
+      "context_length": 31000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "openai/replay-chat-16",
+      "name": "openai replay chat 16",
+      "context_length": 32000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-17",
+      "name": "anthropic replay chat 17",
+      "context_length": 33000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "google/replay-chat-18",
+      "name": "google replay chat 18",
+      "context_length": 34000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-19",
+      "name": "meta-llama replay chat 19",
+      "context_length": 35000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-20",
+      "name": "mistralai replay chat 20",
+      "context_length": 36000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-21",
+      "name": "qwen replay chat 21",
+      "context_length": 37000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-22",
+      "name": "deepseek replay chat 22",
+      "context_length": 38000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-23",
+      "name": "x-ai replay chat 23",
+      "context_length": 39000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "openai/replay-chat-24",
+      "name": "openai replay chat 24",
+      "context_length": 40000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-25",
+      "name": "anthropic replay chat 25",
+      "context_length": 41000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "google/replay-chat-26",
+      "name": "google replay chat 26",
+      "context_length": 42000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-27",
+      "name": "meta-llama replay chat 27",
+      "context_length": 43000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-28",
+      "name": "mistralai replay chat 28",
+      "context_length": 44000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-29",
+      "name": "qwen replay chat 29",
+      "context_length": 45000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-30",
+      "name": "deepseek replay chat 30",
+      "context_length": 46000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-31",
+      "name": "x-ai replay chat 31",
+      "context_length": 47000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "openai/replay-chat-32",
+      "name": "openai replay chat 32",
+      "context_length": 48000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-33",
+      "name": "anthropic replay chat 33",
+      "context_length": 49000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "google/replay-chat-34",
+      "name": "google replay chat 34",
+      "context_length": 50000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-35",
+      "name": "meta-llama replay chat 35",
+      "context_length": 51000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-36",
+      "name": "mistralai replay chat 36",
+      "context_length": 52000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-37",
+      "name": "qwen replay chat 37",
+      "context_length": 53000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-38",
+      "name": "deepseek replay chat 38",
+      "context_length": 54000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-39",
+      "name": "x-ai replay chat 39",
+      "context_length": 55000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "openai/replay-chat-40",
+      "name": "openai replay chat 40",
+      "context_length": 56000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-41",
+      "name": "anthropic replay chat 41",
+      "context_length": 57000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "google/replay-chat-42",
+      "name": "google replay chat 42",
+      "context_length": 58000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-43",
+      "name": "meta-llama replay chat 43",
+      "context_length": 59000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-44",
+      "name": "mistralai replay chat 44",
+      "context_length": 60000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-45",
+      "name": "qwen replay chat 45",
+      "context_length": 61000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-46",
+      "name": "deepseek replay chat 46",
+      "context_length": 62000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-47",
+      "name": "x-ai replay chat 47",
+      "context_length": 63000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "openai/replay-chat-48",
+      "name": "openai replay chat 48",
+      "context_length": 64000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-49",
+      "name": "anthropic replay chat 49",
+      "context_length": 65000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "google/replay-chat-50",
+      "name": "google replay chat 50",
+      "context_length": 66000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-51",
+      "name": "meta-llama replay chat 51",
+      "context_length": 67000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-52",
+      "name": "mistralai replay chat 52",
+      "context_length": 68000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-53",
+      "name": "qwen replay chat 53",
+      "context_length": 69000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-54",
+      "name": "deepseek replay chat 54",
+      "context_length": 70000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-55",
+      "name": "x-ai replay chat 55",
+      "context_length": 71000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "openai/replay-chat-56",
+      "name": "openai replay chat 56",
+      "context_length": 72000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-57",
+      "name": "anthropic replay chat 57",
+      "context_length": 73000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "google/replay-chat-58",
+      "name": "google replay chat 58",
+      "context_length": 74000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-59",
+      "name": "meta-llama replay chat 59",
+      "context_length": 75000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-60",
+      "name": "mistralai replay chat 60",
+      "context_length": 76000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-61",
+      "name": "qwen replay chat 61",
+      "context_length": 77000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-62",
+      "name": "deepseek replay chat 62",
+      "context_length": 78000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-63",
+      "name": "x-ai replay chat 63",
+      "context_length": 79000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "openai/replay-chat-64",
+      "name": "openai replay chat 64",
+      "context_length": 80000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-65",
+      "name": "anthropic replay chat 65",
+      "context_length": 81000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "google/replay-chat-66",
+      "name": "google replay chat 66",
+      "context_length": 82000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-67",
+      "name": "meta-llama replay chat 67",
+      "context_length": 83000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-68",
+      "name": "mistralai replay chat 68",
+      "context_length": 84000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-69",
+      "name": "qwen replay chat 69",
+      "context_length": 85000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-70",
+      "name": "deepseek replay chat 70",
+      "context_length": 86000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-71",
+      "name": "x-ai replay chat 71",
+      "context_length": 87000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "openai/replay-chat-72",
+      "name": "openai replay chat 72",
+      "context_length": 88000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-73",
+      "name": "anthropic replay chat 73",
+      "context_length": 89000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "google/replay-chat-74",
+      "name": "google replay chat 74",
+      "context_length": 90000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-75",
+      "name": "meta-llama replay chat 75",
+      "context_length": 91000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-76",
+      "name": "mistralai replay chat 76",
+      "context_length": 92000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-77",
+      "name": "qwen replay chat 77",
+      "context_length": 93000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-78",
+      "name": "deepseek replay chat 78",
+      "context_length": 94000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-79",
+      "name": "x-ai replay chat 79",
+      "context_length": 95000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "openai/replay-chat-80",
+      "name": "openai replay chat 80",
+      "context_length": 96000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-81",
+      "name": "anthropic replay chat 81",
+      "context_length": 97000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "google/replay-chat-82",
+      "name": "google replay chat 82",
+      "context_length": 98000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-83",
+      "name": "meta-llama replay chat 83",
+      "context_length": 99000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-84",
+      "name": "mistralai replay chat 84",
+      "context_length": 100000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-85",
+      "name": "qwen replay chat 85",
+      "context_length": 101000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-86",
+      "name": "deepseek replay chat 86",
+      "context_length": 102000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-87",
+      "name": "x-ai replay chat 87",
+      "context_length": 103000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "openai/replay-chat-88",
+      "name": "openai replay chat 88",
+      "context_length": 104000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-89",
+      "name": "anthropic replay chat 89",
+      "context_length": 105000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "google/replay-chat-90",
+      "name": "google replay chat 90",
+      "context_length": 106000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-91",
+      "name": "meta-llama replay chat 91",
+      "context_length": 107000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-92",
+      "name": "mistralai replay chat 92",
+      "context_length": 108000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-93",
+      "name": "qwen replay chat 93",
+      "context_length": 109000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-94",
+      "name": "deepseek replay chat 94",
+      "context_length": 110000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-95",
+      "name": "x-ai replay chat 95",
+      "context_length": 111000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000006",
+        "completion": "0.00006"
+      }
+    },
+    {
+      "id": "openai/replay-chat-96",
+      "name": "openai replay chat 96",
+      "context_length": 112000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000007",
+        "completion": "0.00007"
+      }
+    },
+    {
+      "id": "anthropic/replay-chat-97",
+      "name": "anthropic replay chat 97",
+      "context_length": 113000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000008",
+        "completion": "0.00008"
+      }
+    },
+    {
+      "id": "google/replay-chat-98",
+      "name": "google replay chat 98",
+      "context_length": 114000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000009",
+        "completion": "0.00009"
+      }
+    },
+    {
+      "id": "meta-llama/replay-chat-99",
+      "name": "meta-llama replay chat 99",
+      "context_length": 115000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.00001"
+      }
+    },
+    {
+      "id": "mistralai/replay-chat-100",
+      "name": "mistralai replay chat 100",
+      "context_length": 116000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00002"
+      }
+    },
+    {
+      "id": "qwen/replay-chat-101",
+      "name": "qwen replay chat 101",
+      "context_length": 117000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000003",
+        "completion": "0.00003"
+      }
+    },
+    {
+      "id": "deepseek/replay-chat-102",
+      "name": "deepseek replay chat 102",
+      "context_length": 118000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00004"
+      }
+    },
+    {
+      "id": "x-ai/replay-chat-103",
+      "name": "x-ai replay chat 103",
+      "context_length": 119000,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      "pricing": {
+        "prompt": "0.000005",
+        "completion": "0.00005"
+      }
+    }
+  ]
+}

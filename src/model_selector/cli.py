@@ -160,7 +160,12 @@ def main(argv: list[str] | None = None) -> int:
             "WARNING: --allow-unscrubbed-pii is on. Raw personal data may be sent to a model and written to disk.",
             file=sys.stderr,
         )
+    if getattr(args, "mock", False):
+        args.offline = True
     enforce_retention()
+    from model_selector.runstate import set_cases_override
+
+    set_cases_override(getattr(args, "cases_per_step", None))
     try:
         if args.cmd == "suggest":
             result = suggest(
@@ -212,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 openrouter_export=args.openrouter_export,
                 budget=args.budget,
                 per_run_cost_limit=getattr(args, "per_run_cost_limit", None),
+                cases_per_step=getattr(args, "cases_per_step", None),
                 per_step_targets=bool(getattr(args, "per_step_targets", False)),
                 approve_samples=args.approve_samples,
                 suggest_only=args.suggest_only,
@@ -383,8 +389,14 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(exc, CalibrationRequired):
             print(f"error: {safe_error(exc)}", file=sys.stderr)
             return 2
-        print(f"error: {safe_error(exc)}", file=sys.stderr)
+        message = safe_error(exc)
+        if str(message).startswith("Stopped."):
+            print(message, file=sys.stderr)
+        else:
+            print(f"error: {message}", file=sys.stderr)
         return 1
+    if args.cmd == "audit" and isinstance(result, dict) and result.get("report"):
+        return 0
     print(json.dumps(_public_result(result), indent=2, default=str))
     return 0
 
@@ -393,7 +405,9 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out", type=Path, default=Path(".model-selector/out"))
     p.add_argument("--config", type=Path)
     p.add_argument("--offline", action="store_true", help="Use the mock provider; no API keys")
+    p.add_argument("--mock", action="store_true", help="Test-only mock provider. Required to run provider: mock.")
     p.add_argument("--budget", type=float, help="Test budget spend cap in USD")
+    p.add_argument("--cases-per-step", type=int, help="How many test cases to use for each step. Default 10.")
     p.add_argument("--per-run-cost-limit", type=float, help="Optional production cost limit per agent run, in USD")
     p.add_argument("--per-step-targets", action="store_true", help="Ask accuracy and speed for each step")
     p.add_argument(

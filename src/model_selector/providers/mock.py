@@ -270,6 +270,24 @@ def _choice_probs(choices: list[str], winner: str, peak: float) -> dict[str, flo
     return probs
 
 
+def _mock_cases(steps: list, step_id: str) -> list[dict]:
+    row = next((item for item in steps if isinstance(item, dict) and str(item.get("id")) == step_id), {})
+    labels = row.get("labels") or []
+    keys = row.get("json_keys") or []
+    cases = []
+    for index in range(1, 21):
+        if labels:
+            expected = labels[index % len(labels)]
+        elif keys:
+            expected = {key: f"{key}-{index}" for key in keys}
+        elif row.get("output") == "text":
+            expected = f"A short free-text answer for case {index}."
+        else:
+            expected = "yes" if index % 2 else "no"
+        cases.append({"input": f"Example request {index} for {step_id}", "expected": expected})
+    return cases
+
+
 def _mock_reasoning(prompt: str) -> dict[str, Any] | None:
     """Free stand-in answers for reasoning prompts. Not a real plan."""
     text = prompt or ""
@@ -295,15 +313,29 @@ def _mock_reasoning(prompt: str) -> dict[str, Any] | None:
         return {"steps": steps, "links": [], "mismatches": []}
     if text.startswith("You help an engineer choose"):
         model, provider = _catalog_pick(text)
-        return {
-            "candidates": [
-                {
-                    "model": model,
-                    "provider": provider,
-                    "why": "Offline test output. This mock candidate is only for a free test run.",
-                }
-            ]
+        candidate = {
+            "model": model,
+            "provider": provider,
+            "why": "Offline test output. This mock candidate is only for a free test run.",
         }
+        if "these product steps" in text and "Steps: " in text:
+            raw = text.split("Steps: ", 1)[1].split("\nCatalog:", 1)[0]
+            try:
+                steps = json.loads(raw)
+            except json.JSONDecodeError:
+                steps = []
+            ids = [str(row.get("id")) for row in steps if isinstance(row, dict) and row.get("id")]
+            return {
+                "steps": [
+                    {
+                        "id": step_id,
+                        "candidates": [candidate],
+                        "cases": _mock_cases(steps, step_id),
+                    }
+                    for step_id in ids
+                ]
+            }
+        return {"candidates": [candidate]}
     if text.startswith("You analyse why"):
         return {
             "likely_cause": "model",
@@ -331,8 +363,11 @@ def _catalog_pick(prompt: str) -> tuple[str, str]:
     rows = data if isinstance(data, list) else data.get("models") or data.get("catalog") or []
     if isinstance(rows, list):
         for row in rows:
-            if isinstance(row, dict) and row.get("model"):
-                return str(row.get("model")), str(row.get("provider") or "mock")
+            if isinstance(row, dict) and (row.get("model") or row.get("id")):
+                model = str(row.get("model") or row.get("id"))
+                provider = str(row.get("provider") or "openrouter")
+                if provider not in {"code", ""} and model != "code":
+                    return model, provider
     return "mock-small", "mock"
 
 

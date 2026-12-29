@@ -13,17 +13,32 @@ def work_dir(root: Path | None = None) -> Path:
 
 
 def write_eval_files(eval_dir: Path, tasks: list[TaskSpec], cases_by_task: dict[str, list[EvalCase]]) -> None:
-    from model_selector.pii import scrub
     from model_selector.privacy import restrict_dir, restrict_file
 
     restrict_dir(eval_dir)
     manifest = {"version": 1, "tasks": []}
+    from model_selector.pii import fakify_written_case, scrub, scrub_secrets
+
+    written_sources = {"synthetic", "example", "design", "reasoning-model", "edited"}
     for task in tasks:
-        manifest["tasks"].append(scrub(task.to_dict()))
+        cases = cases_by_task.get(task.id) or []
+        task_row = task.to_dict()
+        if any(str(c.source or "") in written_sources for c in cases):
+            sample = cases[0]
+            task_row, _ = fakify_written_case(task_row, sample.expected)
+            manifest["tasks"].append(scrub_secrets(task_row))
+        else:
+            manifest["tasks"].append(scrub(task_row))
         path = eval_dir / f"{task.id}.jsonl"
         with path.open("w", encoding="utf-8") as fh:
             for case in cases_by_task.get(task.id) or []:
-                row = scrub(case.to_dict())
+                row = case.to_dict()
+                if str(case.source or "") in {"real", "log"}:
+                    row = scrub(row)
+                elif str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"}:
+                    safe_in, safe_out = fakify_written_case(case.input, case.expected)
+                    row["input"] = safe_in
+                    row["expected"] = safe_out
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
         restrict_file(path)
     manifest_path = eval_dir / "manifest.json"

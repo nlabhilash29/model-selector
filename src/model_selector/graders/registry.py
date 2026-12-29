@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Callable
 
-from model_selector.graders.metrics import field_f1, ndcg, top1
+from model_selector.graders.metrics import ndcg, top1
 from model_selector.models import CaseScore, EvalCase, ModelOutput, TaskSpec
 
 GraderFn = Callable[[TaskSpec, EvalCase, ModelOutput], CaseScore]
@@ -25,8 +25,8 @@ def grade(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:
 
     if looks_like_yes_no(case.expected) and (task.grader or task.task_type) not in {"yes_no", "exact"}:
         return grade_yes_no(task, case, output)
-    if looks_like_ranking(case.expected) and (task.task_type == "rank" or task.grader == "rank" or looks_like_ranking(case.expected)):
-        if task.task_type in {"writing", "summarization", "rank"} or task.grader in {"rank", "llm_judge", ""}:
+    if task.task_type == "rank" or task.grader == "rank" or looks_like_ranking(case.expected):
+        if task.task_type in {"writing", "summarization", "rank", ""} or task.grader in {"rank", "llm_judge", ""} or looks_like_ranking(case.expected):
             return grade_rank(task, case, output)
     name = task.grader or task.task_type
     if name in _CUSTOM:
@@ -81,11 +81,20 @@ def grade_pick_one(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseS
 def grade_rank(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:
     from model_selector.rankparse import canonical_ranking
 
-    expected = canonical_ranking(_expected_ranking(case.expected), case.input)
-    predicted = canonical_ranking(_parse_ranking(output), case.input)
-    score = ndcg(predicted, expected)
-    t1 = top1(predicted, expected)
-    passed = t1 == 1.0 and score >= 0.8
+    from model_selector.rankparse import rank_labels
+
+    known = rank_labels(case.input)
+    expected = canonical_ranking(_expected_ranking(case.expected, known, case.input), case.input)
+    predicted = canonical_ranking(_parse_ranking(output, known, case.input), case.input)
+    matched = _ranking_order_matches(predicted, expected)
+    if matched:
+        score = 1.0
+        t1 = 1.0
+        passed = True
+    else:
+        score = ndcg(predicted, expected)
+        t1 = top1(predicted, expected)
+        passed = False
     return CaseScore(
         case_id=case.id,
         passed=passed,
@@ -95,22 +104,40 @@ def grade_rank(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore
 
 
 def grade_extraction(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:
+    from model_selector.graders.extraction_match import (
+        extraction_unexpected_shape,
+        field_f1_matched,
+        flatten_expected_fields,
+        flatten_extraction_tree,
+        pick_field_by_suffix,
+        unwrap_extraction_root,
+    )
+
     expected = case.expected.get("fields") if isinstance(case.expected, dict) and "fields" in case.expected else case.expected
+    if isinstance(expected, str):
+        parsed_expected = _parse_json(expected)
+        if isinstance(parsed_expected, dict):
+            expected = parsed_expected
     if not isinstance(expected, dict):
-        expected = {"value": expected}
-    predicted = output.parsed if isinstance(output.parsed, dict) else _parse_json(output.text)
+        expected = {"value": expected} if expected is not None and expected != "" else {}
+    expected = flatten_expected_fields(unwrap_extraction_root(expected))
+    predicted = output.parsed if isinstance(output.parsed, dict) else None
+    if not isinstance(predicted, dict):
+        predicted = _parse_json(output.text or "")
+    if not isinstance(predicted, dict) and output.text:
+        predicted = _parse_json(output.text)
     if isinstance(predicted, dict) and "fields" in predicted and isinstance(predicted["fields"], dict):
         predicted = predicted["fields"]
     if not isinstance(predicted, dict):
         predicted = {}
-    metrics = field_f1(predicted, expected)
+    flat_predicted = flatten_extraction_tree(unwrap_extraction_root(predicted))
+    projected = {key: pick_field_by_suffix(flat_predicted, key) for key in expected}
+    metrics = field_f1_matched(projected, expected)
     passed = metrics["f1"] >= 0.8
-    return CaseScore(
-        case_id=case.id,
-        passed=passed,
-        score=metrics["f1"],
-        detail={"predicted": predicted, "expected": expected, **metrics},
-    )
+    detail: dict[str, Any] = {"predicted": flat_predicted, "expected": expected, **metrics}
+    if extraction_unexpected_shape(flat_predicted, expected, projected):
+        detail["unexpected_shape"] = True
+    return CaseScore(case_id=case.id, passed=passed, score=metrics["f1"], detail=detail)
 
 
 def grade_exact(task: TaskSpec, case: EvalCase, output: ModelOutput) -> CaseScore:
@@ -259,10 +286,82 @@ def _expected_choice(expected: Any, task: TaskSpec | None = None) -> str:
     return str(expected)
 
 
-def _expected_ranking(expected: Any) -> list[str]:
+def _unwrap_extraction_payload(payload: Any) -> Any:
+    current = payload
+    while isinstance(current, dict):
+        for wrap in ("result", "data", "extraction", "fields", "output"):
+            inner = current.get(wrap)
+            if isinstance(inner, dict) and inner:
+                current = inner
+                break
+        else:
+            break
+    return current
+
+
+def _flatten_extraction_fields(payload: dict) -> dict:
+    flat: dict = {}
+
+    def walk(prefix: str, value: Any) -> None:
+        if isinstance(value, dict):
+            scalar = None
+            name_val = value.get("name")
+            if isinstance(name_val, str) and name_val.strip():
+                scalar = name_val.strip()
+            else:
+                full = value.get("full_name")
+                if isinstance(full, str) and full.strip():
+                    scalar = full.strip()
+            if scalar is not None:
+                flat[prefix or "value"] = scalar
+            for sub_key, sub_val in value.items():
+                if isinstance(sub_val, dict):
+                    walk(f"{prefix}.{sub_key}" if prefix else sub_key, sub_val)
+                elif isinstance(sub_val, list):
+                    continue
+                else:
+                    path = f"{prefix}.{sub_key}" if prefix else sub_key
+                    flat[path] = sub_val
+            return
+        if prefix:
+            flat[prefix] = value
+
+    for key, val in payload.items():
+        walk(key, val)
+
+    for path, val in list(flat.items()):
+        if "." in path:
+            parent, leaf = path.rsplit(".", 1)
+            if leaf in {"name", "full_name"} and parent:
+                flat.setdefault(parent, val)
+    return flat
+
+
+def _pick_extraction_field(predicted: dict, key: str) -> Any:
+    for candidate in (key, key.replace("_", "."), key.replace(".", "_")):
+        if candidate in predicted:
+            return predicted[candidate]
+    return predicted.get(key)
+
+
+def _ranking_order_matches(predicted: list[str], expected: list[str]) -> bool:
+    """True when every expected id appears, in the same order, inside the prediction."""
+    if not expected or not predicted:
+        return False
+    wanted = set(expected)
+    seen = [item for item in predicted if item in wanted]
+    # Keep the first occurrence of each expected id.
+    ordered = []
+    for item in seen:
+        if item not in ordered:
+            ordered.append(item)
+    return ordered == expected
+
+
+def _expected_ranking(expected: Any, known: list[str] | None = None, case_input: Any = None) -> list[str]:
     from model_selector.taskshape import ranking_list
 
-    return ranking_list(expected)
+    return ranking_list(expected, known, case_input=case_input)
 
 
 def _parse_yes_no(output: ModelOutput) -> tuple[str, float | None, float | None]:
@@ -316,14 +415,14 @@ def _parse_choice(output: ModelOutput, task: TaskSpec | None = None) -> tuple[st
     return text, confidence, probs
 
 
-def _parse_ranking(output: ModelOutput) -> list[str]:
+def _parse_ranking(output: ModelOutput, known: list[str] | None = None, case_input: Any = None) -> list[str]:
     from model_selector.taskshape import ranking_list
 
     parsed = output.parsed if output.parsed is not None else _parse_json(output.text)
-    ranked = ranking_list(parsed)
+    ranked = ranking_list(parsed if parsed is not None else output.text, known, case_input=case_input)
     if ranked:
         return ranked
-    return [line.strip("- ").strip() for line in (output.text or "").splitlines() if line.strip()]
+    return ranking_list(output.text, known, case_input=case_input)
 
 
 def _parse_json(text: str) -> Any:

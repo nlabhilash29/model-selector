@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any
 
 from model_selector.models import Candidate, ModelOutput, TaskSpec
-from model_selector.pii import scrub
+from model_selector.pii import scrub_secrets as scrub
 from model_selector.providers.base import Provider, render_prompt
 from model_selector.providers.http_util import env_key, post_json
 from model_selector.providers.decisions_api import DecisionsClient
@@ -43,8 +42,9 @@ class OpenRouterProvider(Provider):
             body["max_tokens"] = candidate.max_tokens
         if candidate.output_mode in {"json", "strict_schema"}:
             body["response_format"] = {"type": "json_object"}
-        if candidate.reasoning_effort:
-            body["reasoning"] = {"effort": candidate.reasoning_effort}
+        reasoning = _openrouter_reasoning(candidate)
+        if reasoning:
+            body["reasoning"] = reasoning
         if candidate.provider_pin:
             body["provider"] = {"only": [candidate.provider_pin], "allow_fallbacks": False}
         # Ask the gateway to include usage.cost. Deprecated flags are ignored when unsupported.
@@ -94,25 +94,33 @@ class OpenRouterProvider(Provider):
         return self.decisions.decide(candidate, task, case_input)
 
 
+def _model_uses_reasoning_channel(model: str) -> bool:
+    slug = str(model or "").lower()
+    markers = ("qwen3.7", "qwen-3.7", "reasoner", "r1", "deepseek-r1", "o1", "o3", "thinking")
+    return any(marker in slug for marker in markers)
+
+
+def _openrouter_reasoning(candidate: Candidate) -> dict[str, str] | None:
+    if not (candidate.reasoning_effort or _model_uses_reasoning_channel(candidate.model)):
+        return None
+    effort = str(candidate.reasoning_effort or "low")
+    return {"effort": effort, "exclude": True}
+
+
 def _from_chat(data: dict[str, Any], latency_ms: float) -> ModelOutput:
     choices = data.get("choices") or []
     text = ""
     if choices:
-        text = str((choices[0].get("message") or {}).get("content") or "")
+        message = choices[0].get("message") or {}
+        text = str(message.get("content") or "")
     usage = data.get("usage") or {}
-    parsed: Any = None
-    try:
-        parsed = json.loads(text)
-    except Exception:
-        parsed = None
+    from model_selector.reasoner import parse_reasoning_json
+
+    parsed = parse_reasoning_json(text)
     cost = 0.0
     cost_reported = isinstance(usage.get("cost"), (int, float))
     if cost_reported:
         cost = float(usage["cost"])
-    if parsed is None:
-        from model_selector.graders.registry import _parse_json
-
-        parsed = _parse_json(text)
     return ModelOutput(
         text=text,
         parsed=parsed,

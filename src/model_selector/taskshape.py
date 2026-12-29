@@ -8,6 +8,7 @@ pick-one, and a ranked list is rank. Choices come from that step's answers.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from model_selector.infer import suggested_grader
@@ -26,7 +27,10 @@ def resolve_step_id(name: str | None, known: set[str], mapping: dict | None = No
 
 _YES = {"yes", "true", "1", "y"}
 _NO = {"no", "false", "0", "n"}
-_RANK_KEYS = ("ranking", "ranked", "order", "items", "results")
+_RANK_KEYS = ("ranking", "ranked", "order", "items", "results", "rankings", "ranked_playbooks", "ranked_list")
+_LETTER_RANK_KEYS = ("option", "letter", "id", "choice", "label", "key", "playbook_id")
+_TITLE_RANK_KEYS = ("playbook", "title", "name", "playbook_title", "text")
+_RANK_ID_KEYS = _LETTER_RANK_KEYS + _TITLE_RANK_KEYS
 _HANDLING_TYPES = {
     "decision": None,
     "small": None,
@@ -34,42 +38,242 @@ _HANDLING_TYPES = {
 }
 
 
-def ranking_list(value: Any) -> list[str]:
-    """Read a ranking from common keys or a list of ids / scored objects."""
+def _split_ranking_text(text: str) -> list[str]:
+    """Read a comma list or a numbered list. A single token stays one item."""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if len(lines) > 1:
+        items = []
+        for line in lines:
+            items.append(re.sub(r"^\s*(?:\d+[\).\:-]|[-*])\s*", "", line).strip())
+        return [item for item in items if item]
+    if ">" in raw:
+        return [part.strip() for part in raw.split(">") if part.strip()]
+    if "," in raw or ";" in raw:
+        return [part.strip() for part in re.split(r"[,;]", raw) if part.strip()]
+    numbered = re.findall(r"(?:^|\s)\d+[\).\:-]\s*([A-Za-z0-9][A-Za-z0-9 _/-]*)", raw)
+    if len(numbered) > 1:
+        return [item.strip() for item in numbered]
+    return [raw]
+
+
+def _all_lists(value: Any) -> list[list[Any]]:
+    found: list[list[Any]] = []
+    if isinstance(value, list) and value:
+        found.append(value)
+        for item in value:
+            found.extend(_all_lists(item))
+        return found
+    if isinstance(value, dict):
+        for key in _RANK_KEYS:
+            if key in value:
+                found.extend(_all_lists(value.get(key)))
+        for key, item in value.items():
+            if key not in _RANK_KEYS:
+                found.extend(_all_lists(item))
+    return found
+
+
+def _first_list(value: Any, known: list[str] | None = None) -> list[Any] | None:
+    lists = _all_lists(value)
+    if not lists:
+        return None
+    if known:
+        def score(rows: list[Any]) -> int:
+            return sum(1 for item in rows if _known_option(_rank_item_id(item, None), known) or _known_option(str(item if not isinstance(item, dict) else ""), known))
+        lists = sorted(lists, key=score, reverse=True)
+    return lists[0]
+
+
+def _known_option(text: str, known: list[str] | None) -> str | None:
+    raw = (text or "").strip()
+    if not raw or not known:
+        return None
+    lowered = raw.lower()
+    for option in known:
+        opt = str(option).strip()
+        if not opt:
+            continue
+        if lowered == opt.lower():
+            return opt
+        if re.match(rf"^{re.escape(opt.lower())}\s*[\).\:]", lowered) or lowered.startswith(opt.lower() + " ") or lowered.startswith(opt.lower() + " -"):
+            return opt
+    return None
+
+
+def _option_letter(value: Any, known: list[str] | None) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    matched = _known_option(raw, known)
+    if matched:
+        return matched
+    if known:
+        upper = {str(opt).upper(): str(opt) for opt in known}
+        if len(raw) == 1 and raw.upper() in upper:
+            return upper[raw.upper()]
+        return None
+    if len(raw) == 1 and raw.isalnum():
+        return raw
+    return None
+
+
+def _rank_item_id(item: Any, known: list[str] | None = None, case_input: Any = None) -> str:
+    if isinstance(item, (list, tuple)) and len(item) >= 2:
+        return _rank_pair_item(item, known, case_input)
+    if isinstance(item, dict):
+        for key in _LETTER_RANK_KEYS:
+            raw = item.get(key)
+            if raw in (None, ""):
+                continue
+            letter = _option_letter(raw, known)
+            if letter:
+                return letter
+            if key in ("option", "letter", "choice", "id", "playbook_id", "key", "label"):
+                text = str(raw).strip()
+                if text:
+                    matched = _known_option(text, known)
+                    return matched or text
+        for key in _TITLE_RANK_KEYS:
+            raw = item.get(key)
+            if raw in (None, ""):
+                continue
+            letter = _option_letter(raw, known)
+            if letter:
+                return letter
+            if known or case_input is not None:
+                from model_selector.rankparse import option_id_for_label
+
+                mapped = option_id_for_label(str(raw), case_input if case_input is not None else {"options": known})
+                if mapped:
+                    return mapped
+            matched = _known_option(str(raw), known)
+            if matched:
+                return matched
+        return ""
+    text = str(item or "").strip()
+    matched = _known_option(text, known)
+    if matched:
+        return matched
+    lead = re.match(r"^([A-Za-z0-9])\s*[\).\:\-]", text) or re.match(r"^([A-Za-z0-9][A-Za-z0-9_]*)\s*[\).\:]", text)
+    if lead:
+        return lead.group(1)
+    return text
+
+
+def _rank_pair_item(pair: list | tuple, known: list[str] | None, case_input: Any = None) -> str:
+    a, b = pair[0], pair[1]
+    if isinstance(a, (int, float)) and not isinstance(b, (int, float)):
+        return _rank_item_id(b, known, case_input)
+    if isinstance(b, (int, float)) and not isinstance(a, (int, float)):
+        return _rank_item_id(a, known, case_input)
+    letter = _option_letter(a, known) or _option_letter(b, known)
+    if letter:
+        return letter
+    return _rank_item_id(a, known, case_input) or _rank_item_id(b, known, case_input)
+
+
+def _score_ranked_dict(value: dict[str, Any]) -> list[str] | None:
+    if not value or any(key in value for key in _RANK_KEYS):
+        return None
+    if all(isinstance(v, (int, float)) for v in value.values()):
+        return sorted(value.keys(), key=lambda key: value[key], reverse=True)
+    return None
+
+
+def _score_ranked_pairs(items: list[Any], known: list[str] | None = None, case_input: Any = None) -> list[str] | None:
+    if not items or not isinstance(items[0], (list, tuple)):
+        return None
+    scored: list[tuple[str, float, int]] = []
+    for index, pair in enumerate(items):
+        if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+            continue
+        a, b = pair[0], pair[1]
+        if isinstance(a, (int, float)) and not isinstance(b, (int, float)):
+            letter, score = _rank_item_id(b, known, case_input), float(a)
+        elif isinstance(b, (int, float)) and not isinstance(a, (int, float)):
+            letter, score = _rank_item_id(a, known, case_input), float(b)
+        else:
+            letter = _rank_item_id(a, known, case_input) or _rank_item_id(b, known, case_input)
+            score = 0.0
+        if letter:
+            scored.append((letter, score, index))
+    if not scored:
+        return None
+    if any(score for _, score, _ in scored):
+        scored.sort(key=lambda row: (-row[1], row[2]))
+    return [row[0] for row in scored]
+
+
+def _explicit_rank_list(value: Any) -> list[Any] | None:
+    """Prefer keys that name a ranking over option lists in the same object."""
+    if not isinstance(value, dict):
+        return None
+    for key in _RANK_KEYS:
+        raw = value.get(key)
+        if isinstance(raw, list) and raw:
+            return raw
+    return None
+
+
+def ranking_list(value: Any, known: list[str] | None = None, case_input: Any = None) -> list[str]:
+    """Read a ranking from any nested list, object ids, or plain ranked text."""
+    if isinstance(value, dict):
+        scored = _score_ranked_dict(value)
+        if scored is not None:
+            return [_rank_item_id(item, known, case_input) or item for item in scored if _rank_item_id(item, known, case_input) or item]
+        explicit = _explicit_rank_list(value)
+        if explicit is not None:
+            return [item_id for item_id in (_rank_item_id(item, known, case_input) for item in explicit) if item_id]
     if isinstance(value, str):
         text = value.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*", "", text)
+            text = re.sub(r"\s*```$", "", text).strip()
         if text.startswith("{") or text.startswith("["):
             try:
                 value = json.loads(text)
             except json.JSONDecodeError:
-                return [value]
+                start = min([i for i in (text.find("["), text.find("{")) if i >= 0], default=-1)
+                if start >= 0:
+                    try:
+                        value = json.loads(text[start:])
+                    except json.JSONDecodeError:
+                        return [_rank_item_id(part, known, case_input) for part in _split_ranking_text(text)]
+                else:
+                    return [_rank_item_id(part, known, case_input) for part in _split_ranking_text(text)]
         else:
-            return [value] if value else []
-    if isinstance(value, dict):
-        for key in _RANK_KEYS:
-            if key in value:
-                return ranking_list(value.get(key))
-        return []
+            parts = _split_ranking_text(text)
+            if len(parts) == 1 and "\n" not in text:
+                lines = [line.strip() for line in text.splitlines() if line.strip()]
+                if len(lines) > 1:
+                    parts = lines
+            return [_rank_item_id(part, known, case_input) for part in parts if _rank_item_id(part, known, case_input)]
     if isinstance(value, list):
-        out = []
-        for item in value:
-            if isinstance(item, dict):
-                label = item.get("id") or item.get("name") or item.get("label") or item.get("playbook")
-                if label is not None:
-                    out.append(str(label))
-            elif item is not None:
-                out.append(str(item))
-        return out
+        paired = _score_ranked_pairs(value, known, case_input)
+        if paired is not None:
+            return [_rank_item_id(item, known, case_input) or item for item in paired if _rank_item_id(item, known, case_input) or item]
+    found = _first_list(value, known)
+    if found is not None:
+        paired = _score_ranked_pairs(found, known, case_input)
+        if paired is not None:
+            return [_rank_item_id(item, known, case_input) or item for item in paired if _rank_item_id(item, known, case_input) or item]
+        return [item_id for item_id in (_rank_item_id(item, known, case_input) for item in found) if item_id]
     if value is None:
         return []
-    return [str(value)]
+    item_id = _rank_item_id(value, known, case_input)
+    return [item_id] if item_id else []
 
 
 def looks_like_ranking(value: Any) -> bool:
     if isinstance(value, list) and value:
         return True
-    if isinstance(value, dict) and any(key in value for key in _RANK_KEYS):
-        return bool(ranking_list(value))
+    if isinstance(value, dict) and _first_list(value):
+        return True
+    if isinstance(value, str) and (">" in value or "," in value or value.strip().startswith("[")):
+        return len(ranking_list(value)) > 1
     return False
 
 
@@ -197,7 +401,9 @@ def refine_task(task: TaskSpec, cases: list[EvalCase], handling: str | None = No
     inferred = infer_type_from_answers(cases)
     current = task.task_type or "writing"
     chosen = current
-    if inferred in {"yes_no", "pick_one", "rank"}:
+    if (task.custom or {}).get("type_from_code"):
+        chosen = current
+    elif inferred in {"yes_no", "pick_one", "rank"}:
         chosen = inferred
     elif inferred == "writing" and current in {"writing", "summarization", "pick_one", ""}:
         chosen = "writing"
@@ -214,7 +420,7 @@ def refine_task(task: TaskSpec, cases: list[EvalCase], handling: str | None = No
         task.__post_init__()
     if task.task_type == "pick_one":
         derived = choices_from_cases(cases)
-        if derived:
+        if derived and not ((task.custom or {}).get("type_from_code") and len(task.choices or []) >= 2):
             task.choices = derived
     if task.task_type == "extraction":
         derived_fields = fields_from_cases(cases)

@@ -35,9 +35,19 @@ class Provider(ABC):
 def get_provider(name: str | None = None, offline: bool = False) -> Provider:
     chosen = (name or os.environ.get("MODEL_SELECTOR_PROVIDER") or "").lower()
     if not offline and not chosen:
-        raise RuntimeError(
-            "No provider is set. Set provider in model-selector.yaml or MODEL_SELECTOR_PROVIDER. Nothing is chosen for you."
-        )
+        from model_selector.providers.registry import list_configured
+
+        keyed = [row["name"] for row in list_configured() if row.get("configured")]
+        if len(keyed) == 1:
+            chosen = str(keyed[0]).lower()
+        elif keyed:
+            from model_selector.providers.registry import RouterProvider
+
+            return RouterProvider()
+        else:
+            raise RuntimeError(
+                "No provider is set. Set provider in model-selector.yaml or MODEL_SELECTOR_PROVIDER. Nothing is chosen for you."
+            )
     if offline or chosen == "mock":
         from model_selector.providers.mock import MockProvider
 
@@ -69,7 +79,11 @@ def render_prompt(task: TaskSpec, case_input: Any, variant: str = "default") -> 
             "Reply with only that option, copied exactly as written. "
             "Do not add an explanation, markdown, quotes, or punctuation."
         ),
-        "rank": "Score each option on the rubric and return a ranked list, best first.",
+        "rank": (
+            "Return JSON with a ranked array ordered best-first. "
+            'Each item must include the option letter in "option" or "id" (for example {\"option\": \"B\"}). '
+            "Scores are optional. Prefer letters only; do not reply with long titles alone."
+        ),
         "extraction": f"Extract fields: {', '.join(task.fields) or 'the requested fields'} as JSON.",
         "summarization": "Write a short factual summary.",
         "diagnosis": "Diagnose the cause from the signals. Be specific.",

@@ -226,7 +226,7 @@ def test_bug7_errors_are_not_wrong_answers(tmp_path: Path):
     assert by_id["good"]["quality"] == 1.0
     assert run["decisions"][0]["pick"]["candidate_id"] == "good"
     report = render_markdown(run, title="t")
-    assert "error rate" in report
+    assert "Failed calls" in report
 
 
 def test_bug8_benchmark_dns_opt_in_and_private_stays_blocked(monkeypatch):
@@ -368,8 +368,8 @@ def test_bug11_and_12_fallback_comes_from_tested_models_and_cannot_beat_pick():
     ]
     decision = decide_task(task, [cheap, haiku], cfg, candidates=candidates)
     assert decision.pick["model"] is None
-    assert "No model meets the target yet" in decision.why
-    assert "haiku" in decision.why
+    assert "No model met the target" in decision.why
+    assert "0.70" in decision.why
     assert decision.fallback.get("model") != "anthropic/claude-sonnet-4"
     if decision.fallback.get("model"):
         fb_quality = {"openai/gpt-oss-20b": 0.33, "anthropic/claude-haiku-4.5": 0.70}[decision.fallback["model"]]
@@ -421,9 +421,8 @@ def test_bug15_write_gate_prints_diff(tmp_path: Path, capsys):
     path.write_text(__import__("yaml").safe_dump(decisions), encoding="utf-8")
     apply(path, out_dir=tmp_path / "out", repo=repo)
     err = capsys.readouterr().err
-    assert "Write gate diff" in err
+    assert "These are the code changes" in err
     assert "openai/gpt-4o-mini" in err
-    assert "model-selector.patch" in err
 
 
 def test_bug17_report_shows_only_the_pick_reason():

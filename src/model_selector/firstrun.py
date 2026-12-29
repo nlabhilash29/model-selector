@@ -113,12 +113,12 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
                 "role": "configured",
                 "model": resolved["model"],
                 "provider": resolved["provider"],
-                **_planning_cost_fields(resolved["model"]),
+                **_planning_estimate_fields(resolved["model"], resolved["provider"]),
             }
         ]
     ranked = sorted(pool, key=lambda row: float(row.get("planning_cost_usd") or 0.0))
     cheapest = ranked[0]
-    strongest = ranked[-1]
+    strongest = max(pool, key=_strength)
     balanced = ranked[len(ranked) // 2]
     options = []
     seen = set()
@@ -139,7 +139,7 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
                     "role": "configured",
                     "model": resolved["model"],
                     "provider": resolved["provider"],
-                    **_planning_cost_fields(resolved["model"]),
+                    **_planning_estimate_fields(resolved["model"], resolved["provider"]),
                 },
             )
     return options
@@ -153,16 +153,54 @@ def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
         gateways.add(str(cfg.get("provider")))
     catalog = load_catalog(live=False)
     rows = []
+    if "openrouter" in gateways:
+        try:
+            from model_selector.catalog.load import openrouter_chat_models
+            from model_selector.live_catalog import short_catalog
+
+            live_rows = []
+            for item in openrouter_chat_models():
+                live_rows.append(
+                    {
+                        "model": item.get("id"),
+                        "provider": "openrouter",
+                        "class": "frontier" if float(item.get("completion") or 0) > 0.000005 else "small",
+                        "context_window": item.get("context_length"),
+                        "live_output_cost_per_mtok": None if item.get("completion") is None else float(item["completion"]) * 1_000_000,
+                        "live_input_cost_per_mtok": None if item.get("prompt") is None else float(item["prompt"]) * 1_000_000,
+                    }
+                )
+            for item in short_catalog({"models": live_rows}, limit=30):
+                rows.append(
+                    {
+                        "model": item["id"],
+                        "provider": "openrouter",
+                        "class": "small",
+                        **_planning_estimate_fields(str(item["id"]), "openrouter", {"live_output_cost_per_mtok": item.get("price")}),
+                    }
+                )
+        except Exception:
+            rows = []
     for model in catalog.get("models") or []:
         provider = str(model.get("provider") or "")
         if provider not in gateways:
-            continue
+            if "openrouter" not in gateways:
+                continue
+            try:
+                from model_selector.catalog.load import openrouter_price
+
+                listed = openrouter_price(str(model.get("model") or ""))
+            except Exception:
+                listed = None
+            if not listed:
+                continue
+            provider = "openrouter"
         rows.append(
             {
                 "model": model.get("model"),
                 "provider": provider,
                 "class": model.get("class"),
-                **_planning_cost_fields(str(model.get("model") or ""), model),
+                **_planning_estimate_fields(str(model.get("model") or ""), provider, model),
             }
         )
     return rows
@@ -170,7 +208,15 @@ def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
 
 def summary_lines(cfg: dict[str, Any], *, repos: list[Path], offline: bool, design: str | None) -> list[str]:
     gateways = found_gateways()
-    gateway_text = ", ".join(f"{row['label']} via {row['env']}" for row in gateways) or "none"
+    shown = []
+    for row in gateways:
+        label = row["label"]
+        if row["provider"] in {"azure", "gemini"}:
+            label = f"{label} (Experimental, not yet tested with a live account)"
+        elif row["provider"] == "bedrock":
+            label = f"{label} (Coming next, not used in this release)"
+        shown.append(f"{label} via {row['env']}")
+    gateway_text = ", ".join(shown) or "none"
     options = cfg.get("_reasoning_options") or reasoning_options(cfg, offline=offline)
     chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0])
     targets = ((cfg.get("targets") or {}).get("default") or {})
@@ -223,6 +269,9 @@ def confirm_setup(
 ) -> dict[str, Any]:
     """Ask the budget, then show one summary. Saved config skips the summary."""
     repos = [Path(item) for item in (repos or []) if item]
+    if config_path and not cfg.get("_config_announced"):
+        _announce_config(cfg, Path(config_path))
+        cfg["_config_announced"] = True
     if _setup_saved(cfg):
         cfg["_setup_confirmed"] = True
         return cfg
@@ -237,13 +286,29 @@ def confirm_setup(
     from model_selector.interactive import ask
 
     if cfg.get("budget_usd") is None:
-        raw = ask("Test budget (USD spend cap): ").strip()
-        if not raw:
-            raise RuntimeError("Test budget is required. There is no default.")
-        cfg["budget_usd"] = float(raw)
-        cfg["_budget_source"] = "answer given this run"
+        print("Question 1 of 8: What is your test budget?", flush=True)
+        from model_selector.screens import print_next_steps
+
+        print_next_steps([("number", "set your budget"), ("n", "stop")])
+        while True:
+            raw = ask("Type a number in US dollars, like 1 or 0.50: ").strip()
+            if raw.lower() in {"n", "no"}:
+                raise RuntimeError("Stopped. No budget was set.")
+            if not raw:
+                print("Type a budget in US dollars. A bare Enter does not set one.", flush=True)
+                print_next_steps([("number", "set your budget"), ("n", "stop")])
+                continue
+            try:
+                cfg["budget_usd"] = _parse_budget(raw)
+            except RuntimeError:
+                print("Type a number in US dollars, like 1 or 0.50.", flush=True)
+                continue
+            cfg["_budget_source"] = "answer given this run"
+            break
     if float(cfg["budget_usd"]) <= 0:
         raise RuntimeError("budget_usd must be greater than 0")
+    if not offline:
+        _ask_missing_keys(repos)
     cfg["_reasoning_options"] = reasoning_options(cfg, offline=offline)
     if not cfg.get("reasoning_model"):
         chosen = next(
@@ -264,19 +329,58 @@ def confirm_setup(
             "limits": dict(SUGGESTED_RANKING["limits"]),
         }
         cfg["_ranking_source"] = "suggested default"
-    while True:
-        print("Run summary. Press Enter to accept, a line number to edit, or cancel.", flush=True)
-        for line in summary_lines(cfg, repos=repos, offline=offline, design=design or cfg.get("_design_path")):
-            print(line, flush=True)
-        answer = ask("Accept summary? [Enter/number/cancel] ", optional=True).strip().lower()
-        if answer in {"", "y", "yes", "accept"}:
-            break
-        if answer in {"cancel", "n", "no"}:
-            raise RuntimeError("Setup was cancelled. No plan was written.")
-        if answer.isdigit():
-            _edit_line(cfg, int(answer), offline=offline)
-            continue
-        print("Enter a line number, press Enter to accept, or type cancel.", flush=True)
+    options = cfg.get("_reasoning_options") or []
+    chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0] if options else None)
+    if chosen:
+        print("Question 2 of 8: Which model should read your code?", flush=True)
+        print(
+            f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter or type 'y' to keep it.",
+            flush=True,
+        )
+        from model_selector.screens import print_next_steps
+
+        print_next_steps([("y", "keep this model"), ("c", "type another model name"), ("n", "stop")])
+        answer = ask("Your choice: ", optional=True).strip().lower()
+        if answer in {"", "y", "yes"}:
+            answer = "y"
+        if answer in {"n", "no"}:
+            raise RuntimeError("Stopped. No reasoning model was chosen.")
+        if answer in {"c", "change"}:
+            typed = ask("Model name: ", optional=True).strip()
+            if typed:
+                cfg["reasoning_model"] = typed
+                cfg["reasoning_provider"] = chosen["provider"]
+    print("Question 3 of 8: Use the suggested accuracy and speed targets?", flush=True)
+    from model_selector.screens import print_next_steps
+
+    print_next_steps([("y", "keep accuracy 0.80 and 2000 ms"), ("c", "type new numbers"), ("n", "stop")])
+    answer = ask("Your choice: ", optional=True).strip().lower()
+    if answer in {"n", "no"}:
+        raise RuntimeError("Stopped. The targets were not accepted.")
+    if answer in {"c", "change"}:
+        accuracy = ask("Accuracy target: ", optional=True).strip()
+        latency = ask("Speed limit in ms: ", optional=True).strip()
+        cfg.setdefault("targets", {"default": {}, "steps": {}})
+        if accuracy:
+            cfg["targets"]["default"]["accuracy"] = float(accuracy)
+        if latency:
+            cfg["targets"]["default"]["latency_ms"] = float(latency)
+    print("Question 4 of 8: How should models be ranked?", flush=True)
+    print_next_steps(
+        [
+            ("y", "rank by accuracy first"),
+            ("c", "choose speed or cost instead"),
+            ("n", "stop"),
+        ]
+    )
+    rank_answer = ask("Your choice: ", optional=True).strip().lower()
+    if rank_answer in {"n", "no"}:
+        raise RuntimeError("Stopped. The ranking was not accepted.")
+    if rank_answer in {"c", "change"}:
+        chosen_rank = ask("Rank by accuracy, speed, or cost: ", optional=True).strip().lower() or "accuracy"
+        if chosen_rank not in {"accuracy", "speed", "cost"}:
+            chosen_rank = "accuracy"
+        cfg["ranking"] = {"priority": chosen_rank, "limits": dict(SUGGESTED_RANKING["limits"])}
     cfg["_setup_confirmed"] = True
     cfg["_per_run_prompted"] = True
     cfg["_same_targets_asked"] = True
@@ -328,6 +432,33 @@ def _edit_line(cfg: dict[str, Any], number: int, *, offline: bool) -> None:
     print("That line is not editable here.", flush=True)
 
 
+def _announce_config(cfg: dict[str, Any], config_path: Path) -> None:
+    print(f"Using settings from {config_path.name}", flush=True)
+    targets = ((cfg.get("targets") or {}).get("default") or {})
+    ranking = cfg.get("ranking") or {}
+    rows = [
+        ("budget", cfg.get("budget_usd")),
+        ("provider", cfg.get("provider") or "not set"),
+        ("accuracy", targets.get("accuracy")),
+        ("speed", f"{targets.get('latency_ms')} ms" if targets.get("latency_ms") is not None else None),
+        ("ranking", ranking.get("priority")),
+        ("reasoning model", cfg.get("reasoning_model")),
+    ]
+    for label, value in rows:
+        if value is not None and value != "":
+            print(f"  {label}: {value}", flush=True)
+
+
+def reject_mock_provider(cfg: dict[str, Any], *, offline: bool) -> None:
+    if offline:
+        return
+    if str(cfg.get("provider") or "") == "mock":
+        raise RuntimeError(
+            "provider: mock is a test-only setting. It was not used. "
+            "Pass --mock for a test run, or remove provider: mock from the config."
+        )
+
+
 def _setup_saved(cfg: dict[str, Any]) -> bool:
     targets = ((cfg.get("targets") or {}).get("default") or {})
     return bool(
@@ -368,9 +499,37 @@ def _save_setup(config_path: Any, cfg: dict[str, Any]) -> None:
     dump_yaml(path, data)
 
 
+def planning_estimate_usd(model: str, provider: str) -> float:
+    """Flow drafting plus one candidate-suggestion call, before the run plan."""
+    from model_selector.callguard import estimate_call_usd
+
+    flow = estimate_call_usd(model, provider, "x" * (2500 * 4), 4000)
+    suggestion = estimate_call_usd(model, provider, "x" * (3000 * 4), 1200)
+    return round(flow + suggestion, 6)
+
+
+def _planning_estimate_fields(model: str, provider: str, row: dict[str, Any] | None = None) -> dict[str, Any]:
+    fields = _planning_cost_fields(model, row)
+    fields["planning_cost_usd"] = planning_estimate_usd(model, provider)
+    if str(model).startswith("mock-"):
+        fields["planning_cost_usd"] = 0.0
+        fields["planning_price_unknown"] = False
+        fields["planning_cost_note"] = ""
+    return fields
+
+
 def _planning_cost_fields(model: str, row: dict[str, Any] | None = None) -> dict[str, Any]:
-    row = row or {}
-    price = row.get("output_cost_per_mtok")
+    row = dict(row or {})
+    price = row.get("live_output_cost_per_mtok", row.get("output_cost_per_mtok"))
+    if price is None and not str(model).startswith("mock-"):
+        try:
+            from model_selector.catalog.load import openrouter_price
+
+            live = openrouter_price(str(model))
+        except Exception:
+            live = None
+        if live and live.get("completion") is not None:
+            price = float(live["completion"]) * 1_000_000
     if price is None and not str(model).startswith("mock-"):
         return {
             "planning_cost_usd": 0.01,
@@ -381,12 +540,77 @@ def _planning_cost_fields(model: str, row: dict[str, Any] | None = None) -> dict
     return {"planning_cost_usd": cost, "planning_price_unknown": False, "planning_cost_note": ""}
 
 
+def _strength(row: dict[str, Any]) -> tuple:
+    name = str(row.get("model") or "").lower()
+    flagship = 0
+    for token, score in (("sonnet-5", 5), ("gpt-5", 5), ("opus", 4), ("sonnet-4.6", 3), ("gpt-4.1", 2)):
+        if token in name:
+            flagship = max(flagship, score)
+    del flagship
+    flagships = (
+        "anthropic/claude-sonnet-5.6",
+        "anthropic/claude-opus-4.6",
+        "openai/gpt-5.6",
+        "google/gemini-3-pro",
+        "anthropic/claude-sonnet-4.6",
+    )
+    model = str(row.get("model") or "")
+    try:
+        rank = flagships.index(model)
+    except ValueError:
+        rank = len(flagships) + 1
+    context = int(row.get("context_window") or row.get("context") or 0)
+    price = float(row.get("planning_cost_usd") or 0.0)
+    return (-rank, context, -price)
+
+
+def _parse_budget(raw: str) -> float:
+    text = raw.strip().replace("$", "").replace(",", "")
+    try:
+        return float(text)
+    except ValueError as exc:
+        raise RuntimeError("Enter a budget in US dollars, e.g. 1 or $1.") from exc
+
+
+def _ask_missing_keys(repos: list[Path]) -> None:
+    from model_selector.interactive import ask_secret
+
+    if not found_gateways():
+        key = ask_secret("No key was found. Paste your OpenRouter key. It stays hidden and is not saved: ").strip()
+        if not key:
+            raise RuntimeError("A key is required before any code is sent.")
+        os.environ["OPENROUTER_API_KEY"] = key
+    blob = _repo_text(repos).lower()
+    needed = (
+        ("groq", "GROQ_API_KEY", "Groq"),
+        ("anthropic", "ANTHROPIC_API_KEY", "Anthropic"),
+        ("openai", "OPENAI_API_KEY", "OpenAI"),
+    )
+    for token, env_name, label in needed:
+        if token in blob and not os.environ.get(env_name):
+            from model_selector.screens import print_next_steps
+
+            print(f"Question 1b of 8: {label} key", flush=True)
+            print(f"Your code calls {label}, but no {label} key is set.", flush=True)
+            via_openrouter = bool(os.environ.get("OPENROUTER_API_KEY"))
+            if via_openrouter:
+                skip = f"skip; {label} models will be tested through OpenRouter instead"
+            else:
+                skip = f"skip; {label} models will not be tested"
+            print_next_steps([("paste", f"your {label} key (hidden as you type)"), ("enter", skip), ("n", "stop")])
+            key = ask_secret(f"Paste your {label} key, or press Enter to skip: ").strip()
+            if key.lower() in {"n", "no"}:
+                raise RuntimeError("Stopped. No plan was written.")
+            if key:
+                os.environ[env_name] = key
+
+
 def _planning_cost_text(row: dict[str, Any]) -> str:
     cost = float(row.get("planning_cost_usd") or 0.0)
     note = str(row.get("planning_cost_note") or "")
     if note:
-        return f"estimated planning cost ${cost:.4f}; {note}"
-    return f"estimated planning cost ${cost:.4f}"
+        return f"about ${cost:.2f}; {note}"
+    return f"about ${cost:.2f}"
 
 
 def _limit_label(value: Any) -> str:

@@ -30,16 +30,35 @@ MIN_INTERVAL_S = float(os.environ.get("MODEL_SELECTOR_MIN_INTERVAL_S") or 0.05)
 _LAST_HOST_CALL: dict[str, float] = {}
 HOST_MIN_INTERVAL_S = {"api.groq.com": 2.0}
 MAX_RETRY_WAIT_S = 30.0
+MAX_RETRIES = 2  # initial attempt plus two backoff retries on transient HTTP errors
 
 
-def post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
+def request_timeout() -> float:
+    raw = os.environ.get("MODEL_SELECTOR_TIMEOUT")
+    if raw is not None and str(raw).strip() != "":
+        return max(0.1, float(raw))
+    return 60.0
+
+
+def timeout_failure_message(timeout: float | None = None) -> str:
+    limit = request_timeout() if timeout is None else timeout
+    if limit == int(limit):
+        return f"took longer than {int(limit)} seconds"
+    return f"took longer than {limit:g} seconds"
+
+
+def post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
+    if timeout is None:
+        timeout = request_timeout()
     data = _request("POST", url, headers, timeout, json_body=payload)
     if not isinstance(data, dict):
         raise RuntimeError("Expected JSON object from provider")
     return data
 
 
-def get_json(url: str, headers: dict[str, str], params: dict[str, Any] | None = None, timeout: float = 60.0) -> Any:
+def get_json(url: str, headers: dict[str, str], params: dict[str, Any] | None = None, timeout: float | None = None) -> Any:
+    if timeout is None:
+        timeout = request_timeout()
     return _request("GET", url, headers, timeout, params=params)
 
 
@@ -102,25 +121,31 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
     if network_forbidden():
         raise RuntimeError("offline mode forbids network calls")
     from model_selector.callguard import authorize_call, current_purpose
+    from model_selector.callguard_catalog import authorize_catalog_http
 
     purpose = current_purpose()
     if not purpose:
         raise RuntimeError(
             "A gateway call was blocked because this run has not named its purpose or approval. Nothing was sent."
         )
-    authorize_call(model="gateway", provider="gateway", purpose=purpose)
+    if purpose == "catalog lookup":
+        authorize_catalog_http(method=method, url=url, json_body=json_body, params=params)
+        approval_id = "catalog"
+    else:
+        approval_id = authorize_call(model="gateway", provider="gateway", purpose=purpose)
+    _ = approval_id
     _check_url(url)
     delay = 1.0
     last_error = "request failed"
-    # One retry only. A further retry needs a new approval, which this helper does not grant.
-    for attempt in range(2):
+    attempts = MAX_RETRIES + 1
+    for attempt in range(attempts):
         _pace(url)
         try:
             response = _send(method, url, headers, timeout, json_body=json_body, params=params)
             _mark(url)
             if response.status_code == 429 and _daily_quota_exhausted(response):
                 raise _NoRetry("provider returned HTTP 429 (daily quota exhausted)")
-            if response.status_code in {429, 500, 502, 503, 504} and attempt < 1:
+            if response.status_code in {429, 500, 502, 503, 504} and attempt < attempts - 1:
                 time.sleep(_retry_wait(response, delay))
                 delay *= 2
                 continue
@@ -137,17 +162,52 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
         except Exception as exc:
             # Never include headers or body text; they can carry credentials.
             _ = redact_headers(headers)
-            name = type(exc).__name__
-            if "Timeout" in name:
-                last_error = "provider timed out"
-            elif isinstance(exc, RuntimeError) and str(exc).startswith("provider "):
+            if _is_timeout(exc):
+                raise RuntimeError(timeout_failure_message(timeout))
+            read_failure = _plain_read_failure(exc)
+            if read_failure:
+                raise RuntimeError(read_failure)
+            if isinstance(exc, RuntimeError) and str(exc).startswith("provider "):
                 last_error = str(exc)
             else:
                 last_error = "provider request failed"
-        if attempt < 1:
+        if attempt < attempts - 1:
             time.sleep(delay)
             delay *= 2
     raise RuntimeError(last_error)
+
+
+def _plain_read_failure(exc: BaseException) -> str | None:
+    """Plain message when the response body cannot be decoded or parsed."""
+    import json
+
+    try:
+        import httpx
+    except Exception:
+        httpx = None  # type: ignore[assignment]
+    if isinstance(exc, json.JSONDecodeError):
+        return "provider response was not valid JSON"
+    if httpx is not None and isinstance(exc, (httpx.DecodingError, httpx.StreamConsumed)):
+        return "provider response could not be read"
+    name = type(exc).__name__
+    if name in {"DecodingError", "StreamConsumed"}:
+        return "provider response could not be read"
+    lowered = str(exc).lower()
+    if "decompressing" in lowered or "stream consumed" in lowered:
+        return "provider response could not be read"
+    return None
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    name = type(exc).__name__
+    if "Timeout" in name or "timed out" in str(exc).lower():
+        return True
+    try:
+        import httpx
+
+        return isinstance(exc, httpx.TimeoutException)
+    except Exception:
+        return False
 
 
 def _send(method: str, url: str, headers: dict[str, str], timeout: float, json_body=None, params=None):

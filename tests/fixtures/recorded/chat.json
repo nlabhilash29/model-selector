@@ -1,0 +1,12 @@
+{
+  "id": "gen-recorded",
+  "choices": [
+    {
+      "message": {
+        "role": "assistant",
+        "content": "{\"answer\":\"yes\"}"
+      }
+    }
+  ],
+  "usage": {"prompt_tokens": 20, "completion_tokens": 8, "cost": 0.0001}
+}

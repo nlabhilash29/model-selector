@@ -17,16 +17,34 @@ def gateway_model_ids(provider: str) -> list[str] | None:
     if name in {"mock", "code", ""}:
         return None
     try:
+        from model_selector import gateway_lists
+
         if name in {"openrouter-decisions", "decisions"}:
-            return _openrouter_decision_ids()
+            return gateway_lists.openrouter_decision_ids()
         if name in {"openrouter", "litellm", "router", "auto"}:
-            return _openrouter_ids()
+            return gateway_lists.openrouter_chat_ids()
         from model_selector.providers.registry import get_plugin
 
         plugin = get_plugin(name)
         return [str(row.get("id")) for row in plugin.list_models() if row.get("id")]
     except Exception:
         return None
+
+
+def is_decision_candidate(cand: Candidate) -> bool:
+    model = str(cand.model or "")
+    ident = str(cand.id or "")
+    if cand.tier == "decision" or cand.supports_decisions:
+        return True
+    if model.startswith("decision-") or ident.startswith("decision-"):
+        return True
+    if cand.provider in {"openrouter-decisions", "decisions"}:
+        return True
+    from model_selector.providers.model_ids import OPENROUTER_IDS
+
+    mapped = native_model_id(model, cand.provider or "openrouter")
+    decision_slugs = set(OPENROUTER_IDS.values())
+    return mapped in decision_slugs or model in decision_slugs
 
 
 def filter_listed_candidates(
@@ -57,18 +75,26 @@ def filter_listed_candidates(
         if not provider:
             messages.append(f"{cand.model}: no provider is set. Nothing is chosen for you.")
             continue
-        if provider not in cache:
-            cache[provider] = lookup(provider)
-        listed = cache[provider]
+        list_provider = provider
+        decision = is_decision_candidate(cand)
+        if decision and provider in {"", "openrouter", "openrouter-decisions", "litellm", "router", "auto", "decisions"}:
+            list_provider = "openrouter-decisions"
+        if list_provider not in cache:
+            cache[list_provider] = lookup(list_provider)
+        listed = cache[list_provider]
         if listed is None:
-            messages.append(
-                f"Could not read the {provider} model list; {cand.model} was not checked before the spend gate."
-            )
             kept.append(cand)
+            from model_selector.gateway_lists import availability_note_once
+
+            note = availability_note_once(list_provider or provider)
+            if note:
+                messages.append(note)
             continue
         known = set(listed)
         short = {item.split("/")[-1] for item in known}
-        if mapped in known or mapped.split("/")[-1] in short:
+        aliases = {native_model_id(cand.id, provider), native_model_id(str(cand.id).split(":", 1)[-1], provider)}
+        ids_ok = {mapped, cand.model, str(cand.id), str(cand.id).split(":", 1)[-1]} | aliases
+        if any(item in known or item.split("/")[-1] in short for item in ids_ok if item):
             kept.append(cand)
             continue
         messages.append(
@@ -82,21 +108,13 @@ def announce(messages: list[str]) -> None:
         print(message, file=sys.stderr)
 
 
-def _openrouter_ids() -> list[str]:
-    from model_selector.providers.hosts import OpenRouterPlugin
-
-    return [str(row.get("id")) for row in OpenRouterPlugin().list_models() if row.get("id")]
-
-
-def _openrouter_decision_ids() -> list[str]:
-    from model_selector.providers.http_util import env_key, get_json
-
-    headers = {}
-    key = env_key("OPENROUTER_API_KEY")
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-    data = get_json("https://openrouter.ai/api/v1/models?output_modalities=decisions", headers)
-    return [str(row.get("id")) for row in data.get("data") or [] if row.get("id")]
+def _gateway_label(provider: str) -> str:
+    name = str(provider or "").strip().lower()
+    if name in {"openrouter-decisions", "decisions"}:
+        return "OpenRouter decisions"
+    if name == "openrouter":
+        return "OpenRouter"
+    return provider or "gateway"
 
 
 def apply_model_ids(candidates: list[Candidate]) -> list[Candidate]:

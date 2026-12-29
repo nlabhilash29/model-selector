@@ -112,9 +112,12 @@ def require(gate: str, summary: dict[str, Any]) -> None:
     state = _STATE
     record = {"gate": gate, "summary": _safe_summary(summary)}
     state.summaries.append(record)
-    print(f"Approval required [{gate}]: {json.dumps(record['summary'], sort_keys=True)}", file=sys.stderr)
-    if state.plan_sha256:
-        print(f"Plan hash: {state.plan_sha256}", file=sys.stderr)
+    aliases_preview = {gate}
+    if gate in {"send", "spend", "judge"} and "plan" in state.flags:
+        aliases_preview.add("plan")
+    already = any(item in state.flags for item in aliases_preview) or state.approved_in_file(gate) or _preapproved(gate, summary)
+    if not already:
+        _print_plain_approval(gate, summary)
     if state.dry_run:
         _audit(gate, "dry-run", record["summary"], state)
         return
@@ -136,7 +139,22 @@ def require(gate: str, summary: dict[str, Any]) -> None:
     if stdin_is_interactive():
         from model_selector.interactive import ask
 
-        answer = ask(f"Approve {gate}? [y/N] ", optional=True).strip().lower()
+        from model_selector.interactive import ask_yes_no
+
+        from model_selector.screens import CHOICE_PROMPT, print_next_steps
+
+        print_next_steps(_approval_actions(gate))
+        answer = ask_yes_no(CHOICE_PROMPT)
+        if answer == "f" and gate in {"flow-send", "design-send"}:
+            for item in record["summary"].get("files") or []:
+                name = item.get("file") if isinstance(item, dict) else item
+                print(f"  {name}", flush=True)
+            print_next_steps(_approval_actions(gate))
+            answer = ask_yes_no(CHOICE_PROMPT)
+        if answer == "e" and gate == "flow":
+            print(f"Edit {record['summary'].get('file')}, then accept the list.", flush=True)
+            print_next_steps(_approval_actions(gate))
+            answer = ask_yes_no(CHOICE_PROMPT)
         if answer in {"y", "yes"}:
             state.flags.add(gate)
             _audit(gate, "approved", record["summary"], state)
@@ -149,9 +167,72 @@ def require(gate: str, summary: dict[str, Any]) -> None:
         raise ApprovalRequired(f"Gate {gate} was not approved. Nothing further was done.")
     _audit(gate, "blocked", record["summary"], state)
     raise ApprovalRequired(
-        f"Gate {gate} needs explicit approval. Re-run with --approve-{gate} "
-        f"or a reviewed approvals file bound to this plan hash. A blanket yes is not accepted."
+        "This step needs your approval before anything is sent. Re-run and approve it, or pass the matching approval flag."
     )
+
+
+def _approval_actions(gate: str) -> list[tuple[str, str]]:
+    if gate in {"flow-send", "design-send"}:
+        return [("y", "send the code"), ("n", "stop"), ("f", "see the list of files that will be sent")]
+    if gate == "flow":
+        return [("y", "accept this list"), ("n", "stop")]
+    if gate == "plan":
+        return [("y", "run the test"), ("c", "change the models for a step"), ("n", "stop here (nothing more is spent)")]
+    return [("y", "continue"), ("n", "stop")]
+
+
+def _approval_prompt(gate: str) -> str:
+    return "Your choice: "
+
+
+def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
+    if gate in {"flow-send", "design-send"}:
+        files = summary.get("files") or []
+        skipped = summary.get("skipped") or []
+        path = summary.get("path") or "this project"
+        print("Question 5 of 8: Send your code for review?", flush=True)
+        print(
+            f"To work out your agent's steps, model-selector will send your code to {summary.get('model')} through {summary.get('host')}.",
+            flush=True,
+        )
+        chars = int(summary.get("chars") or 0)
+        kb = max(1, round(chars / 1024)) if chars else 0
+        repos = summary.get("repos") or []
+        if repos:
+            print("What's sent:", flush=True)
+            for item in repos:
+                print(f"  {item.get('files')} files from {item.get('path')} (about {item.get('kb')} KB)", flush=True)
+        else:
+            print(f"What's sent: {len(files)} files from {path} (about {kb} KB)", flush=True)
+        if skipped:
+            print("Left out: " + ", ".join(str(item) for item in skipped), flush=True)
+        else:
+            print("Left out: none", flush=True)
+        cost = summary.get("estimated_cost_usd")
+        print(f"Estimated cost: about ${float(cost or 0):.4f}", flush=True)
+        print("Nothing is sent until you type y.", flush=True)
+        return
+    if gate == "flow":
+        from model_selector.call_groups import review_lines
+
+        if summary.get("_reviewed"):
+            return
+        groups = summary.get("groups") or []
+        if groups:
+            agents = {call.get("agent") for group in groups for call in group.get("calls") or []}
+            call_count = sum(len(group.get("calls") or []) for group in groups)
+            for line in review_lines(groups, call_count=call_count, agent_count=len([item for item in agents if item])):
+                print(line, flush=True)
+            return
+        print("Question 6 of 8: Did I find all your model calls?", flush=True)
+        return
+    if gate == "plan":
+        print("Question 8 of 8: Run the test?", flush=True)
+        return
+    if gate == "pr":
+        print("One last step: create a pull request?", flush=True)
+        return
+    print("Please confirm this step.", flush=True)
 
 
 _PREAPPROVALS: list[dict[str, Any]] = []

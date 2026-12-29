@@ -39,7 +39,7 @@ A live Plan or Audit needs a reasoning model. There is no default model and no d
 
 If you decline the send, or the reasoning model fails or returns nothing usable, the run stops and writes no plan. `--offline` stays local and labels the result as offline test output, not a real plan. Structured YAML task blocks in a design doc stay exactly as written. `--no-reasoned-flow` means the run will use only those YAML steps. If the doc has none, the run stops.
 
-No model call runs without an approval already given in this run. A first interactive run asks six times: the test budget, the summary, the code or doc send, the flow review, the run plan, and the pull request. The summary offers three reasoning models from your gateways. The run plan lists each step's candidates, gateway, sample cases, and cost against the budget. One run-plan approval covers synthetic generation and the spend cap. A repeat run with a saved config asks three times, and asks for the flow review again only when the steps changed. A limit is **Must meet** or **Preferred**. Matching `preapprovals` let a CI run ask nothing.
+No model call runs without an approval already given in this run. A first interactive run asks one question per screen. It starts with the budget, for example `1` or `$1`. Before any code is sent, it says which model will read the code and waits for `y`. The summary offers three reasoning models from your gateways. The run plan lists each step's candidates, gateway, sample cases, and cost against the budget. One run-plan approval covers synthetic generation and the spend cap. A repeat run with a saved config asks three times, and asks for the flow review again only when the steps changed. A limit is **Must meet** or **Preferred**. Matching `preapprovals` let a CI run ask nothing.
 
 ## Quickstart
 
@@ -71,7 +71,23 @@ model-selector audit path/to/your-repo \
 ```
 
 
-For a live run, you choose the gateway and the models. LiteLLM, OpenRouter, Azure OpenAI, and OpenAI are supported. Keys stay in the environment.
+For a live run, you choose the gateway and the models. Keys stay in the environment.
+
+## Gateway support for this alpha
+
+| Status | Gateways |
+| --- | --- |
+| Supported and tested | OpenRouter, Anthropic direct, LiteLLM |
+| Experimental | Azure OpenAI, Gemini (not yet tested with a live account) |
+| Coming next | Amazon Bedrock |
+
+Groq stays in the code. It is not listed as supported until a live check passes. OpenAI direct also stays in the code and is not in the alpha supported list.
+
+## Known issues for this alpha
+
+- Azure OpenAI and Gemini are Experimental. They are in the code, but they have not been tested with a live account.
+- Amazon Bedrock is not supported in this release.
+- Live runs do not work behind an HTTP proxy. The network guard connects directly and ignores `HTTPS_PROXY`.
 
 ## Add your own model gateway
 
@@ -134,7 +150,7 @@ Nothing paid runs without approval. The ordered flow is `model-selector flow`.
 
 ## Privacy
 
-Before a case is sent to a model, the tool scrubs emails, phone numbers, and similar identifiers. You can list catalog terms that should stay readable. Reports keep scores and model names. They do not print raw case text.
+Before a case is sent to a model, the tool scrubs emails, phone numbers, and similar identifiers. You can list catalog terms that should stay readable. Reports show scores, model names, and the test inputs and answers, after that scrubbing. `answers.json` holds each model's answers and is readable only by you on macOS and Linux. Scrubbing can miss things, so read a report before you share it, and keep the output folder out of version control.
 
 ## How to read the results
 
@@ -150,6 +166,8 @@ If Audit finds no call sites, it warns and asks you to declare wrappers or call 
 ## Cost
 
 You set the budget. The tool estimates the run before any paid call and stops if the estimate is over the cap you approved.
+
+The estimate is approximate. It adds a 1.2× margin (`estimate_safety_margin` in the config) and does not include the calls that draft the flow and suggest models. On OpenRouter it uses the listed price of each model.
 
 ## Samples
 

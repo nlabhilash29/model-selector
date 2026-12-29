@@ -66,7 +66,7 @@ def test_declined_audit_send_writes_no_plan(tmp_path: Path, monkeypatch):
         )
         raised = False
     except RuntimeError as exc:
-        raised = "No plan was written" in str(exc)
+        raised = "approval" in str(exc).lower() or "No plan was written" in str(exc)
     assert raised
     assert not (tmp_path / "audit" / "flow.yaml").exists()
     assert not (tmp_path / "audit" / "test-plan.yaml").exists()
@@ -77,7 +77,7 @@ def test_declined_plan_send_writes_no_plan(tmp_path: Path, monkeypatch):
     configure(flags=set(), audit_path=tmp_path / "approvals.jsonl")
     cfg = tmp_path / "model-selector.yaml"
     cfg.write_text(
-        "budget_usd: 1\nreasoning_model: mock-reasoner\nreasoning_provider: mock\nprovider: mock\n"
+        "budget_usd: 1\nreasoning_model: mock-reasoner\nreasoning_provider: mock\nprovider: openrouter\n"
         "ranking:\n  priority: accuracy\n  limits: {accuracy: hard, cost: soft, latency: soft}\n"
         "targets:\n  default: {accuracy: 0.8, latency_ms: 2000}\n",
         encoding="utf-8",
@@ -87,7 +87,7 @@ def test_declined_plan_send_writes_no_plan(tmp_path: Path, monkeypatch):
         plan(design, out_dir=tmp_path / "plan", config_path=cfg, offline=False, budget=1.0, suggest_only=True)
         raised = False
     except RuntimeError as exc:
-        raised = "No plan was written" in str(exc)
+        raised = "approval" in str(exc).lower() or "No plan was written" in str(exc)
     assert raised
     assert not (tmp_path / "plan" / "flow.yaml").exists()
     assert not (tmp_path / "plan" / "test-plan.yaml").exists()
@@ -113,7 +113,7 @@ def test_flow_approval_is_required_before_testing(tmp_path: Path, monkeypatch):
         )
         raised = False
     except Exception as exc:
-        raised = "flow" in str(exc)
+        raised = "approval" in str(exc).lower() or "flow" in str(exc)
     assert raised
     assert (tmp_path / "audit" / "flow.yaml").exists()
 

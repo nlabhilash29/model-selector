@@ -127,9 +127,11 @@ class RouterProvider(Provider):
             "decisions",
         }:
             return self.decide(candidate, task, case_input)
-        from model_selector.callguard import current_purpose, guard_model_call, log_call
+        from model_selector.callguard import call_estimate, current_purpose, estimate_call_usd, guard_model_call, log_call
 
-        approval_id = guard_model_call(candidate)
+        estimate = estimate_call_usd(candidate.model, candidate.provider, prompt, candidate.max_tokens)
+        with call_estimate(estimate):
+            approval_id = guard_model_call(candidate)
         plugin = _plugin_for(candidate)
         output = plugin.complete(candidate, task, case_input, prompt)
         log_call(
@@ -165,7 +167,11 @@ class RouterProvider(Provider):
         from model_selector.callguard import current_purpose, guard_model_call, log_call
         from model_selector.providers.decisions import decide_with_adapter
 
-        approval_id = guard_model_call(candidate)
+        from model_selector.callguard import call_estimate, estimate_call_usd
+
+        estimate = estimate_call_usd(candidate.model, candidate.provider, str(case_input), candidate.max_tokens)
+        with call_estimate(estimate):
+            approval_id = guard_model_call(candidate)
         output = decide_with_adapter(candidate, task, case_input)
         log_call(
             model=candidate.model,
@@ -239,11 +245,10 @@ def _test_provider(name: str) -> dict[str, Any]:
 
 def discover_models() -> list[dict[str, Any]]:
     """List models from every configured provider. Failures are recorded, not raised."""
-    from model_selector.callguard import authorize_call, call_purpose, current_purpose
+    from model_selector.callguard import call_purpose, current_purpose
 
     purpose = current_purpose() or "catalog lookup"
     with call_purpose(purpose):
-        authorize_call(model="gateway model list", provider="gateway", purpose=purpose)
         return _discover_models()
 
 

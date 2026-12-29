@@ -268,6 +268,9 @@ def _from_model(
         "price_source": model.get("price_source") or "catalog-prior",
         "available": model.get("available"),
     }
+    structured = task.task_type in {"rank", "extraction", "pick_one", "yes_no"} or candidate["output_mode"] in {"json", "strict_schema"}
+    if structured:
+        candidate["max_tokens"] = max(int(candidate["max_tokens"] or 0), 1200)
     return {
         "role": role,
         "why": why,

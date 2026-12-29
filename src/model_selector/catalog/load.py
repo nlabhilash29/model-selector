@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
+import urllib.parse
+import urllib.request
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -176,21 +179,31 @@ def _model_ids(model: dict[str, Any]) -> list[str]:
     return [i for i in ids if i]
 
 
-def _fetch_openrouter_models() -> dict[str, dict[str, float]]:
-    # Public model list; a key is optional. Short timeout so suggest stays snappy.
-    from model_selector.providers.http_util import get_json
+_OPENROUTER_CACHE: dict[str, dict[str, Any]] | None = None
 
-    headers = {}
-    key = os.environ.get("OPENROUTER_API_KEY")
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-    payload = get_json("https://openrouter.ai/api/v1/models", headers, timeout=8.0)
-    out: dict[str, dict[str, float]] = {}
+
+def public_openrouter_models() -> dict[str, dict[str, Any]]:
+    """Read the public OpenRouter model list. No key is required."""
+    global _OPENROUTER_CACHE
+    if _OPENROUTER_CACHE is not None:
+        return _OPENROUTER_CACHE
+    url = "https://openrouter.ai/api/v1/models"
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname != "openrouter.ai":
+        raise RuntimeError("The OpenRouter model list URL is not allowed.")
+    request = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=8.0) as response:  # nosec B310
+        payload = json.loads(response.read().decode("utf-8"))
+    out: dict[str, dict[str, Any]] = {}
     for row in payload.get("data") or []:
         mid = row.get("id")
-        pricing = row.get("pricing") or {}
         if not mid:
             continue
+        pricing = row.get("pricing") or {}
+        architecture = row.get("architecture") or {}
         try:
             prompt = float(pricing.get("prompt")) if pricing.get("prompt") is not None else None
             completion = float(pricing.get("completion")) if pricing.get("completion") is not None else None
@@ -201,8 +214,63 @@ def _fetch_openrouter_models() -> dict[str, dict[str, float]]:
             context_n = int(context) if context is not None else None
         except (TypeError, ValueError):
             context_n = None
-        out[mid] = {"prompt": prompt, "completion": completion, "context_length": context_n}
+        modality = str(architecture.get("modality") or architecture.get("output_modalities") or "text")
+        out[str(mid)] = {
+            "prompt": prompt,
+            "completion": completion,
+            "context_length": context_n,
+            "modality": modality,
+            "name": row.get("name") or mid,
+        }
+    _OPENROUTER_CACHE = out
     return out
+
+
+def plain_model_id(model_id: str) -> bool:
+    """True for a stable chat model id, not a variant or a moving alias."""
+    text = str(model_id or "")
+    lowered = text.lower()
+    if text.startswith("~") or lowered.endswith("-latest"):
+        return False
+    if any(lowered.endswith(suffix) for suffix in (":batch", ":free", ":beta", ":extended", ":tee")):
+        return False
+    if ":" in text.split("/")[-1]:
+        return False
+    return True
+
+
+def openrouter_chat_models() -> list[dict[str, Any]]:
+    """Text chat models from the public list, with prices."""
+    rows = []
+    for model_id, row in public_openrouter_models().items():
+        modality = str(row.get("modality") or "text").lower()
+        if "text" not in modality and modality not in {"", "text"}:
+            continue
+        lowered = model_id.lower()
+        if not plain_model_id(model_id) or any(token in lowered for token in ("embed", "whisper", "tts", "image", "dall-e", "lyria", "music", "audio")):
+            continue
+        if "text" not in modality and modality not in {"", "text"}:
+            continue
+        if row.get("context_length") and int(row["context_length"]) < 8000:
+            continue
+        rows.append({"id": model_id, **row})
+    return rows
+
+
+def openrouter_price(model: str) -> dict[str, Any] | None:
+    listed = public_openrouter_models()
+    if model in listed:
+        return listed[model]
+    short = model.split("/")[-1]
+    for model_id, row in listed.items():
+        if model_id.split("/")[-1] == short:
+            return row
+    return None
+
+
+def _fetch_openrouter_models() -> dict[str, dict[str, float]]:
+    # Public model list; a key is optional. Short timeout so suggest stays snappy.
+    return public_openrouter_models()
 
 
 def models_by_class(catalog: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:

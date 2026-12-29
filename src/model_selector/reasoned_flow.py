@@ -87,11 +87,15 @@ def draft_design_flow(
             "chars": len(cleaned),
             "lines": cleaned.count("\n") + 1,
             "repos": [str(path) for path in (repos or [])],
+            "files": [{"file": "design doc"}],
+            "path": "the design doc",
+            "skipped": [],
         },
     )
     from model_selector.callguard import record_approval
 
     record_approval("design-send", {"model": resolved["model"], "host": resolved["provider"]})
+    cfg["_out_dir"] = str(out_dir)
     drafted = _live_design_draft(cleaned, cfg, sites or [])
     if not drafted:
         raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
@@ -130,7 +134,14 @@ def draft_flow(
         from model_selector.gates import require
 
         require("flow-send", summary)
-        drafted = _live_draft(packets, cfg, design_text)
+        cfg["_out_dir"] = str(out_dir)
+        from model_selector.interactive import progress_work
+        from model_selector.reasoner import resolve_reasoning
+
+        model = str(resolve_reasoning(cfg).get("model") or "the reasoning model")
+        short = model.split("/")[-1]
+        with progress_work(f"Asking {short} to map your model calls…"):
+            drafted = _live_draft(packets, cfg, design_text)
         if not drafted:
             raise RuntimeError("The reasoning model did not return a flow. No plan was written.")
         source = "reasoner"
@@ -147,11 +158,30 @@ def draft_flow(
         )
     drafted["source"] = source
     drafted["send_manifest"] = manifest
+    from model_selector.call_groups import group_calls
+
+    drafted["groups"] = group_calls(sites, repos, cfg, drafted.get("groups") if isinstance(drafted.get("groups"), list) else None)
     _write_flow(out_dir / "flow.yaml", drafted)
     return drafted
 
 
-def approve_flow(out_dir: Path, *, interactive_ok: bool = True, previous: list[str] | None = None) -> dict[str, Any]:
+def _flow_label(step_id: str) -> str:
+    text = step_id.replace("_", " ").replace("-", " ").strip()
+    parts = text.split()
+    if parts and parts[0].lower() == "step" and len(parts) > 1 and parts[1].isdigit():
+        text = " ".join(parts[2:])
+    return text[:1].upper() + text[1:] if text else step_id
+
+
+def approve_flow(
+    out_dir: Path,
+    *,
+    interactive_ok: bool = True,
+    previous: list[str] | None = None,
+    sites: list[CallSite] | None = None,
+    repos: list[Path] | None = None,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Require the developer to approve flow.yaml. An edited file is re-read."""
     path = Path(out_dir) / "flow.yaml"
     if not path.exists():
@@ -164,15 +194,34 @@ def approve_flow(out_dir: Path, *, interactive_ok: bool = True, previous: list[s
         flow["approved"] = True
         _write_flow(path, flow)
         return flow
-    require(
-        "flow",
-        {
-            "steps": [step.get("id") for step in flow.get("steps") or []],
-            "links": len(flow.get("links") or []),
-            "file": str(path),
-            "edit": "Reorder, rename, merge, split, or delete steps in flow.yaml, then approve.",
-        },
-    )
+    from model_selector.call_groups import group_calls, review_groups
+    from model_selector.gates import current
+    from model_selector.interactive import stdin_is_interactive
+
+    groups = flow.get("groups") if isinstance(flow.get("groups"), list) else None
+    if not groups:
+        groups = group_calls(sites or [], repos or [], cfg or {}, None)
+        flow["groups"] = groups
+    summary = {
+        "steps": [
+            {
+                "id": step.get("id"),
+                "name": _flow_label(str(step.get("id") or "")),
+                "purpose": step.get("purpose") or step.get("task_type") or "No description.",
+            }
+            for step in flow.get("steps") or []
+        ],
+        "groups": groups,
+        "file": str(path),
+    }
+    state = current()
+    if interactive_ok and stdin_is_interactive() and "flow" not in state.flags and groups:
+        groups = review_groups(groups, list(sites or []), list(repos or []), cfg or {})
+        flow["groups"] = groups
+        _write_flow(path, flow)
+        state.flags.add("flow")
+        summary["_reviewed"] = True
+    require("flow", summary)
     # Re-read in case the developer edited the file before approving.
     flow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     flow["approved"] = True
@@ -352,16 +401,44 @@ def _send_summary(manifest: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
     from model_selector.reasoner import resolve_reasoning
 
     resolved = resolve_reasoning(cfg)
+    from model_selector.callguard import estimate_call_usd
+
+    files = manifest.get("files") or []
+    path = ""
+    if files and isinstance(files[0], dict):
+        path = str(files[0].get("repo") or files[0].get("file") or "")
+    grouped: dict[str, dict[str, Any]] = {}
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+        repo = str(item.get("repo") or path or "this project")
+        row = grouped.setdefault(repo, {"path": repo, "files": 0, "chars": 0})
+        row["files"] += 1
+        row["chars"] += int(item.get("chars") or 0)
+    repos = []
+    for row in grouped.values():
+        chars = int(row["chars"])
+        repos.append({"path": row["path"], "files": row["files"], "kb": max(1, round(chars / 1024)) if chars else 0})
+    prompt_guess = "x" * int(manifest.get("chars") or 0)
+    cost = estimate_call_usd(resolved["model"], resolved["provider"], prompt_guess, 4000)
     return {
         "model": resolved["model"],
         "host": resolved["provider"],
-        "files": manifest.get("files") or [],
+        "files": files,
         "chars": manifest.get("chars") or 0,
-        "skipped": len(manifest.get("skipped") or []),
+        "skipped": manifest.get("skipped") or [],
+        "path": path or "this project",
+        "repos": repos,
+        "estimated_cost_usd": cost,
     }
 
 
-def _live_draft(packets: list[dict[str, Any]], cfg: dict[str, Any], design_text: str | None) -> dict[str, Any] | None:
+def _live_draft(
+    packets: list[dict[str, Any]],
+    cfg: dict[str, Any],
+    design_text: str | None,
+    out_dir: Path | None = None,
+) -> dict[str, Any] | None:
     from model_selector.models import Candidate, TaskSpec
     from model_selector.providers.registry import RouterProvider
 
@@ -375,12 +452,17 @@ def _live_draft(packets: list[dict[str, Any]], cfg: dict[str, Any], design_text:
     prompt = (
         "Draft the agent flow as JSON with keys steps, links, mismatches. "
         "Each step has id, purpose, task_type, repo, from_steps, feeds, confidence. "
-        "Each link has from, to, confidence. Use only the supplied call sites.\n"
+        "Each link has from, to, confidence. Use only the supplied call sites. "
+        "Also return groups: each group is one kind of work, with name and calls as file, function, line, and agent. "
+        "Name each group with a verb phrase that says the job, such as Classify the request. "
+        "Mark a group shared when several agents use it.\n"
         + json.dumps({"call_sites": packets, "design": (design_text or "")[:4000]})
     )
-    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider)
+    # 512 tokens cuts off a flow of 7 to 20 call sites. 4000 leaves room for steps and links.
+    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider, max_tokens=4000)
     task = TaskSpec(id="flow", name="flow", task_type="extraction")
     last = "The reasoning model did not return a flow."
+    raw_reply = ""
     for _attempt in range(2):
         try:
             from model_selector.callguard import call_purpose
@@ -402,16 +484,12 @@ def _live_draft(packets: list[dict[str, Any]], cfg: dict[str, Any], design_text:
         if getattr(output, "error", None):
             last = str(output.error)
             continue
-        parsed = output.parsed if isinstance(output.parsed, dict) else None
-        if not parsed and output.text:
-            try:
-                parsed = json.loads(output.text)
-            except json.JSONDecodeError:
-                parsed = None
-        if isinstance(parsed, dict) and parsed.get("steps"):
+        raw_reply = str(getattr(output, "text", "") or "")
+        parsed = _flow_from_reply(output)
+        if parsed is not None:
             return parsed
         last = "The reasoning model returned output that could not be parsed."
-    raise RuntimeError(f"{last} No plan was written.")
+    _stop_unparsed_flow(last, raw_reply, cfg, out_dir)
 
 
 def _site_ref(site: CallSite) -> dict[str, Any]:
@@ -423,7 +501,12 @@ def _write_flow(path: Path, flow: dict[str, Any]) -> None:
     restrict_file(path)
 
 
-def _live_design_draft(design_text: str, cfg: dict[str, Any], sites: list[CallSite]) -> dict[str, Any] | None:
+def _live_design_draft(
+    design_text: str,
+    cfg: dict[str, Any],
+    sites: list[CallSite],
+    out_dir: Path | None = None,
+) -> dict[str, Any] | None:
     from model_selector.models import Candidate, TaskSpec
     from model_selector.providers.registry import RouterProvider
 
@@ -441,9 +524,11 @@ def _live_design_draft(design_text: str, cfg: dict[str, Any], sites: list[CallSi
         "Each link has from, to, confidence. Reconcile the design doc with any call sites.\n"
         + json.dumps({"design": design_text, "call_sites": [_site_ref(site) for site in sites]})
     )
-    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider)
+    # Same ceiling as the code-flow draft, so a reconciled design flow is not cut off.
+    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider, max_tokens=4000)
     task = TaskSpec(id="flow", name="flow", task_type="extraction")
     last = "The reasoning model did not return a flow."
+    raw_reply = ""
     for _attempt in range(2):
         try:
             from model_selector.callguard import call_purpose
@@ -465,15 +550,38 @@ def _live_design_draft(design_text: str, cfg: dict[str, Any], sites: list[CallSi
         if getattr(output, "error", None):
             last = str(output.error)
             continue
-        parsed = output.parsed if isinstance(getattr(output, "parsed", None), dict) else None
-        if not parsed and getattr(output, "text", None):
-            try:
-                parsed = json.loads(output.text)
-            except json.JSONDecodeError:
-                parsed = None
-        if isinstance(parsed, dict) and parsed.get("steps"):
+        raw_reply = str(getattr(output, "text", "") or "")
+        parsed = _flow_from_reply(output)
+        if parsed is not None:
             return parsed
         last = "The reasoning model returned output that could not be parsed."
+    _stop_unparsed_flow(last, raw_reply, cfg, out_dir)
+
+
+def _flow_from_reply(output: Any) -> dict[str, Any] | None:
+    from model_selector.reasoner import parse_reasoning_json
+
+    parsed = output.parsed if isinstance(getattr(output, "parsed", None), dict) else None
+    if not (isinstance(parsed, dict) and parsed.get("steps")):
+        parsed = parse_reasoning_json(str(getattr(output, "text", "") or ""))
+    if isinstance(parsed, dict) and parsed.get("steps"):
+        return parsed
+    return None
+
+
+def _stop_unparsed_flow(last: str, raw_reply: str, cfg: dict[str, Any], out_dir: Path | None) -> None:
+    folder = out_dir or cfg.get("_out_dir")
+    saved = ""
+    if raw_reply and folder:
+        path = Path(folder) / "flow-reply.txt"
+        safe_write_text(path, redact_text(raw_reply), scrubbed=False)
+        saved = str(path)
+    if "could not be parsed" in last and saved:
+        raise RuntimeError(
+            "The reasoning model replied in a form this tool could not read.\n"
+            f"Nothing was charged beyond that model call. The reply was saved to {saved}.\n"
+            "Try again, or pick a different reasoning model."
+        )
     raise RuntimeError(f"{last} No plan was written.")
 
 

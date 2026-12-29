@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -30,6 +31,7 @@ PURPOSE_ALSO = {
 }
 
 _PURPOSE: ContextVar[str] = ContextVar("model_selector_purpose", default="")
+_PENDING_ESTIMATE: ContextVar[float | None] = ContextVar("model_selector_estimate", default=None)
 _APPROVALS: list[dict[str, Any]] = []
 _CALLS: list[dict[str, Any]] = []
 _SPENT = 0.0
@@ -87,6 +89,35 @@ def current_purpose() -> str:
     return _PURPOSE.get() or ""
 
 
+def estimate_call_usd(model: str, provider: str, prompt: str, max_tokens: int | None) -> float:
+    """Cost of one call from prompt size plus the reply limit, at the model's price."""
+    from model_selector.models import Candidate
+    from model_selector.pricing import estimate_call_cost
+
+    input_tokens = max(1, (len(prompt or "") + 3) // 4)
+    output_tokens = int(max_tokens or 512)
+    candidate = Candidate(id="estimate", tier="frontier", model=model, provider=provider, max_tokens=output_tokens)
+    try:
+        from model_selector.catalog.load import openrouter_price
+
+        live = openrouter_price(model)
+    except Exception:
+        live = None
+    if live and live.get("prompt") is not None and live.get("completion") is not None:
+        candidate.input_cost_per_mtok = float(live["prompt"]) * 1_000_000
+        candidate.output_cost_per_mtok = float(live["completion"]) * 1_000_000
+    return float(estimate_call_cost(candidate, input_tokens, output_tokens))
+
+
+@contextmanager
+def call_estimate(amount: float) -> Iterator[None]:
+    token = _PENDING_ESTIMATE.set(float(amount))
+    try:
+        yield
+    finally:
+        _PENDING_ESTIMATE.reset(token)
+
+
 def is_local_candidate(model: str, provider: str) -> bool:
     return provider in {"mock", "code"} or str(model).startswith("mock-")
 
@@ -96,6 +127,11 @@ def authorize_call(*, model: str, provider: str, purpose: str | None = None) -> 
     if is_local_candidate(model, provider):
         return "local"
     wanted = purpose or current_purpose()
+    if wanted == "catalog lookup":
+        raise RuntimeError(
+            "A catalog lookup was blocked because it is not tied to an allowlisted model-list GET. "
+            "Nothing was sent."
+        )
     if not wanted:
         raise RuntimeError(
             "A model call was blocked because it has no purpose and no approval. "
@@ -125,6 +161,12 @@ def authorize_call(*, model: str, provider: str, purpose: str | None = None) -> 
         raise RuntimeError(
             f"The spend cap of ${_CAP:.4f} is already used. No further model call was sent."
         )
+    estimate = _PENDING_ESTIMATE.get()
+    if _CAP is not None and estimate is not None and _SPENT + float(estimate) > _CAP + 1e-12:
+        raise RuntimeError(
+            f"This call would cost about ${float(estimate):.4f}, more than the "
+            f"${max(0.0, _CAP - _SPENT):.4f} left in the budget. Nothing was sent."
+        )
     return str(match["id"])
 
 
@@ -140,6 +182,7 @@ def log_call(
     cost = float(cost_usd or 0.0)
     _SPENT += cost
     row = {
+        "ts": datetime.now(timezone.utc).isoformat(),
         "model": model,
         "provider": provider,
         "purpose": purpose,
@@ -158,6 +201,10 @@ def log_call(
             f"This call brought spend to ${_SPENT:.4f}, over the cap of ${_CAP:.4f}. "
             "No further model call was sent."
         )
+
+
+def spent_usd() -> float:
+    return float(_SPENT)
 
 
 def guard_model_call(candidate: Any, *, purpose: str | None = None) -> str:

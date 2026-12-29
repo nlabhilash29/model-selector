@@ -131,7 +131,37 @@ def ensure_run_settings(
     if cfg.get("budget_usd") is None:
         if not interactive:
             raise RuntimeError("Test budget is required. Pass --budget or set budget_usd in the config. There is no default.")
-        cfg["budget_usd"] = _prompt_float("Test budget (USD spend cap): ", required=True)
+        print("Question 1 of 8: What is your test budget?", flush=True)
+        from model_selector.interactive import ask
+        from model_selector.screens import print_next_steps
+
+        while True:
+            print_next_steps(
+                [
+                    ("number", "set your budget"),
+                    ("n", "stop"),
+                ]
+            )
+            try:
+                raw = ask("Type a number in US dollars, like 1 or 0.50: ").strip()
+            except Exception as exc:
+                if exc.__class__.__name__ == "NoInteractiveInput":
+                    raise RuntimeError("A budget is required. No interactive input is available.") from exc
+                raise
+            if raw.lower() in {"n", "no"}:
+                raise RuntimeError("Stopped. No budget was set.")
+            if not raw:
+                print("Type a budget in US dollars. A bare Enter does not set one.", flush=True)
+                continue
+            try:
+                cfg["budget_usd"] = float(raw.replace("$", "").replace(",", ""))
+            except ValueError:
+                print("Type a number in US dollars, like 1 or 0.50.", flush=True)
+                continue
+            if cfg["budget_usd"] <= 0:
+                print("The budget must be greater than 0.", flush=True)
+                continue
+            break
         cfg["_budget_asked"] = True
     if interactive and not cfg.get("_setup_confirmed"):
         # The summary screen fills the remaining visible defaults after the user accepts them.
@@ -256,4 +286,4 @@ def _prompt_float(prompt: str, *, required: bool) -> float:
         if required:
             raise RuntimeError(prompt.strip() + " A number is required. There is no default.")
         return 0.0
-    return float(raw)
+    return float(raw.replace("$", "").replace(",", ""))

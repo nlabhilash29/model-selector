@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -83,9 +84,9 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
             "",
             f"- Estimated: ${budget.get('estimated_usd', 0):.4f}",
             f"- Raw estimate: ${budget.get('raw_estimated_usd', budget.get('estimated_usd', 0)):.4f}",
-            f"- Safety margin: {budget.get('safety_margin', 1):.2f} (${budget.get('margin_usd', 0):.4f})",
+            f"- Extra room added to the estimate: ${budget.get('margin_usd', 0):.4f}",
             f"- Cap: ${budget.get('cap_usd', 0):.4f}",
-            f"- Spent: ${budget.get('spent_usd', 0):.4f}"
+            f"- Spent: {_money(budget.get('spent_usd', 0))}"
             + (f" ({budget.get('cost_source')})" if budget.get("cost_source") else ""),
             f"- Planned calls: {budget.get('n_calls', 0)}",
             "",
@@ -99,7 +100,15 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
     lines += ["## Results", ""]
     ranking = run.get("ranking") or {}
     if ranking:
-        lines.append(f"Chosen priority: {ranking.get('priority')}. Limits: {ranking.get('limits')}.")
+        lines.append(f"Chosen priority: {ranking.get('priority')}.")
+        limits = ranking.get("limits") or {}
+        if isinstance(limits, dict) and limits:
+            bits = []
+            for key, value in limits.items():
+                label = {"accuracy": "accuracy", "cost": "cost", "latency": "speed"}.get(str(key), str(key))
+                need = "must meet" if str(value) in {"hard", "must_meet"} else "preferred"
+                bits.append(f"{label} is {need}")
+            lines.append("Targets: " + "; ".join(bits) + ".")
         lines.append(
             "Must meet: a model that misses this is ruled out. "
             "Preferred: a model that misses this can still be picked; the report flags the miss."
@@ -108,7 +117,7 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
     for task in run.get("decisions") or []:
         evidence = task.get("evidence") or {}
         lines.append(
-            f"- {task.get('task_id')}: accuracy target {evidence.get('quality_bar', task.get('accuracy_target', 'not set'))}, "
+            f"- {task.get('group_name') or task.get('task_id')}: accuracy target {evidence.get('quality_bar', task.get('accuracy_target', 'not set'))}, "
             f"speed target {evidence.get('latency_budget_ms', task.get('max_latency_ms', 'not set'))} ms"
         )
     lines.append("")
@@ -121,10 +130,17 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         pick = task.get("pick") or {}
         fallback = task.get("fallback") or {}
         evidence = task.get("evidence") or {}
-        lines += [
-            f"### {task.get('task_id')} ({task.get('task_type')})",
-            "",
-        ]
+        from model_selector.call_groups import agent_suffix
+
+        title = str(task.get("group_name") or task.get("name") or task.get("task_id"))
+        agents = list(task.get("agents") or [])
+        heading = agent_suffix(agents, width=80, prefix=f"### {title}") if len(agents) > 1 else [f"### {title}"]
+        lines += heading + [""]
+        if len(agents) > 1:
+            for override in task.get("agent_overrides") or []:
+                lines.append(f"- For {override.get('agent')}, {override.get('model')} scores better.")
+            if task.get("agent_overrides"):
+                lines.append("")
         evidence_targets = task.get("evidence") or {}
         lines += [
             f"- Accuracy target: {evidence_targets.get('quality_bar', task.get('accuracy_target', 'not set'))}",
@@ -133,66 +149,78 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         ]
         if task.get("message") == "No model meets the target yet" or not pick.get("model"):
             closest = task.get("closest") or (task.get("evidence") or {}).get("closest") or {}
+            best = closest.get("quality")
             lines += [
-                "- **Pick:** No model meets the target yet",
-                f"- **Closest option:** `{closest.get('model')}` "
-                f"(quality {closest.get('quality')}, cost ${closest.get('cost_usd')}, "
-                f"p95 {closest.get('latency_p95_ms')} ms)",
-                "- **Human review:** this step is flagged. The accuracy target and the cost limit were not relaxed. A slower model can still be recommended, and the report says when it is over the speed limit.",
+                "- **Pick:** No model met the target",
+                f"- **Best score reached:** {best if best is not None else 'none'}",
             ]
         else:
+            secondary = plain_model_name(fallback.get("model")) if fallback.get("model") else "No second model met your targets"
             lines += [
-                f"- **Pick:** `{pick.get('model')}` (tier `{pick.get('tier')}`, candidate `{pick.get('candidate_id')}`)",
-                f"- **Fallback:** `{fallback.get('model')}` when `{json.dumps(fallback.get('when'))}`",
-                f"- **Handover to human:** {'yes' if task.get('handover_to_human') else 'no'}",
+                f"- **Pick:** {plain_model_name(pick.get('model'), pick.get('tier'))}",
+                f"- **Secondary model:** {secondary}",
             ]
         lines += [
-            f"- **Why:** {task.get('why')}",
+            f"- **Why:** {plain_report_text(task.get('why'))}",
         ]
         pick_reasons = _pick_reasons(task, pick)
         for reason in pick_reasons:
             lines.append(f"- **Suggested because:** {reason}")
-        lines += [
-            f"- **Quality:** {evidence.get('pick_quality')}",
-            f"- **Cost:** ${evidence.get('pick_cost_usd')}",
-            f"- **Latency:** p50 {evidence.get('pick_latency_p50_ms')} ms, p95 {evidence.get('pick_latency_p95_ms')} ms",
-        ]
-        if evidence.get("below_bar") and not task.get("needs_human"):
-            lines.append("- **Below bar:** no candidate cleared the quality bar; this is the best measured quality.")
-        if evidence.get("pick_error_rate") is not None:
-            lines.append(f"- **Pick error rate:** {evidence.get('pick_error_rate')}")
+        if pick.get("model"):
+            lines += [
+                f"- **Score:** {evidence.get('pick_quality')}",
+                f"- **Cost:** {_money(evidence.get('pick_cost_usd'))}",
+                f"- **Typical time:** {evidence.get('pick_latency_p50_ms')} ms",
+            ]
+        if evidence.get("pick_error_rate"):
+            lines.append("- **Failed calls:** some calls failed.")
         if task.get("synthetic_only"):
             lines.append("- **Honesty:** scores rest only on synthetic or example data.")
         if evidence.get("constant_expected"):
             lines.append("- **Honesty:** " + str(evidence.get("score_note") or "Every case has the same expected answer. The score may not reflect model quality."))
         if task.get("code_recommended"):
             lines.append("- **Code:** this step is a candidate for a deterministic rule.")
-        lines += ["", "```yaml", (task.get("config_snippet") or "").rstrip(), "```", ""]
-        metrics = evidence.get("metrics") or {}
-        if metrics.get("threshold_sweep"):
-            lines += ["Threshold sweep:", "", "| threshold | coverage | accuracy when kept | fallback rate |", "| --- | --- | --- | --- |"]
-            for row in metrics["threshold_sweep"]:
-                lines.append(
-                    f"| {row['threshold']} | {row['coverage']} | {row['accuracy_when_kept']} | {row['fallback_rate']} |"
-                )
-            lines.append("")
-        if metrics.get("brier") is not None:
-            lines.append(f"Calibration: Brier {metrics.get('brier')}, ECE {metrics.get('ece')}")
-            lines.append("")
+        snippet = _plain_snippet(task.get("config_snippet") or "")
+        if snippet:
+            lines += ["", "```yaml", snippet, "```", ""]
         cands = evidence.get("candidates") or []
         if cands:
             lines += [
-                "| candidate | quality | pass^k | error rate | errors | cost | p50 ms | p95 ms | clears bar | pruned |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| Model | Score | Cases scored | Failed calls | Cost | Typical ms | Met the target |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
             ]
             for c in cands:
+                scored = c.get("n_scored") or c.get("n_cases") or 0
+                failed = c.get("n_errors") or 0
+                note = "yes" if c.get("clears_bar") else "no"
+                if c.get("pruned"):
+                    note = f"no; stopped after {scored} cases"
                 lines.append(
-                    f"| {c.get('candidate_id')} | {c.get('quality')} | {c.get('pass_hat_k')} | "
-                    f"{c.get('error_rate', (c.get('metrics') or {}).get('error_rate', 0))} | "
-                    f"{c.get('n_errors', (c.get('metrics') or {}).get('n_errors', 0))} | "
-                    f"{c.get('cost_usd')} | {c.get('latency_p50_ms')} | {c.get('latency_p95_ms')} | "
-                    f"{c.get('clears_bar')} | {c.get('pruned')} |"
+                    f"| {plain_model_name(c.get('model') or c.get('candidate_id'))} | {c.get('quality')} | {scored} | "
+                    f"{failed} | {_money(c.get('cost_usd'))} | {c.get('latency_p50_ms')} | {note} |"
                 )
+            for c in cands:
+                note = _empty_answers_note(c)
+                if note:
+                    lines.append(f"- {note}")
+                failures = _failed_calls_note(c)
+                if failures:
+                    lines.append(f"- {failures}")
+            lines.append("")
+            lines.append("Each model's answers and scores are saved in answers.json.")
+            lines.append("")
+        tested = task.get("tested_with") or []
+        if tested:
+            lines.append("What we tested with")
+            lines.append("")
+            for case in tested:
+                lines.append(f"- Input: {_plain_case_value(case.get('input'))}")
+                lines.append(f"  Expected: {_plain_case_value(case.get('expected'))}")
+                lines.append(f"  From: {case.get('from')}")
+                step_title = str(task.get("group_name") or task.get("name") or "")
+                for answer in case.get("answers") or []:
+                    label = plain_answer_label(answer.get("model"), step_title)
+                    lines.append(f"  {label}: {_plain_case_value(answer.get('answer'))}")
             lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -212,13 +240,179 @@ _PLAIN_NAMES = {
 }
 
 
-def plain_model_name(model: Any, tier: Any = None) -> str:
+def _money(value: Any) -> str:
+    try:
+        amount = float(value or 0.0)
+    except (TypeError, ValueError):
+        return "$0.00"
+    if amount == 0:
+        return "$0.00"
+    if abs(amount) < 0.01:
+        text = f"{amount:.8f}".rstrip("0")
+        return "$" + text
+    return f"${amount:.4f}"
+
+
+def _plain_case_value(value: Any) -> str:
+    if isinstance(value, dict):
+        parts = []
+        for key, item in value.items():
+            if key == "prompt":
+                continue
+            parts.append(f"{key}: {_plain_case_value(item)}")
+        return "; ".join(parts) if parts else json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return ", ".join(_plain_case_value(item) for item in value)
+    return str(value if value is not None else "")
+
+
+def _plain_snippet(snippet: str) -> str:
+    kept = []
+    for line in str(snippet or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith(": None") or stripped.endswith(": none") or stripped.endswith(": null"):
+            continue
+        if stripped.startswith("handover_to_human:"):
+            if stripped.endswith("true"):
+                kept.append("handover: send this step to a person when no model fits")
+            continue
+        if stripped.startswith("model: decision-") or stripped.startswith("fallback: decision-"):
+            key, value = stripped.split(":", 1)
+            kept.append(f"{key}: {plain_model_name(value.strip())}")
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def plain_step_name(task_id: str) -> str:
+    import re
+
+    text = str(task_id or "")
+    if re.fullmatch(r"group_\d+", text):
+        return f"Step {text.split('_', 1)[1]}"
+    text = text.replace("_", " ").replace("-", " ")
+    parts = text.split()
+    if parts and parts[0] == "step" and len(parts) > 1 and parts[1].isdigit():
+        return f"Step {parts[1]}: {' '.join(parts[2:]).capitalize()}"
+    return text[:1].upper() + text[1:] if text else "step"
+
+
+def plain_answer_label(model: Any, step_name: str | None = None) -> str:
+    display = plain_model_name(model)
+    step = str(step_name or "").strip()
+    if step and not re.fullmatch(r"group_\d+", step):
+        return f"{step}, {display}"
+    return display
+
+
+def plain_model_name(model: Any, tier: Any = None, provider: Any = None) -> str:
     if tier == "code" or str(model or "") in {"code", "mock-code"}:
         return "Simple rules (no AI)"
     text = str(model or "").strip()
+    if ":" in text and not text.startswith("http"):
+        text = text.split(":", 1)[-1]
+    if not text or text in {"None", "none"}:
+        return "No model"
+    from model_selector.display_names import display_name_for_model, finalize_display_name
+
+    mapped = _PLAIN_NAMES.get(text) or _catalog_names().get(text) or _catalog_names().get(text.split(":", 1)[-1])
+    if mapped:
+        return finalize_display_name(mapped)
+    try:
+        gateway_label = display_name_for_model(text, str(provider) if provider else None, tier=tier)
+        if gateway_label:
+            return gateway_label
+    except Exception:  # nosec B110
+        pass
+    if text in {"code", "mock-code"}:
+        return "Simple rules (no AI)"
+    if text.startswith("decision-"):
+        return finalize_display_name(text.split("-", 1)[-1].replace("-", " ").title())
+    return finalize_display_name(prettify_model_slug(text))
+
+
+def plain_report_text(text: Any) -> str:
+    raw = str(text or "")
+    for slug, name in sorted(_catalog_names().items(), key=lambda item: len(item[0]), reverse=True):
+        raw = raw.replace(slug, name)
+    return raw
+
+
+def _catalog_names() -> dict[str, str]:
+    names = {
+        "decision-clef": "Clef Flash",
+        "cloudflare/clef-flash": "Clef Flash",
+        "decision-liquid": "Liquid D1.3",
+        "liquid/d1.3": "Liquid D1.3",
+        "decision-mercury": "Mercury Decide",
+        "inception/mercury-decide": "Mercury Decide",
+    }
+    try:
+        from model_selector.catalog.load import load_catalog
+
+        for row in load_catalog(live=False).get("models") or []:
+            ident = str(row.get("id") or "")
+            model = str(row.get("model") or "")
+            label = names.get(ident) or names.get(model) or plain_model_name_fallback(model or ident)
+            if ident:
+                names[ident] = label
+            if model:
+                names[model] = label
+    except Exception:
+        return names
+    return names
+
+
+def plain_model_name_fallback(model: str) -> str:
+    return prettify_model_slug(model) or "No model"
+
+
+def prettify_model_slug(model: str) -> str:
+    import re
+
+    text = str(model or "").strip()
     if not text:
-        return "None"
-    return _PLAIN_NAMES.get(text, text.split("/")[-1].replace("-", " "))
+        return "No model"
+    if ":" in text and not text.startswith("http"):
+        text = text.split(":", 1)[-1]
+    if "/" in text:
+        text = text.split("/", 1)[1]
+    date_tail = re.compile(r"-(?:\d{4}|\d{3,4})$")
+    while date_tail.search(text):
+        text = date_tail.sub("", text)
+    tokens = re.split(r"[-_]+", text)
+    titled: list[str] = []
+    for raw in tokens:
+        if not raw:
+            continue
+        low = raw.lower()
+        if re.fullmatch(r"v\d+(\.\d+)*", low):
+            titled.append(raw[0].upper() + raw[1:])
+            continue
+        if re.fullmatch(r"\d+b", low):
+            titled.append(f"{raw[:-1].upper()}B")
+            continue
+        if re.fullmatch(r"\d+(\.\d+)*b", low):
+            titled.append(raw[:-1].upper() + "B")
+            continue
+        if low == "deepseek":
+            titled.append("DeepSeek")
+            continue
+        if low in {"ministral", "qwen", "mistral", "gemini", "claude", "gpt"}:
+            titled.append(raw[:1].upper() + raw[1:])
+            continue
+        if low in {"flash", "turbo", "mini", "pro", "lite", "nano", "max"}:
+            titled.append(raw.capitalize())
+            continue
+        if any(ch.isdigit() for ch in raw) and any(ch.isalpha() for ch in raw):
+            titled.append(raw[:1].upper() + raw[1:])
+            continue
+        titled.append(raw[:1].upper() + raw[1:] if raw.islower() else raw)
+    from model_selector.display_names import finalize_display_name
+
+    return finalize_display_name(" ".join(titled).strip() or "No model")
 
 
 def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
@@ -234,7 +428,14 @@ def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
         ]
         for row in table.get("steps") or []:
             decision = dict(row.get("decision") or {})
-            if row.get("handling") == "code":
+            measured = (decision.get("pick") or {})
+            tested_model = bool(measured.get("model")) and measured.get("tier") != "code" and not decision.get("code_recommended")
+            if row.get("handling") == "code" and tested_model:
+                decision["why"] = (
+                    f"{decision.get('why') or ''} This step looks like a fixed rule, so it may not need a model."
+                ).strip()
+                decision["task_id"] = row.get("step")
+            elif row.get("handling") == "code":
                 decision = {
                     "task_id": row.get("step"),
                     "pick": {"tier": "code", "model": "code"},
@@ -251,6 +452,7 @@ def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
                 }
             else:
                 decision["task_id"] = row.get("step")
+                decision["group_name"] = row.get("step")
             rendered = _results_table([decision])
             lines.append(rendered[2])
         lines.append("")
@@ -281,25 +483,24 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
         elif not pick.get("model"):
             closest = evidence.get("closest") or task.get("closest") or {}
             closest_name = plain_model_name(closest.get("model") or closest.get("candidate_id"))
-            primary = "No model meets the target yet"
-            reason = f"Closest is {closest_name}" + (
-                f" ({closest.get('quality')})." if closest.get("quality") is not None else "."
-            )
-            secondary = closest_name
-            secondary_reason = "This is the closest result, and it is below the accuracy target."
+            primary = "No model met the target"
+            best = closest.get("quality")
+            reason = f"Best score reached: {best}." if best is not None else "No score was recorded."
+            secondary = "No second model met your targets"
+            secondary_reason = "No other model met the target either."
         else:
             primary = plain_model_name(pick.get("model"), pick.get("tier"))
-            reason = str(task.get("why") or "It met the accuracy target.")
+            reason = plain_report_text(task.get("why") or "It met the accuracy target.")
             if evidence.get("slower_than_limit") and "slower than" not in reason:
                 limit = evidence.get("latency_budget_ms") or task.get("max_latency_ms")
                 reason += f" It is slower than the {limit} ms limit."
-            secondary = plain_model_name(fallback.get("model"), fallback.get("tier")) if fallback.get("model") else "None"
-            secondary_reason = "Use this model if the primary model is unavailable." if fallback.get("model") else "No secondary model was measured."
+            secondary = plain_model_name(fallback.get("model"), fallback.get("tier")) if fallback.get("model") else "No second model met your targets"
+            secondary_reason = "Use this model if the primary model is unavailable." if fallback.get("model") else "No second model met your targets."
         lines.append(
             "| "
             + " | ".join(
                 [
-                    str(task.get("task_id") or ""),
+                    str(task.get("group_name") or task.get("name") or task.get("task_id") or ""),
                     ", ".join(tested) or "None",
                     primary,
                     reason.replace("|", "/"),
@@ -339,6 +540,33 @@ def _html_results(decisions: list[dict[str, Any]]) -> str:
         + "".join(rows)
         + "</tbody></table>"
     )
+
+
+def _tested_with_html(task: dict[str, Any]) -> str:
+    tested = task.get("tested_with") or []
+    if not tested:
+        return ""
+    rows = []
+    for case in tested:
+        step_title = str(task.get("group_name") or task.get("name") or "")
+        answers = "".join(
+            f"<li>{html.escape(plain_answer_label(answer.get('model'), step_title))}: {html.escape(str(answer.get('answer')))}</li>"
+            for answer in case.get("answers") or []
+        )
+        rows.append(
+            "<li>"
+            f"<p>Input: {html.escape(_plain_case_value(case.get('input')))}</p>"
+            f"<p>Expected: {html.escape(_plain_case_value(case.get('expected')))}</p>"
+            f"<p>From: {html.escape(str(case.get('from')))}</p>"
+            f"<ul>{answers}</ul>"
+            "</li>"
+        )
+    return "<h3>What we tested with</h3><ul>" + "".join(rows) + "</ul>"
+
+
+def _html_call_problems(candidates: list[dict[str, Any]]) -> str:
+    notes = [note for row in candidates for note in (_empty_answers_note(row), _failed_calls_note(row)) if note]
+    return "".join(f"<p class='why'>{html.escape(note.replace('**', ''))}</p>" for note in notes)
 
 
 def render_html(run: dict[str, Any], *, title: str) -> str:
@@ -400,8 +628,8 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
       else f"Pick <code>{html.escape(str(pick.get('model')))}</code> <span class='tier'>{html.escape(str(pick.get('tier')))}</span>"
   )}</p>
   {("<p>Closest option: <code>" + html.escape(str((task.get("closest") or {}).get("model"))) + "</code>. Flagged for a human. Targets were not relaxed.</p>") if task.get("needs_human") and not pick.get("model") else ""}
-  <p>Fallback: <code>{html.escape(str(fallback.get('model') or ''))}</code></p>
-  <p>Handover to human: {'yes' if task.get('handover_to_human') else 'no'}</p>
+  {("<p>Fallback: <code>" + html.escape(plain_model_name(fallback.get('model'))) + "</code></p>") if fallback.get('model') else ""}
+  {("<p>If no model fits, send this step to a person.</p>") if task.get('handover_to_human') else ""}
   <p class="why">{html.escape(str(task.get('why') or ''))}</p>
   {''.join(f"<p class='why'>Suggested because: {html.escape(str(reason))}</p>" for reason in _pick_reasons(task, pick))}
   <p>Quality {evidence.get('pick_quality')} · cost ${evidence.get('pick_cost_usd')} ·
@@ -411,8 +639,10 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
     <thead><tr><th>candidate</th><th>quality</th><th>pass^k</th><th>error rate</th><th>cost</th><th>p50</th><th>p95</th><th>bar</th><th>pruned</th></tr></thead>
     <tbody>{''.join(rows)}</tbody>
   </table>
+  {_html_call_problems(evidence.get('candidates') or [])}
   {sweep}
-  <pre>{html.escape(task.get('config_snippet') or '')}</pre>
+  <pre>{html.escape(_plain_snippet(task.get('config_snippet') or ''))}</pre>
+  {_tested_with_html(task)}
 </section>
 """
         )
@@ -450,6 +680,26 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
 """
 
 
+def _failed_calls_note(row: dict[str, Any]) -> str | None:
+    metrics = row.get("metrics") or {}
+    details = metrics.get("error_details") or metrics.get("error_reasons") or {}
+    if not details:
+        return None
+    label = plain_model_name(row.get("model") or row.get("candidate_id"), row.get("tier"), row.get("provider"))
+    parts = "; ".join(f"{reason}: {count}" for reason, count in sorted(details.items(), key=lambda item: (-item[1], item[0])))
+    return f"**Why calls failed:** {label}: {parts}."
+
+
+def _empty_answers_note(row: dict[str, Any]) -> str | None:
+    metrics = row.get("metrics") or {}
+    empty = int(metrics.get("empty_answers") or 0)
+    if empty <= 0:
+        return None
+    total = int(metrics.get("n_attempts") or row.get("n_cases") or 0)
+    label = plain_model_name(row.get("model") or row.get("candidate_id"), row.get("tier"), row.get("provider"))
+    return f"**Empty answers:** {label} returned {empty} empty answers out of {total}."
+
+
 def _pick_reasons(task: dict[str, Any], pick: dict[str, Any]) -> list[str]:
     reasons = list(task.get("suggestion_why") or (task.get("evidence") or {}).get("suggestion_why") or [])
     model = str(pick.get("model") or "")
@@ -459,9 +709,13 @@ def _pick_reasons(task: dict[str, Any], pick: dict[str, Any]) -> list[str]:
         head = str(reason).split(":", 1)[0].strip()
         if head in {model, cand_id} or (model and model in str(reason)) or (cand_id and cand_id in str(reason)):
             matched.append(reason)
+    from model_selector.display_names import plain_suggestion_reason
+
     if matched:
-        return matched[:1]
-    return reasons[:1] if len(reasons) == 1 else []
+        return [plain_suggestion_reason(matched[0])]
+    if len(reasons) == 1:
+        return [plain_suggestion_reason(reasons[0])]
+    return []
 
 
 def _clean(run: dict[str, Any]) -> dict[str, Any]:

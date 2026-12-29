@@ -29,6 +29,9 @@ OPENAI_PREFIXES = ("openai/",)
 # OpenRouter dropped inception/mercury-decide from the live list; the slug is
 # still the Decisions id when a provider serves it again. liquid/d1 was renamed.
 OPENROUTER_IDS = {
+    "decision-mercury": "inception/mercury-decide",
+    "decision-clef": "cloudflare/clef-flash",
+    "decision-liquid": "liquid/d1.3",
     "mercury decide": "inception/mercury-decide",
     "mercury-decide": "inception/mercury-decide",
     "inception/mercury": "inception/mercury-decide",

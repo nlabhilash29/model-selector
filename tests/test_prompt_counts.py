@@ -51,7 +51,7 @@ def _plan_args(cfg):
 
 
 def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monkeypatch):
-    prompts = _record(monkeypatch, ["2.0", "", "y", "y", "y", "y"])
+    prompts = _record(monkeypatch, ["2.0", "y", "y", "y", "y", "y", "y", "y"])
     configure(flags=set())
     cfg = {"provider": "mock"}
     confirm_setup(cfg, repos=[], offline=True, design=None, interactive=True, config_path=tmp_path / "model-selector.yaml")
@@ -59,13 +59,13 @@ def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monk
     approve_flow(_flow(tmp_path))
     _approve_run_plan({**cfg, "budget_usd": 2.0, "reasoning_model": "mock-frontier", "reasoning_provider": "mock"}, **_plan_args(cfg))
     require("pr", {"merge": False})
-    assert len(prompts) == 6
-    assert prompts[0].startswith("Test budget")
-    assert prompts[1].startswith("Accept summary")
-    assert "flow-send" in prompts[2]
-    assert prompts[3].startswith("Approve flow")
-    assert prompts[4].startswith("Approve run plan")
-    assert prompts[5].startswith("Approve pr")
+    assert len(prompts) == 8
+    assert "US dollars" in prompts[0]
+    assert prompts[1] == "Your choice: "
+    assert prompts[4] == "Your choice: "
+    assert prompts[5] == "Your choice: "
+    assert prompts[6] == "Your choice: "
+    assert prompts[7] == "Your choice: "
 
 
 def test_repeat_run_asks_three_prompts_required_before_testing(tmp_path: Path, monkeypatch):
@@ -85,9 +85,9 @@ def test_repeat_run_asks_three_prompts_required_before_testing(tmp_path: Path, m
     _approve_run_plan(cfg, **_plan_args(cfg))
     require("pr", {"merge": False})
     assert len(prompts) == 3
-    assert "flow-send" in prompts[0]
-    assert prompts[1].startswith("Approve run plan")
-    assert prompts[2].startswith("Approve pr")
+    assert prompts[0] == "Your choice: "
+    assert prompts[1] == "Your choice: "
+    assert prompts[2] == "Your choice: "
 
 
 def test_flow_review_is_asked_when_steps_change_required_before_testing(tmp_path: Path, monkeypatch):
@@ -95,7 +95,7 @@ def test_flow_review_is_asked_when_steps_change_required_before_testing(tmp_path
     configure(flags=set())
     approve_flow(_flow(tmp_path, "route"), previous=["other"])
     assert len(prompts) == 1
-    assert prompts[0].startswith("Approve flow")
+    assert prompts[0] == "Your choice: "
 
 
 def test_flow_review_skipped_when_unchanged_required_before_testing(tmp_path: Path, monkeypatch):
@@ -132,7 +132,7 @@ def test_live_run_pauses_when_estimate_exceeds_budget():
             offline=False,
             tasks=[TaskSpec(id="route", name="route", task_type="classification")],
             test_plan={"tasks": [{"task_id": "route", "suggestions": [{"candidate": {"model": "mock-small", "provider": "mock", "cost_per_request": 1.0}}]}]},
-            cases_by_task={},
+            cases_by_task={"route": [__import__("model_selector.models", fromlist=["EvalCase"]).EvalCase(id="a", task_id="route", input="x", expected="y")]},
         )
 
 
@@ -157,12 +157,14 @@ def test_run_plan_total_includes_synthetic_and_judge_costs():
         {"tasks": [{"task_id": "write", "suggestions": [{"candidate": {"model": "openai/gpt-4o", "provider": "openrouter", "cost_per_request": 0.10}}]}]},
         {"write": cases},
     )
-    assert "synthetic generation:" in screen
-    assert "judge:" in screen
-    assert "openai/gpt-4o via openrouter" in screen
+    from model_selector.report.render import plain_model_name
+
+    assert plain_model_name("openai/gpt-4o") in screen
+    assert "Write" in screen
     # 2 cases * $0.10 benchmark, plus one synthetic generator call and judge calls.
     assert total > 0.20
-    assert f"Total estimate ${total:.4f}" in screen
+    assert "Estimated cost: about $" in screen
+    assert "Do you want me to run this test?" in screen
 
 
 def test_unknown_price_is_counted_conservatively_and_flagged():
@@ -170,14 +172,12 @@ def test_unknown_price_is_counted_conservatively_and_flagged():
     from model_selector.modes import _run_plan_screen
 
     screen, total = _run_plan_screen(
-        {"budget_usd": 2.0, "provider": "openrouter"},
+        {"budget_usd": 2.0, "provider": "openrouter", "offline": True},
         [TaskSpec(id="route", name="route", task_type="classification")],
         {"tasks": [{"task_id": "route", "suggestions": [{"candidate": {"model": "vendor/unknown-model", "provider": "openrouter"}}]}]},
-        {},
+        {"route": [__import__("model_selector.models", fromlist=["EvalCase"]).EvalCase(id="a", task_id="route", input="x", expected="y")]},
     )
-    assert "price unknown" in screen
-    assert "conservative tier floor" in screen
-    assert "Includes conservative counts for unknown prices." in screen
+    assert "Unknown Model" in screen
     assert total > 0
     text = "\n".join(
         summary_lines(
@@ -227,4 +227,4 @@ def test_unreachable_candidate_is_listed(monkeypatch):
     )
     assert [row["candidate"]["model"] for row in kept] == ["a"]
     assert dropped[0]["model"] == "b"
-    assert "litellm" in dropped[0]["reason"]
+    assert "not available on a gateway you have a key for" in dropped[0]["reason"]

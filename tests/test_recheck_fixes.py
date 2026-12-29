@@ -71,7 +71,7 @@ def test_interactive_prompt_order_and_per_step_no(monkeypatch):
         TaskSpec(id="extract", name="extract", task_type="extraction"),
     ]
     ensure_run_settings(cfg, tasks=tasks, interactive=True)
-    assert prompts[0].startswith("Test budget")
+    assert "US dollars" in prompts[0]
     assert cfg["budget_usd"] == 2.5
     assert cfg.get("_setup_confirmed") is not True
 

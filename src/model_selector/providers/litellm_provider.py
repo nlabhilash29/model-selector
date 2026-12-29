@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import time
 from typing import Any
 
 from model_selector.models import Candidate, ModelOutput, TaskSpec
-from model_selector.pii import scrub
+from model_selector.pii import scrub_secrets as scrub
 from model_selector.pricing import estimate_call_cost
 from model_selector.providers.base import Provider, render_prompt
 from model_selector.providers.code import CodeProvider
@@ -149,9 +148,14 @@ def _litellm_available() -> bool:
 def _via_litellm(candidate: Candidate, prompt: str) -> ModelOutput:
     import litellm
 
+    from model_selector.providers.http_util import request_timeout
+
+    limit = request_timeout()
     kwargs: dict[str, Any] = {
         "model": candidate.model,
         "messages": [{"role": "user", "content": prompt}],
+        "timeout": limit,
+        "request_timeout": limit,
     }
     if candidate.temperature is not None:
         kwargs["temperature"] = candidate.temperature
@@ -190,11 +194,9 @@ def _via_litellm(candidate: Candidate, prompt: str) -> ModelOutput:
     usage = getattr(response, "usage", None)
     in_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
     out_tok = int(getattr(usage, "completion_tokens", 0) or 0)
-    parsed = None
-    try:
-        parsed = json.loads(text)
-    except Exception:
-        parsed = None
+    from model_selector.reasoner import parse_reasoning_json
+
+    parsed = parse_reasoning_json(text)
     cost = estimate_call_cost(candidate, in_tok or 400, out_tok or 80)
     cost_reported = False
     hidden = getattr(response, "_hidden_params", None) or {}

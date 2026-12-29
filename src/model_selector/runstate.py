@@ -44,6 +44,8 @@ def persist_settings(out_dir: Path, cfg: dict[str, Any]) -> Path:
             "per_run_prompted": bool(cfg.get("_per_run_prompted")),
             "same_targets_asked": bool(cfg.get("_same_targets_asked")),
             "ask_per_step": bool(cfg.get("_ask_per_step")),
+            "reasoning_model": cfg.get("reasoning_model"),
+            "reasoning_provider": cfg.get("reasoning_provider"),
         },
     )
     return path
@@ -55,6 +57,22 @@ def load_saved_settings(out_dir: Path) -> dict[str, Any]:
         return {}
     data = load_yaml(path)
     return data if isinstance(data, dict) else {}
+
+
+_CASES_OVERRIDE: int | None = None
+
+
+def set_cases_override(value: int | None) -> None:
+    """The --cases-per-step flag. It applies to every command that loads settings."""
+    global _CASES_OVERRIDE
+    _CASES_OVERRIDE = max(1, int(value)) if value is not None else None
+
+
+def limit_to_cases_override(cases_by_task: dict[str, list]) -> dict[str, list]:
+    """Trim each step to --cases-per-step. Without the flag nothing is dropped."""
+    if _CASES_OVERRIDE is None:
+        return cases_by_task
+    return {task_id: list(cases)[:_CASES_OVERRIDE] for task_id, cases in cases_by_task.items()}
 
 
 def resolve_settings(
@@ -105,6 +123,9 @@ def resolve_settings(
             cfg["_same_targets_asked"] = True
         if saved.get("ask_per_step"):
             cfg["_ask_per_step"] = True
+        if saved.get("reasoning_model") and not cfg.get("reasoning_model"):
+            cfg["reasoning_model"] = saved.get("reasoning_model")
+            cfg["reasoning_provider"] = saved.get("reasoning_provider")
         if resume:
             interactive = False
     if interactive is None:
@@ -123,6 +144,8 @@ def resolve_settings(
     )
     if out_dir and targets_complete(cfg) and cfg.get("budget_usd") is not None:
         persist_settings(out_dir, cfg)
+    if _CASES_OVERRIDE is not None:
+        cfg["cases_per_step"] = _CASES_OVERRIDE
     return cfg
 
 
@@ -191,11 +214,23 @@ def step_override(cfg: dict[str, Any], task_id: str, task_name: str | None = Non
 
 def require_live_credentials(cfg: dict[str, Any]) -> None:
     """Stop a live run before any provider call when no API key is configured."""
-    if str(cfg.get("provider") or "").lower() == "mock":
+    chosen = str(cfg.get("provider") or "").lower()
+    if chosen == "mock":
         return
     from model_selector.providers.registry import list_configured
 
-    if any(row.get("configured") for row in list_configured()):
+    configured = {str(row.get("name")): bool(row.get("configured")) for row in list_configured()}
+    # These read one well-known key, so a key for some other provider cannot stand in.
+    single_key = {"openai", "anthropic", "gemini", "openrouter", "groq"}
+    if chosen in single_key:
+        named = {chosen}
+        for key in ("candidates", "models"):
+            named |= {str(item.get("provider") or "") for item in cfg.get(key) or [] if isinstance(item, dict)}
+        # A gateway the config declares itself counts too.
+        named |= {str(item.get("name") or "") for item in cfg.get("providers") or [] if isinstance(item, dict)}
+        if any(configured.get(name) for name in named):
+            return
+    elif any(configured.values()):
         return
     raise RuntimeError(
         "Live mode needs an API key. Set OPENAI_API_KEY, ANTHROPIC_API_KEY, "

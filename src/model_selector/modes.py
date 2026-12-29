@@ -65,6 +65,12 @@ def plan(
     cfg["_out_dir"] = str(out_dir)
     if config_path:
         cfg["_config_path"] = str(config_path)
+    from model_selector.firstrun import _announce_config, reject_mock_provider
+
+    if config_path:
+        _announce_config(cfg, Path(config_path))
+        cfg["_config_announced"] = True
+    reject_mock_provider(cfg, offline=offline)
     from model_selector.callguard import set_run_log, set_spend_cap
 
     set_run_log(out_dir)
@@ -230,6 +236,10 @@ def plan(
     from model_selector.runstate import prepare_tasks
 
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(design_path).parent)
+    cases_by_task = _ensure_case_counts(tasks, cases_by_task, cfg)
+    from model_selector.runstate import limit_to_cases_override
+
+    cases_by_task = limit_to_cases_override(cases_by_task)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     eval_dir = out_dir / "evals"
@@ -252,6 +262,16 @@ def plan(
         for case in approved:
             cases_by_task.setdefault(case.task_id, []).append(case)
 
+    cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
+    cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
+    cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
+    from model_selector.runstate import limit_to_cases_override
+
+    cases_by_task = limit_to_cases_override(cases_by_task)
+    from model_selector.cases_file import write_test_cases
+
+    write_test_cases(out_dir / "test-cases.md", tasks, cases_by_task)
+    cfg["_out_dir"] = str(out_dir)
     _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
@@ -269,6 +289,7 @@ def plan(
     )
     run["ranking"] = cfg.get("ranking")
     _attach_scenario_tables(run, design_path, out_dir)
+    _save_answers(out_dir, run)
     reports = write_report(out_dir, run, title="Plan report")
     save_run(out_dir, run)
     apply_adapters(read_decisions(decisions_path), out_dir / "adapters")
@@ -309,6 +330,7 @@ def audit(
     allow_unscrubbed: bool = False,
     per_step_targets: bool = False,
     per_run_cost_limit: float | None = None,
+    cases_per_step: int | None = None,
     resume: bool = False,
     reason_flow: bool | None = None,
     design_path: Path | None = None,
@@ -339,6 +361,12 @@ def audit(
     cfg["_out_dir"] = str(out_dir)
     if cfg_path:
         cfg["_config_path"] = str(cfg_path)
+    from model_selector.firstrun import _announce_config, reject_mock_provider
+
+    if cfg_path:
+        _announce_config(cfg, Path(cfg_path))
+        cfg["_config_announced"] = True
+    reject_mock_provider(cfg, offline=offline)
     from model_selector.callguard import set_run_log, set_spend_cap
 
     set_run_log(out_dir)
@@ -387,9 +415,17 @@ def audit(
     from model_selector.runtime.plugin import example_has_runtime
 
     if not example_has_runtime(Path(repo)):
-        _write_draft_pipeline(Path(repo))
+        draft = _write_draft_pipeline(Path(repo))
+        print(
+            f"Wrote a draft step list into your repository: {draft}. "
+            "Add it to .gitignore or delete it if you do not want to keep it.",
+            file=__import__("sys").stderr,
+        )
     from model_selector.scanners.scan import scan_repos
 
+    from model_selector.interactive import progress
+
+    progress("Reading your code…")
     sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
     from model_selector.scanners.wrappers import declared_wrappers, manual_call_sites, scan_wrappers
 
@@ -423,18 +459,22 @@ def audit(
                 from model_selector.design import read_design
 
                 design_text = read_design(Path(design_path))
+            progress("Working out your agent's steps…")
             draft_flow(sites, repos, cfg=cfg, offline=False, design_text=design_text, out_dir=out_dir)
-            flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir))
+            flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir), sites=sites, repos=repos, cfg=cfg)
         except ApprovalRequired as exc:
             if "flow-send" in str(exc) or "flow" in str(exc):
                 raise RuntimeError("The code send or flow approval was declined. No plan was written.") from exc
             raise
-        tasks = _tasks_from_flow_steps(flow, sites)
+        tasks = _tasks_from_groups(flow, sites) or _tasks_from_flow_steps(flow, sites)
     from model_selector.privacy import restrict_dir
 
     restrict_dir(out_dir)
-    test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path, cfg=cfg)
-    tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
+    test_plan = None
+    skipped_tasks = []
+    if suggest_only or test_plan_path:
+        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=test_plan_path, cfg=cfg)
+        tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
     if suggest_only:
         from model_selector.privacy import safe_write_text
 
@@ -565,6 +605,9 @@ def audit(
 
     from model_selector.runstate import prepare_tasks, resolve_settings
 
+    chosen_model = cfg.get("reasoning_model")
+    chosen_provider = cfg.get("reasoning_provider")
+    suggested_cases = cfg.get("_suggested_cases")
     cfg = resolve_settings(
         config_path=cfg_path,
         out_dir=out_dir,
@@ -575,16 +618,24 @@ def audit(
         resume=True,
         tasks=tasks,
     )
+    if chosen_model and chosen_provider:
+        cfg["reasoning_model"] = chosen_model
+        cfg["reasoning_provider"] = chosen_provider
+    if suggested_cases:
+        cfg["_suggested_cases"] = suggested_cases
     cfg["checkpoint_path"] = str(out_dir / "checkpoint.json")
     cfg["_out_dir"] = str(out_dir)
     if cfg_path:
         cfg["_config_path"] = str(cfg_path)
+    if cases_per_step is not None:
+        cfg["cases_per_step"] = cases_per_step
     from model_selector.callguard import set_run_log, set_spend_cap
 
     set_run_log(out_dir)
     if cfg.get("budget_usd") is not None:
         set_spend_cap(float(cfg["budget_usd"]))
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(repo))
+    cases_by_task = _ensure_case_counts(tasks, cases_by_task, cfg)
     out_dir.mkdir(parents=True, exist_ok=True)
     from model_selector.privacy import safe_write_text
 
@@ -592,17 +643,55 @@ def audit(
         out_dir / "call-sites.json",
         json.dumps([scrub(s.to_dict()) for s in sites], indent=2),
     )
+    if approve_samples:
+        write_eval_files(out_dir / "evals", tasks, cases_by_task)
+        review_path = out_dir / "samples-for-review.jsonl"
+        write_samples_for_review(review_path, [c for cs in cases_by_task.values() for c in cs])
+        return {"status": "awaiting_sample_approval", "samples": str(review_path), "call_sites": len(sites)}
+
+    if test_plan is None:
+        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
+        tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
+    if not offline and not cfg.get("provider"):
+        from model_selector.providers.registry import list_configured
+
+        keyed = [str(row.get("name")) for row in list_configured() if row.get("configured")]
+        if len(keyed) == 1:
+            cfg["provider"] = keyed[0]
+        elif keyed:
+            cfg["provider"] = "router"
+    if not offline and not cfg.get("judge_model") and cfg.get("reasoning_model"):
+        cfg["judge_model"] = cfg.get("reasoning_model")
+        cfg["judge_provider"] = cfg.get("reasoning_provider") or cfg.get("provider")
+    cases_by_task = _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir)
+    cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
+    cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
+    cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
+    edited = _load_edited_cases(out_dir, tasks)
+    if edited:
+        for task in tasks:
+            if edited.get(task.id):
+                cases_by_task[task.id] = edited[task.id]
+    cases_by_task = _cases_from_each_agent(tasks, cases_by_task)
+    from model_selector.config import cases_per_step as _limit_cases
+
+    for task in tasks:
+        cases_by_task[task.id] = list(cases_by_task.get(task.id) or [])[: _limit_cases(cfg)]
+    if not offline:
+        cases_by_task = _require_real_cases(tasks, cases_by_task, cfg)
+    _normalize_expected(tasks, cases_by_task)
+    _fakify_written_cases(cases_by_task)
+    from model_selector.cases_file import write_test_cases
+
+    write_test_cases(out_dir / "test-cases.md", tasks, cases_by_task)
     write_eval_files(out_dir / "evals", tasks, cases_by_task)
     review_path = out_dir / "samples-for-review.jsonl"
     write_samples_for_review(review_path, [c for cs in cases_by_task.values() for c in cs])
-    if approve_samples:
-        return {"status": "awaiting_sample_approval", "samples": str(review_path), "call_sites": len(sites)}
-
-    if not test_plan_path:
-        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
     _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
+    _attach_agent_overrides(run, tasks, cases_by_task)
+    _attach_tested_with(run, tasks, cases_by_task)
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
     run["skipped_tasks"] = skipped_tasks
     # Attach call sites onto decisions for the code-edit adapter.
@@ -617,8 +706,16 @@ def audit(
     )
     run["ranking"] = cfg.get("ranking")
     _attach_scenario_tables(run, Path(repo), out_dir, logs_approved=bool(logs))
+    _save_answers(out_dir, run)
     reports = write_report(out_dir, run, title="Audit report")
     save_run(out_dir, run)
+    _print_terminal_report(run, reports)
+    choice = _offer_next_round(run, cfg, tasks=tasks, cases_by_task=cases_by_task, test_plan=test_plan, out_dir=out_dir, offline=offline)
+    repo_path = Path(repo) if not isinstance(repo, list) else Path(repo[0])
+    if choice == "pr":
+        _prepare_pull_request(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path)
+    elif choice != "stop":
+        _offer_pull_request(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path)
     adapters = apply_adapters(read_decisions(decisions_path), out_dir / "adapters", repo=repo)
     return {
         "status": "ok" if sites else "warning",
@@ -680,6 +777,7 @@ def rerun(
     budget: float | None = None,
     test_plan_path: Path | None = None,
     confirm_yes: bool = False,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from model_selector.runstate import resolve_settings
 
@@ -696,6 +794,12 @@ def rerun(
         plan_doc = load_test_plan(test_plan_path)
         by_task, why = _candidates_and_why(plan_doc)
         tasks, skipped_tasks = _keep_planned_tasks(tasks, plan_doc)
+    elif previous and not cfg.get("candidates"):
+        by_task = _candidates_from_decisions(previous, tasks, cfg) or None
+        if not by_task and not offline:
+            raise RuntimeError(
+                "No models to test. List candidates in the config, or pass the model-decisions.yaml that named them."
+            )
     run = run_eval(
         tasks,
         cases_by_task,
@@ -709,6 +813,7 @@ def rerun(
     decisions_path = out_dir / "model-decisions.yaml"
     write_decisions(decisions_path, run["decision_objects"], weights=cfg.get("weights"), quality_bar=cfg.get("quality_bar"))
     run["skipped_tasks"] = skipped_tasks
+    _save_answers(out_dir, run)
     reports = write_report(out_dir, run, title="Eval run report")
     save_run(out_dir, run)
     return {"status": "ok", "decisions": str(decisions_path), "report": reports, "skipped_tasks": skipped_tasks}
@@ -766,6 +871,11 @@ def apply(
         diff_text = diff_path.read_text(encoding="utf-8")
         diff_lines = diff_text.count("\n")
         diff_preview = _print_write_diff(diff_text, diff_path)
+    review_file = preview.get("review")
+    if review_file and Path(review_file).exists():
+        _, marker, notes = Path(review_file).read_text(encoding="utf-8").partition("## Before you apply")
+        if marker:
+            print(f"Before you apply:{notes.rstrip()}", file=__import__("sys").stderr)
     require(
         "write",
         {
@@ -807,7 +917,7 @@ def _print_write_diff(diff_text: str, diff_path: Path, *, limit: int = 80) -> st
     import sys
 
     lines = diff_text.splitlines()
-    print(f"Write gate diff ({len(lines)} lines) at {diff_path}:", file=sys.stderr)
+    print(f"These are the code changes ({len(lines)} lines):", file=sys.stderr)
     shown = lines[:limit]
     for line in shown:
         print(line, file=sys.stderr)
@@ -949,6 +1059,8 @@ def watch(
             }
         )
     )
+    if not any(load_eval_files(Path(evals_dir))[1].values()):
+        raise RuntimeError(f"No saved test cases in {evals_dir}. Run plan, audit or loop first, then point --evals at its evals folder.")
     previous = read_decisions(decisions_path) if decisions_path.exists() else {"tasks": []}
     require(
         "watch",
@@ -971,6 +1083,7 @@ def watch(
         offline=offline,
         budget=budget,
         confirm_yes=confirm_yes,
+        previous=previous,
     )
     current = read_decisions(Path(result["decisions"]))
     changes = _better_changes(previous, current)
@@ -983,6 +1096,37 @@ def watch(
     }
     (out_dir / "watch.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
+
+
+def _candidates_from_decisions(previous: dict[str, Any], tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, list]:
+    """The models an earlier run measured, so watch can measure them again."""
+    from model_selector.models import Candidate
+    from model_selector.runstate import steps_match
+
+    found: dict[str, list] = {}
+    for task in tasks:
+        row = next((item for item in previous.get("tasks") or [] if steps_match(str(item.get("task_id") or ""), task.id)), None)
+        if not row:
+            continue
+        pick = row.get("pick") or {}
+        entries = [pick, row.get("fallback") or {}, *((row.get("evidence") or {}).get("candidates") or [])]
+        seen: dict[str, Any] = {}
+        for entry in entries:
+            suffix = str(entry.get("candidate_id") or "").partition(":")[2]
+            model = str(entry.get("model") or (suffix if "/" in suffix else ""))
+            if not model or model in seen or entry.get("tier") == "code":
+                continue
+            raw = {key: value for key, value in entry.items() if key in {"tier", "temperature", "max_tokens", "output_mode", "reasoning_effort"} and value is not None}
+            raw.update(
+                id=f"{task.id}:{model}",
+                model=model,
+                provider=entry.get("provider") or pick.get("provider") or cfg.get("provider"),
+            )
+            raw.setdefault("tier", "small")
+            seen[model] = Candidate.from_dict(raw)
+        if seen:
+            found[task.id] = list(seen.values())
+    return found
 
 
 def _estimate_local_records(logs: list[Path] | None) -> str | int:
@@ -1190,14 +1334,11 @@ def _approve_run_plan(
     from model_selector.gates import require
     from model_selector.reasoner import reasoning_summary
 
+    _confirm_steps_have_models(test_plan or {}, tasks)
+    _apply_live_model_filter(test_plan, offline=offline)
     screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
     print(screen, file=__import__("sys").stderr)
     budget = cfg.get("budget_usd")
-    if not offline and budget is not None and total > float(budget) + 1e-12:
-        raise RuntimeError(
-            f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
-            "No model calls were made. Lower the candidate list or raise the budget, then run again."
-        )
     summary = {
         "tasks": [task.id for task in tasks],
         "offline": offline,
@@ -1216,20 +1357,97 @@ def _approve_run_plan(
 
     if stdin_is_interactive():
         while True:
-            answer = ask("Approve run plan? [y/N] or add/remove <step> <model> via <gateway>: ", optional=True).strip()
-            if answer.lower() in {"y", "yes"}:
+            from model_selector.interactive import ask_yes_no
+
+            from model_selector.screens import CHOICE_PROMPT
+
+            budget = cfg.get("budget_usd")
+            over_cap = budget is not None and total > float(budget) + 1e-12
+            from model_selector.screens import next_step_lines
+
+            if over_cap:
+                answer = ask(CHOICE_PROMPT, optional=True).strip().lower()
+            else:
+                answer = ask_yes_no(CHOICE_PROMPT)
+            if answer in {"y", "yes"} or (answer == "f" and over_cap):
+                if over_cap:
+                    fit_n, _fit_cost = _cases_that_fit(cfg, tasks, test_plan or {}, cases_by_task or {})
+                    if fit_n:
+                        _apply_case_count(cfg, tasks, cases_by_task or {}, fit_n)
+                        _refresh_cases_from_file(cfg, tasks, cases_by_task)
+                        _apply_live_model_filter(test_plan, offline=offline)
+                        screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                        budget = cfg.get("budget_usd")
+                        over_cap = budget is not None and total > float(budget) + 1e-12
+                        if not over_cap:
+                            break
+                    print(
+                        "The estimate is still over the budget. Pick another key from the list below.",
+                        file=__import__("sys").stderr,
+                    )
+                    screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                    print(screen, file=__import__("sys").stderr)
+                    over_cap = budget is not None and total > float(budget) + 1e-12
+                    if over_cap:
+                        _screen_actions = _plan_screen_actions(cfg, tasks, test_plan or {}, cases_by_task or {}, total)
+                        for line in next_step_lines(_screen_actions):
+                            print(line, file=__import__("sys").stderr, flush=True)
+                    continue
+                refreshed = _refresh_cases_from_file(cfg, tasks, cases_by_task)
+                if refreshed is None:
+                    _apply_live_model_filter(test_plan, offline=offline)
+                    screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                    print(screen, file=__import__("sys").stderr)
+                    continue
+                _apply_live_model_filter(test_plan, offline=offline)
+                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                budget = cfg.get("budget_usd")
+                if budget is not None and total > float(budget) + 1e-12:
+                    print("The estimate is over the budget. Change the test cases or raise the budget.", file=__import__("sys").stderr)
+                    print(screen, file=__import__("sys").stderr)
+                    continue
                 break
-            if answer.lower().startswith(("add ", "remove ")):
-                _edit_candidates(test_plan or {}, answer)
+            if answer in {"b", "budget"}:
+                raw = ask("New budget in US dollars: ", optional=True).strip()
+                try:
+                    cfg["budget_usd"] = float(raw)
+                    budget = cfg["budget_usd"]
+                    from model_selector.callguard import set_spend_cap
+
+                    set_spend_cap(float(budget))
+                except ValueError:
+                    print("Type a number, like 1 or 0.50.", file=__import__("sys").stderr)
+                    continue
+                _refresh_cases_from_file(cfg, tasks, cases_by_task)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                 print(screen, file=__import__("sys").stderr)
-                if budget is not None and total > float(budget) + 1e-12:
-                    raise RuntimeError(
-                        f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
-                        "No model calls were made. Lower the candidate list or raise the budget, then run again."
-                    )
                 continue
-            raise RuntimeError("The run plan was not approved. No model calls were made.")
+            if answer == "d":
+                for task in tasks:
+                    row = next((item for item in (test_plan or {}).get("tasks") or [] if item.get("task_id") == task.id), {})
+                    for dropped in row.get("dropped") or []:
+                        print(f"{dropped.get('model')} was skipped.", file=__import__("sys").stderr)
+                _refresh_cases_from_file(cfg, tasks, cases_by_task)
+                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                print(screen, file=__import__("sys").stderr)
+                continue
+            if answer in {"e", "v", "o", "c"}:
+                if answer in {"e", "v"}:
+                    _show_cases(tasks, cases_by_task or {}, examples_only=answer == "e")
+                elif answer == "o":
+                    _open_case_file(cfg)
+                else:
+                    _change_case_count(cfg, tasks, test_plan or {}, cases_by_task or {})
+                _refresh_cases_from_file(cfg, tasks, cases_by_task)
+                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                print(screen, file=__import__("sys").stderr)
+                continue
+            from model_selector.callguard import spent_usd
+
+            spent = spent_usd()
+            raise RuntimeError(
+                f"Stopped. No models were tested and nothing was spent beyond the ${spent:.4f} already used."
+            )
         from model_selector.gates import current
 
         current().flags.add("plan")
@@ -1237,6 +1455,11 @@ def _approve_run_plan(
 
         record_approval("plan", summary)
     else:
+        if not offline and budget is not None and total > float(budget) + 1e-12:
+            raise RuntimeError(
+                f"The estimated cost ${total:.4f} is over the test budget ${float(budget):.4f}. "
+                "No model calls were made. Lower the candidate list or raise the budget, then run again."
+            )
         require("plan", summary)
     from model_selector.callguard import record_approval
     from model_selector.gates import current
@@ -1247,53 +1470,223 @@ def _approve_run_plan(
     record_approval("judge", summary)
 
 
+def _apply_live_model_filter(test_plan: dict[str, Any] | None, *, offline: bool) -> None:
+    if offline or not test_plan:
+        return
+    from model_selector.callguard import call_purpose
+
+    notes: list[str] = []
+    with call_purpose("catalog lookup"):
+        for row in test_plan.get("tasks") or []:
+            kept, dropped, messages = _drop_unlisted_models(row.get("suggestions") or [], offline=offline)
+            row["suggestions"] = kept
+            notes.extend(messages)
+            if dropped:
+                combined = list(row.get("dropped") or [])
+                combined.extend(dropped)
+                row["dropped"] = combined
+    if notes:
+        seen: set[str] = set()
+        unique = []
+        for msg in notes:
+            if msg not in seen:
+                seen.add(msg)
+                unique.append(msg)
+        test_plan["filter_notes"] = unique
+
+
+def _plan_screen_actions(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+    total: float,
+) -> list[tuple[str, str]]:
+    budget = cfg.get("budget_usd")
+    over = budget is not None and total > float(budget) + 1e-12
+    actions: list[tuple[str, str]] = []
+    if over:
+        fit_n, fit_cost = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+        if fit_n:
+            fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
+            actions.append(("y", f"run with {fit_n} test cases per step ({fit_text}), fits your budget"))
+    else:
+        actions.append(("y", "run the test"))
+    actions.extend(
+        [
+            ("e", "see 2 example test cases per step (one typical, one tricky)"),
+            ("v", "view all test cases"),
+            ("o", "open the test cases in your editor"),
+            ("c", "change how many test cases each step uses"),
+            ("b", "raise the budget"),
+            ("n", "stop here (nothing more is spent)"),
+        ]
+    )
+    return actions
+
+
 def _run_plan_screen(
     cfg: dict[str, Any],
     tasks: list[TaskSpec],
     test_plan: dict[str, Any],
     cases_by_task: dict[str, list],
 ) -> tuple[str, float]:
-    lines = ["Run plan"]
+    _apply_live_model_filter(test_plan, offline=bool(cfg.get("offline")))
+    from model_selector.screens import bullet
+
+    mark = bullet()
+    lines = [
+        "Question 8 of 8: Run the test?",
+        "",
+        "For every step, I've picked the models I'll test:",
+        "",
+    ]
     total = 0.0
-    unknown = False
+    skipped_models = set()
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
     repeats = int(cfg.get("repeats") or 1)
+    plan_costs, plan_total = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task)
     for task in tasks:
         row = by_id.get(task.id) or {}
-        lines.append(f"Step {task.id}")
-        step_cost = 0.0
         cases = cases_by_task.get(task.id) or task.examples or []
-        n_cases = max(1, len(cases))
         suggestions = row.get("suggestions") or []
+        names = []
+        model_providers: list[tuple[str, str, str | None]] = []
         for suggestion in suggestions:
             cand = suggestion.get("candidate") or {}
             model = str(cand.get("model") or suggestion.get("model") or "")
             provider = str(cand.get("provider") or suggestion.get("provider") or "")
-            unit, note = _unit_cost(model, provider, cand, suggestion)
-            cost = unit * n_cases * repeats
-            step_cost += cost
-            unknown = unknown or bool(note)
-            lines.append(f"  - {model} via {provider}: {_cost_text(cost, note)}")
-        synth_cost, synth_note, synth_line = _synthetic_cost(cfg, task, cases)
-        step_cost += synth_cost
-        unknown = unknown or bool(synth_note)
-        lines.append(f"  {synth_line}")
-        if task.grader == "llm_judge":
-            judge_cost, judge_note, judge_line = _judge_cost(cfg, task, n_cases, len(suggestions), repeats)
-            step_cost += judge_cost
-            unknown = unknown or bool(judge_note)
-            lines.append(f"  {judge_line}")
+            tier = cand.get("tier") or cand.get("class")
+            model_providers.append((model, provider, str(tier) if tier is not None else None))
+            names.append(model)
+        step_cost = float(plan_costs.get(task.id) or 0.0)
         for dropped in row.get("dropped") or []:
-            lines.append(f"  - dropped {dropped.get('model')} via {dropped.get('provider')}: {dropped.get('reason')}")
-        for sample in cases[:2]:
-            text = sample.input if hasattr(sample, "input") else sample.get("input")
-            lines.append(f"  sample: {text}")
-        lines.append(f"  step estimate: ${step_cost:.4f}")
+            if isinstance(dropped, dict):
+                skipped_models.add(str(dropped.get("model") or dropped.get("id") or ""))
+            else:
+                skipped_models.add(str(dropped))
+        cost_text = f"about ${step_cost:.2f}" if step_cost >= 0.01 else "less than $0.01"
+        agents = []
+        for site in task.call_sites or []:
+            agent = str(site.get("agent") or "")
+            if agent and agent not in agents:
+                agents.append(agent)
+        shown = task.name if task.name and task.name != task.id else _plain_step_name(task.id)
+        step_line = f"  {mark} {shown}"
+        if len(agents) > 1:
+            step_line += " (" + ", ".join(agents) + ")"
+        cost_bit = f", {cost_text}"
+        if len(step_line) + len(cost_bit) <= 80:
+            lines.append(step_line + cost_bit)
+        else:
+            lines.extend(_wrap_plan_line(step_line, 80))
+            lines.append(f"      {cost_text}")
+        from model_selector.report.render import plain_model_name
+
+        if not model_providers:
+            model_providers = [("no model", "", None)]
+        for model, provider, tier in model_providers:
+            if model == "no model":
+                shown_model = "no model"
+            else:
+                shown_model = plain_model_name(model, tier, provider)
+            lines.extend(_wrap_plan_line(f"      {mark} {shown_model}", 80, cont="        "))
+        from model_selector.case_format import judge_note, step_format
+
+        note = judge_note(step_format(task))
+        if note:
+            lines.extend(_wrap_plan_line(f"      {note}", 80, cont="      "))
+        lines.append(f"      {_case_count_line(cases)}")
         total += step_cost
     budget = cfg.get("budget_usd")
-    flag = " Includes conservative counts for unknown prices." if unknown else ""
-    lines.append(f"Total estimate ${total:.4f} vs budget ${float(budget or 0):.4f}.{flag}")
+    total = plan_total
+    total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
+    lines.append("")
+    from model_selector.config import estimate_safety_margin
+
+    margin = estimate_safety_margin(cfg)
+    lines.append(
+        f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f}, includes {margin:.2f}× safety margin)"
+    )
+    over = budget is not None and total > float(budget) + 1e-12
+    if over:
+        lines.append(
+            f"This test costs about ${total:.2f}. Your budget is ${float(budget):.2f}."
+        )
+    if skipped_models:
+        noun = "model" if len(skipped_models) == 1 else "models"
+        lines.append(f"{len(skipped_models)} {noun} skipped.")
+    for note in test_plan.get("filter_notes") or []:
+        if "availability not checked" in str(note):
+            lines.extend(_wrap_plan_line(f"  Note: {note}", 80))
+            break
+    lines.append("")
+    from model_selector.screens import next_step_lines
+
+    if over:
+        lines.append("The estimate is over the budget, so the test cannot start yet.")
+    else:
+        lines.append("Do you want me to run this test?")
+    actions = _plan_screen_actions(cfg, tasks, test_plan, cases_by_task, total)
+    lines.extend(next_step_lines(actions))
     return "\n".join(lines), total
+
+
+def _checked_plan_costs(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+) -> tuple[dict[str, float], float]:
+    """Use the same estimate the budget check uses after the user says yes."""
+    from model_selector.budget import estimate_run
+    from model_selector.config import estimate_safety_margin
+
+    by_task = {}
+    for row in test_plan.get("tasks") or []:
+        built = []
+        for suggestion in row.get("suggestions") or []:
+            raw = dict(suggestion.get("candidate") or {})
+            model = str(raw.get("model") or suggestion.get("model") or "")
+            provider = str(raw.get("provider") or suggestion.get("provider") or cfg.get("provider") or "openrouter")
+            if not model:
+                continue
+            raw.setdefault("id", f"{row.get('task_id')}:{model}")
+            raw["model"] = model
+            raw["provider"] = provider
+            raw.setdefault("tier", raw.get("class") or "small")
+            from model_selector.models import Candidate
+
+            built.append(Candidate.from_dict(raw))
+        by_task[row.get("task_id")] = built
+    flat = [cand for group in by_task.values() for cand in group]
+    cap = float(cfg.get("budget_usd") or 0.0)
+    plan = estimate_run(
+        tasks,
+        cases_by_task,
+        flat,
+        int(cfg.get("repeats") or 1),
+        cap,
+        judge_calls=bool(cfg.get("judge_model")),
+        judge_model=str(cfg.get("judge_model") or "") or None,
+        safety_margin=estimate_safety_margin(cfg),
+        candidates_by_task=by_task,
+        max_cases_per_task=cfg.get("max_cases_per_task"),
+        offline=str(cfg.get("provider") or "") == "mock",
+    )
+    costs: dict[str, float] = {task.id: 0.0 for task in tasks}
+    margin_ratio = (plan.estimated_usd / plan.raw_estimated_usd) if plan.raw_estimated_usd else 1.0
+    for row in plan.breakdown:
+        costs[str(row.get("task_id"))] = costs.get(str(row.get("task_id")), 0.0) + float(row.get("estimated_usd") or 0.0) * margin_ratio
+    return costs, float(plan.estimated_usd)
+
+
+def _wrap_plan_line(text: str, width: int, *, cont: str = "    ") -> list[str]:
+    if len(text) <= width:
+        return [text]
+    import textwrap
+
+    return textwrap.wrap(text, width=width, subsequent_indent=cont, break_long_words=False, break_on_hyphens=False) or [text]
 
 
 def _cost_text(cost: float, note: str) -> str:
@@ -1315,6 +1708,9 @@ def _unit_cost(model: str, provider: str, cand: dict[str, Any], suggestion: dict
         raw = suggestion.get("prior_cost_per_request")
     if raw is not None:
         return float(raw), ""
+    live = _live_unit_price(model)
+    if live is not None:
+        return live, ""
     if cand.get("input_cost_per_mtok") is not None and cand.get("output_cost_per_mtok") is not None:
         built = Candidate(
             id=model or "candidate",
@@ -1417,19 +1813,36 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
     from model_selector.reasoner import ensure_reasoning_model, get_reasoner
 
     ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
+    from model_selector.interactive import progress
+
+    progress("Choosing models to test for each kind of work…")
     reasoner = get_reasoner(cfg, offline=False)
     catalog = build_live_catalog(offline=False, live=True)
     catalog = _merge_gateway_lists(catalog)
+    catalog = _add_openrouter_chat_models(catalog)
     catalog, catalog_dropped = _filter_catalog_to_reachable(catalog)
-    plans = []
-    for task in tasks:
-        limits = {
+    limits_by_task = {
+        task.id: {
             "accuracy_target": task.quality_bar,
             "max_latency_ms": task.latency_budget_ms,
             "task_type": task.task_type,
         }
-        suggestions = reasoner.suggest_candidates(task, catalog, limits)
+        for task in tasks
+    }
+    if hasattr(reasoner, "suggest_candidates_for_steps"):
+        grouped = reasoner.suggest_candidates_for_steps(tasks, catalog, limits_by_task)
+    else:
+        grouped = {task.id: reasoner.suggest_candidates(task, catalog, limits_by_task[task.id]) for task in tasks}
+    cfg["_suggested_cases"] = getattr(reasoner, "last_cases", {})
+    plans = []
+    for task in tasks:
+        suggestions = grouped.get(task.id) or []
+        suggestions = _map_suggestions_to_keyed_gateways(suggestions, cfg)
         kept, dropped = _drop_unreachable(suggestions)
+        kept, unlisted, _list_msgs = _drop_unlisted_models(kept, offline=False)
+        dropped.extend(unlisted)
+        if len([item for item in kept if str((item.get("candidate") or {}).get("model") or "") != "code"]) < 2:
+            kept.extend(_fallback_candidates(task, catalog, kept))
         plans.append(
             {
                 "task_id": task.id,
@@ -1474,33 +1887,212 @@ def _merge_gateway_lists(catalog: dict[str, Any]) -> dict[str, Any]:
     return catalog
 
 
-def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+def _reachable_providers() -> set[str]:
     from model_selector.firstrun import found_gateways
 
     reachable = {row["provider"] for row in found_gateways()} | {"mock", "code"}
+    try:
+        from model_selector.providers.registry import list_configured
+
+        for row in list_configured():
+            if row.get("configured") and row.get("name"):
+                reachable.add(str(row["name"]))
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return reachable
+    return reachable
+
+
+def _gateway_label(provider: str) -> str:
+    labels = {
+        "openrouter": "OpenRouter",
+        "openrouter-decisions": "OpenRouter",
+        "litellm": "LiteLLM",
+        "groq": "Groq",
+        "openai": "OpenAI",
+        "anthropic": "Anthropic",
+        "code": "a local rule",
+        "mock": "the test gateway",
+    }
+    return labels.get(provider, provider or "an unnamed gateway")
+
+
+def _live_unit_price(model: str) -> float | None:
+    try:
+        from model_selector.catalog.load import openrouter_price
+
+        row = openrouter_price(model)
+    except Exception:
+        return None
+    if not row or row.get("prompt") is None or row.get("completion") is None:
+        return None
+    return (400 / 1_000_000) * float(row["prompt"]) * 1_000_000 + (80 / 1_000_000) * float(row["completion"]) * 1_000_000
+
+
+def _model_on_openrouter(model: str) -> bool:
+    try:
+        from model_selector.catalog.load import openrouter_price
+
+        return openrouter_price(model) is not None
+    except Exception:
+        return False
+
+
+def _explicit_gateways(cfg: dict[str, Any]) -> set[str]:
+    found = set()
+    for row in cfg.get("candidates") or []:
+        if isinstance(row, dict) and row.get("provider"):
+            found.add(str(row.get("provider")))
+    return found
+
+
+def _map_suggestions_to_keyed_gateways(suggestions: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    from model_selector.firstrun import found_gateways
+
+    reachable = _reachable_providers()
+    explicit = _explicit_gateways(cfg)
+    mapped = []
+    for item in suggestions:
+        row = dict(item)
+        cand = dict(row.get("candidate") or {})
+        provider = str(cand.get("provider") or row.get("provider") or "")
+        model = str(cand.get("model") or row.get("model") or "")
+        if provider in reachable or provider in explicit or model.startswith("mock-") or provider in {"mock", "code"}:
+            mapped.append(row)
+            continue
+        if "openrouter" in reachable and _model_on_openrouter(model):
+            row["mapped_from"] = provider
+            row["provider"] = "openrouter"
+            cand["mapped_from"] = provider
+            cand["provider"] = "openrouter"
+            row["candidate"] = cand
+        mapped.append(row)
+    return mapped
+
+
+def _add_openrouter_chat_models(catalog: dict[str, Any]) -> dict[str, Any]:
+    from model_selector.discover import classify_model
+    from model_selector.firstrun import found_gateways
+
+    if not any(row["provider"] == "openrouter" for row in found_gateways()):
+        return catalog
+    try:
+        from model_selector.catalog.load import openrouter_chat_models
+
+        listed = openrouter_chat_models()
+    except Exception:
+        return catalog
+    models = list(catalog.get("models") or [])
+    seen = {str(row.get("model")) for row in models}
+    for row in listed:
+        model_id = str(row.get("id") or "")
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        prompt = row.get("prompt")
+        completion = row.get("completion")
+        models.append(
+            {
+                "id": model_id,
+                "model": model_id,
+                "provider": "openrouter",
+                "class": classify_model(model_id),
+                "live_input_cost_per_mtok": None if prompt is None else float(prompt) * 1_000_000,
+                "live_output_cost_per_mtok": None if completion is None else float(completion) * 1_000_000,
+                "context_window": row.get("context_length"),
+                "price_source": "gateway",
+            }
+        )
+    updated = dict(catalog)
+    updated["models"] = models
+    return updated
+
+
+def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    from model_selector.firstrun import found_gateways
+
+    reachable = _reachable_providers()
     kept = []
     dropped = []
     for row in catalog.get("models") or []:
         provider = str(row.get("provider") or "")
-        if provider in reachable or str(row.get("model") or "").startswith("mock-"):
+        model = str(row.get("model") or "")
+        if provider in reachable or model.startswith("mock-"):
             kept.append(row)
-        else:
-            dropped.append(
-                {
-                    "model": str(row.get("model") or ""),
-                    "provider": provider,
-                    "reason": f"no key is set for gateway {provider}",
-                }
-            )
+            continue
+        if "openrouter" in reachable and _model_on_openrouter(model):
+            mapped = dict(row)
+            mapped["mapped_from"] = provider
+            mapped["provider"] = "openrouter"
+            kept.append(mapped)
+            continue
+        dropped.append(
+            {
+                "model": model,
+                "provider": provider,
+                "reason": f"no key is set for {_gateway_label(provider)}",
+            }
+        )
     filtered = dict(catalog)
     filtered["models"] = kept
     return filtered, dropped
 
 
+def _drop_unlisted_models(
+    suggestions: list[dict[str, Any]], *, offline: bool
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
+    """Drop suggested models that are not on the gateway's live list."""
+    if offline:
+        return suggestions, [], []
+    from model_selector.modelcheck import filter_listed_candidates
+    from model_selector.models import Candidate
+
+    built: list[Candidate] = []
+    for item in suggestions:
+        cand = item.get("candidate") or {}
+        model = str(cand.get("model") or item.get("model") or "")
+        provider = str(cand.get("provider") or item.get("provider") or "")
+        if provider in {"code", "mock"} or model in {"code", ""} or model.startswith("mock-"):
+            continue
+        tier = cand.get("tier") or cand.get("class") or "small"
+        built.append(
+            Candidate.from_dict(
+                {
+                    **cand,
+                    "model": model,
+                    "provider": provider,
+                    "id": cand.get("id") or f"{model}:{provider}",
+                    "tier": tier,
+                    "supports_decisions": cand.get("supports_decisions")
+                    or tier == "decision"
+                    or str(model).startswith("decision-"),
+                }
+            )
+        )
+    if not built:
+        return suggestions, [], []
+    kept_rows, messages = filter_listed_candidates(built, offline=False)
+    kept_keys = {(c.model, c.provider) for c in kept_rows}
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, str]] = []
+    for item in suggestions:
+        cand = item.get("candidate") or {}
+        model = str(cand.get("model") or item.get("model") or "")
+        provider = str(cand.get("provider") or item.get("provider") or "")
+        if provider in {"code", "mock"} or model in {"code", ""} or model.startswith("mock-"):
+            kept.append(item)
+            continue
+        if (model, provider) in kept_keys:
+            kept.append(item)
+            continue
+        reason = next((msg for msg in messages if model in msg), f"{model} is not on the {provider or 'gateway'} model list")
+        dropped.append({"model": model, "provider": provider, "reason": reason})
+    return kept, dropped, messages
+
+
 def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     from model_selector.firstrun import found_gateways
 
-    reachable = {row["provider"] for row in found_gateways()} | {"mock", "code"}
+    reachable = _reachable_providers()
     kept = []
     dropped = []
     for item in suggestions:
@@ -1510,8 +2102,816 @@ def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str,
         if provider in reachable or model.startswith("mock-"):
             kept.append(item)
         else:
-            dropped.append({"model": model, "provider": provider, "reason": f"no key is set for gateway {provider}"})
+            dropped.append(
+                {
+                    "model": model,
+                    "provider": provider,
+                    "reason": f"{model} is not available on a gateway you have a key for",
+                }
+            )
     return kept, dropped
+
+
+def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> None:
+    from model_selector.cases_file import _source_label
+
+    by_task: dict[str, list] = {}
+    for row in run.get("results") or []:
+        by_task.setdefault(str(row.get("task_id") or ""), []).append(row)
+    by_id = {task.id: task for task in tasks}
+    for decision in run.get("decisions") or []:
+        task = by_id.get(str(decision.get("task_id") or ""))
+        if task is None:
+            continue
+        rows = []
+        for case in cases_by_task.get(task.id) or []:
+            answers = []
+            for result in by_task.get(task.id) or []:
+                match = next((item for item in result.get("outputs") or [] if item.get("case_id") == case.id), None)
+                if match:
+                    answers.append({"model": result.get("model") or result.get("candidate_id"), "answer": match.get("answer")})
+            rows.append(
+                {
+                    "input": case.input,
+                    "expected": case.expected,
+                    "from": _source_label(case),
+                    "answers": answers,
+                }
+            )
+        decision["tested_with"] = rows
+
+
+def _fakify_written_cases(cases_by_task: dict[str, list]) -> None:
+    from model_selector.pii import fakify_written_case
+
+    written = {"synthetic", "example", "design", "reasoning-model", "edited", ""}
+    for cases in cases_by_task.values():
+        for case in cases:
+            if str(getattr(case, "source", "") or "") not in written:
+                continue
+            case.input, case.expected = fakify_written_case(case.input, case.expected)
+
+
+def _case_count_line(cases: list) -> str:
+    total = len(cases)
+    from_file = sum(1 for case in cases if str(getattr(case, "source", "")) in {"imported", "file", "real", "edited"})
+    written = total - from_file
+    noun = "test case" if total == 1 else "test cases"
+    if from_file and written:
+        return f"{total} {noun} ({from_file} from your file, {written} written for you)"
+    if from_file:
+        return f"{total} {noun} from your file"
+    return f"{total} {noun} written for you"
+
+
+def _show_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], *, examples_only: bool) -> None:
+    for task in tasks:
+        cases = list(cases_by_task.get(task.id) or [])
+        print(task.name or task.id, flush=True)
+        chosen = cases[:2] if examples_only else cases
+        if examples_only and len(cases) > 1:
+            chosen = [cases[0], cases[-1]]
+        for case in chosen:
+            print(f"  Input: {case.input}", flush=True)
+            print(f"  Expected: {case.expected}", flush=True)
+
+
+def _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir):
+    from model_selector.importers.base import import_evals
+    from model_selector.interactive import ask, stdin_is_interactive
+    from model_selector.runstate import steps_match
+
+    path = Path(evals_dir) if evals_dir else None
+    if stdin_is_interactive() and path is None:
+        print("Question 7 of 8: Do you have test cases with expected answers for these steps?", flush=True)
+        print("Pick one of these as your next step:", flush=True)
+        print("  • Type 'f' to point to a file (JSONL, DeepEval, Promptfoo, or Braintrust)", flush=True)
+        print("  • Type 'w' for no, write them for me", flush=True)
+        print("  • Type 'n' to stop", flush=True)
+        answer = ask("Test cases: ", optional=True).strip().lower()
+        if answer in {"n", "no"}:
+            raise RuntimeError("Stopped. No models were tested.")
+        if answer in {"f", "file"}:
+            raw = ask("File path: ", optional=True).strip()
+            path = Path(raw) if raw else None
+    if path is None:
+        return cases_by_task
+    if not path.exists():
+        raise RuntimeError(f"I could not find that test-case file: {path}")
+    try:
+        imported = import_evals(path)
+    except Exception as exc:
+        raise RuntimeError(f"I could not read that test-case file. {exc}") from exc
+    if not imported:
+        raise RuntimeError("That file has no test cases with expected answers.")
+    for task in tasks:
+        names = {task.id, task.name, _plain_step_name(task.id)}
+        matched = [
+            case
+            for case in imported
+            if steps_match(str(case.task_id or ""), task.id) or str(case.task_id or "") in names
+        ]
+        for case in matched:
+            case.source = "imported"
+            case.task_id = task.id
+        if matched:
+            existing = list(cases_by_task.get(task.id) or [])
+            cases_by_task[task.id] = matched + existing
+        print(f"{task.name or task.id}: {len(matched)} cases matched.", flush=True)
+    matched_ids = {id(case) for task in tasks for case in (cases_by_task.get(task.id) or []) if case.source == "imported"}
+    unmatched = [case for case in imported if id(case) not in matched_ids]
+    if unmatched:
+        print(f"{len(unmatched)} cases did not match a step. Name the step on each case.", flush=True)
+    return cases_by_task
+
+
+def _case_file(cfg: dict[str, Any]) -> Path:
+    return Path(str(cfg.get("_out_dir") or ".model-selector/out")) / "test-cases.md"
+
+
+def _refresh_cases_from_file(cfg: dict[str, Any], tasks: list[TaskSpec], cases_by_task: dict[str, list] | None) -> dict[str, list] | None:
+    from model_selector.cases_file import TestCaseFileError, read_test_cases
+
+    if cases_by_task is None:
+        return None
+    if not cfg.get("_out_dir"):
+        return cases_by_task
+    path = _case_file(cfg)
+    if not path.exists():
+        return cases_by_task
+    try:
+        loaded = read_test_cases(path, tasks)
+    except TestCaseFileError as exc:
+        print(str(exc), flush=True)
+        return None
+    if not loaded:
+        return cases_by_task
+    for task in tasks:
+        if task.id in loaded:
+            cases_by_task[task.id] = loaded[task.id]
+    return cases_by_task
+
+
+def _open_case_file(cfg: dict[str, Any]) -> None:
+    from model_selector.cases_file import open_test_cases
+
+    path = _case_file(cfg)
+    if not path.exists():
+        print(f"Open this file to edit the test cases: {path}", flush=True)
+        return
+    open_test_cases(path)
+
+
+def _user_case(case: Any) -> bool:
+    return str(getattr(case, "source", "") or "") in {"imported", "file", "real", "edited"}
+
+
+def _drop_to_count(cases: list, target: int) -> list:
+    kept = list(cases)
+    while len(kept) > target:
+        index = next((i for i in range(len(kept) - 1, -1, -1) if not _user_case(kept[i])), None)
+        if index is None:
+            kept.pop()
+        else:
+            del kept[index]
+    return kept
+
+
+def _change_case_count(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+) -> None:
+    from model_selector.cases_file import write_test_cases
+    from model_selector.interactive import ask
+
+    raw = ask("How many test cases should each step use? ", optional=True).strip()
+    try:
+        target = int(raw)
+    except ValueError:
+        print("Type a number, like 5 or 10.", flush=True)
+        return
+    if target < 1:
+        print("Use at least 1 test case.", flush=True)
+        return
+    which = ask("Press Enter to apply this to every step, or type one step name: ", optional=True).strip()
+    chosen = tasks
+    if which:
+        chosen = [
+            task
+            for task in tasks
+            if which.lower() in {task.id.lower(), str(task.name or "").lower(), _plain_step_name(task.id).lower()}
+        ]
+        if not chosen:
+            print("I could not find that step.", flush=True)
+            return
+    raising = any(len(cases_by_task.get(task.id) or []) < target for task in chosen)
+    preview = {task.id: list(cases_by_task.get(task.id) or []) for task in tasks}
+    for task in chosen:
+        current = list(preview.get(task.id) or [])
+        if len(current) > target:
+            preview[task.id] = _drop_to_count(current, target)
+        elif len(current) < target:
+            from model_selector.synth import fill_cases
+
+            preview[task.id] = current + fill_cases(task, current, target)
+    if raising:
+        _costs, total = _checked_plan_costs(cfg, tasks, test_plan, preview)
+        cost_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
+        print(f"With {target} test cases, the estimate is {cost_text}.", flush=True)
+        answer = ask("Write the extra test cases? Type y or n: ", optional=True).strip().lower()
+        if answer not in {"y", "yes"}:
+            print("The test cases were not changed.", flush=True)
+            return
+    for task in chosen:
+        cases_by_task[task.id] = preview[task.id]
+    cfg["cases_per_step"] = target
+    write_test_cases(_case_file(cfg), tasks, cases_by_task)
+
+
+def _cases_that_fit(cfg, tasks, test_plan, cases_by_task) -> tuple[int, float]:
+    budget = cfg.get("budget_usd")
+    if budget is None:
+        return 0, 0.0
+    current = max((len(cases_by_task.get(task.id) or []) for task in tasks), default=0)
+    for count in range(current, 0, -1):
+        preview = {}
+        for task in tasks:
+            preview[task.id] = list(cases_by_task.get(task.id) or [])[:count]
+        _costs, total = _checked_plan_costs(cfg, tasks, test_plan, preview)
+        if total <= float(budget) + 1e-12:
+            return count, total
+    return 0, 0.0
+
+
+def _apply_case_count(cfg, tasks, cases_by_task, target: int) -> None:
+    from model_selector.cases_file import write_test_cases
+
+    for task in tasks:
+        current = list(cases_by_task.get(task.id) or [])
+        if len(current) > target:
+            cases_by_task[task.id] = _drop_to_count(current, target)
+    cfg["cases_per_step"] = target
+    write_test_cases(_case_file(cfg), tasks, cases_by_task)
+
+
+def _prefer_varied_expected(cases: list, target: int) -> list:
+    """Keep different expected answers before repeating the same one."""
+    chosen = []
+    seen = set()
+    for case in cases:
+        key = json.dumps(getattr(case, "expected", None), sort_keys=True, default=str)
+        if key in seen:
+            continue
+        seen.add(key)
+        chosen.append(case)
+        if len(chosen) >= target:
+            return chosen
+    for case in cases:
+        if case in chosen:
+            continue
+        chosen.append(case)
+        if len(chosen) >= target:
+            break
+    return chosen
+
+
+def _fill_to_cases_per_step(tasks, cases_by_task, cfg):
+    from model_selector.case_format import case_fits, step_format
+    from model_selector.config import cases_per_step
+    from model_selector.synth import fill_cases
+
+    target = cases_per_step(cfg)
+    filled = {}
+    for task in tasks:
+        cases = []
+        seen = set()
+        fmt = step_format(task)
+        for case in cases_by_task.get(task.id) or []:
+            if _is_placeholder(case) or case.expected is None or case.expected == "":
+                continue
+            if not case_fits(case.expected, fmt) and fmt.get("kind") in {"label", "json"}:
+                continue
+            key = str(case.input)
+            if key in seen:
+                continue
+            seen.add(key)
+            cases.append(case)
+        user = [case for case in cases if str(case.source or "") in {"imported", "file", "real", "edited"}]
+        written = [case for case in cases if case not in user]
+        kept = _prefer_varied_expected(user + written, target)
+        if len(kept) < target:
+            extra = fill_cases(task, kept, target)
+            for case in extra:
+                key = str(case.input)
+                if key in seen or _is_placeholder(case):
+                    continue
+                seen.add(key)
+                kept.append(case)
+                if len(kept) >= target:
+                    break
+        filled[task.id] = kept[:target]
+    return filled
+
+
+def _load_edited_cases(out_dir: Path, tasks: list[TaskSpec]):
+    from model_selector.cases_file import TestCaseFileError, read_test_cases
+
+    path = Path(out_dir) / "test-cases.md"
+    if not path.exists():
+        return {}
+    try:
+        return read_test_cases(path, tasks)
+    except TestCaseFileError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def _ensure_case_counts(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:
+    from model_selector.synth import fill_cases
+
+    if cfg.get("_synthetic_explicit"):
+        return cases_by_task
+    filled = {}
+    for task in tasks:
+        cases = list(cases_by_task.get(task.id) or [])
+        cases = [case for case in cases if not _is_placeholder(case)]
+        from model_selector.config import cases_per_step as _cases_per_step
+
+        cases.extend(fill_cases(task, cases, _cases_per_step(cfg)))
+        cases = [case for case in cases if not _is_placeholder(case)]
+        filled[task.id] = cases
+    return filled
+
+
+def _cases_from_each_agent(tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> dict[str, list]:
+    from model_selector.models import EvalCase
+
+    for task in tasks:
+        agents = []
+        for site in task.call_sites or []:
+            agent = str(site.get("agent") or "")
+            if agent and agent not in agents:
+                agents.append(agent)
+        if len(agents) <= 1:
+            for case in cases_by_task.get(task.id) or []:
+                if agents:
+                    case.metadata["agent"] = agents[0]
+            continue
+        base = list(cases_by_task.get(task.id) or [])
+        drawn = []
+        for agent in agents:
+            for case in base:
+                drawn.append(
+                    EvalCase(
+                        id=f"{case.id}-{agent}",
+                        task_id=task.id,
+                        input=case.input,
+                        expected=case.expected,
+                        source=case.source,
+                        metadata={**(case.metadata or {}), "agent": agent},
+                    )
+                )
+        if drawn:
+            cases_by_task[task.id] = drawn
+    return cases_by_task
+
+
+def _attach_agent_overrides(run: dict[str, Any], tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> None:
+    from model_selector.call_groups import per_agent_overrides
+
+    results = run.get("results") or []
+    models = {}
+    for task_id, candidates in ((run.get("test_plan") or {}).get("candidates") or {}).items():
+        del task_id, candidates
+    by_task: dict[str, list] = {}
+    for row in results:
+        payload = dict(row)
+        if not payload.get("model"):
+            payload["model"] = payload.get("candidate_id")
+        by_task.setdefault(str(row.get("task_id") or ""), []).append(payload)
+    decisions = run.get("decisions") or []
+    model_by_id = {str(row.get("candidate_id")): row.get("model") for row in results}
+    for decision in decisions:
+        for row in (decision.get("evidence") or {}).get("candidates") or []:
+            cid = str(row.get("candidate_id") or "")
+            guessed = cid.split(":", 1)[1] if ":" in cid else cid
+            row["model"] = model_by_id.get(cid) or row.get("model") or guessed
+    for decision, task in zip(decisions, tasks):
+        pick = (decision.get("pick") or {}).get("model") or ""
+        decision["agent_overrides"] = per_agent_overrides(cases_by_task.get(task.id) or [], by_task.get(task.id) or [], str(pick))
+        decision["group_name"] = task.name
+        decision["agents"] = []
+        for site in task.call_sites or []:
+            agent = str(site.get("agent") or "")
+            if agent and agent not in decision["agents"]:
+                decision["agents"].append(agent)
+
+
+def _check_label_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:
+    """Drop generated classify cases whose text does not fit the expected label."""
+    from model_selector.case_format import step_format
+
+    for task in tasks:
+        labels = list(step_format(task).get("labels") or task.choices or [])
+        if len(labels) < 2:
+            continue
+        kept = []
+        for case in cases_by_task.get(task.id) or []:
+            if str(case.source or "") in {"real", "imported", "file", "edited"}:
+                kept.append(case)
+                continue
+            expected = str(case.expected or "")
+            text = str(case.input or "").lower()
+            if expected not in labels:
+                continue
+            others = [label for label in labels if label != expected and label.lower() in text]
+            if others and expected.lower() not in text:
+                continue
+            kept.append(case)
+        if len(kept) < len(cases_by_task.get(task.id) or []):
+            from model_selector.synth import fill_cases
+
+            kept.extend(fill_cases(task, kept, max(len(cases_by_task.get(task.id) or []), 2)))
+        cases_by_task[task.id] = kept
+        if not cfg.get("offline") and str(cfg.get("provider") or "") != "mock" and cfg.get("reasoning_model"):
+            cases_by_task[task.id] = _reasoner_label_check(task, cases_by_task[task.id], cfg, labels)
+    return cases_by_task
+
+
+def _reasoner_label_check(task: TaskSpec, cases: list, cfg: dict[str, Any], labels: list[str]) -> list:
+    from model_selector.reasoner import get_reasoner
+
+    written = [case for case in cases if str(case.source or "") not in {"real", "imported", "file", "edited"}]
+    if not written:
+        return cases
+    reasoner = get_reasoner(cfg, offline=False)
+    payload = [{"input": case.input, "expected": case.expected} for case in written]
+    prompt = (
+        "For each case, say whether the text fits the expected label. "
+        "Reply with JSON only: {\"keep\":[true,false]}. "
+        f"Labels: {labels}. Cases: {json.dumps(payload, ensure_ascii=False)}"
+    )
+    try:
+        parsed = reasoner._complete_json(prompt, purpose="case check")
+    except Exception:
+        return cases
+    flags = parsed.get("keep") if isinstance(parsed, dict) else None
+    if not isinstance(flags, list) or len(flags) != len(written):
+        return cases
+    drop = {id(case) for case, keep in zip(written, flags) if keep is not True}
+    return [case for case in cases if id(case) not in drop]
+
+
+def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any]) -> dict[str, list]:
+    from model_selector.models import EvalCase
+
+    suggested = cfg.get("_suggested_cases") or {}
+    for task in tasks:
+        rows = suggested.get(task.id) or suggested.get(task.name) or suggested.get(task.description) or []
+        if not rows:
+            continue
+        built = [
+            case
+            for case in (cases_by_task.get(task.id) or [])
+            if str(case.source or "") in {"imported", "file", "real", "edited"}
+        ]
+        for index, row in enumerate(rows, start=1):
+            built.append(
+                EvalCase(
+                    id=f"{task.id}-case-{index}",
+                    task_id=task.id,
+                    input=row.get("input"),
+                    expected=row.get("expected"),
+                    source="synthetic",
+                )
+            )
+        if built:
+            cases_by_task[task.id] = built
+    return cases_by_task
+
+
+def _require_real_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cfg: dict[str, Any] | None = None) -> dict[str, list]:
+    from model_selector.models import EvalCase
+
+    kept = []
+    for task in tasks:
+        from model_selector.case_format import case_fits, step_format
+
+        fmt = step_format(task)
+        real = _distinct_cases(
+            [
+                case
+                for case in cases_by_task.get(task.id) or []
+                if not _is_placeholder(case) and case_fits(case.expected, fmt)
+            ]
+        )
+        if len(real) < 2:
+            real = _repair_short_cases(task, real, cfg)
+        if real is None:
+            continue
+        real = [case for case in real if case_fits(case.expected, fmt)]
+        if len(real) < 2:
+            continue
+        cases_by_task[task.id] = real
+        task.examples = [{"input": case.input, "expected": case.expected} for case in real]
+        kept.append(task)
+    tasks[:] = kept
+    return cases_by_task
+
+
+def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
+    from model_selector.models import EvalCase
+    from model_selector.reasoner import get_reasoner
+
+    from model_selector.interactive import progress
+
+    progress("Writing more test cases…")
+    reasoner = get_reasoner(cfg, offline=False)
+    from model_selector.case_format import step_format
+
+    fmt = step_format(task)
+    prompt = (
+        "Write 4 distinct test cases as JSON: "
+        '{"cases":[{"input":"...","expected":"..."}]}. '
+        f"Step: {task.name}. Purpose: {task.description or task.name}. "
+        f"Prompt: {fmt.get('prompt') or ''}. Output: {fmt.get('kind')}. "
+        f"Labels: {fmt.get('labels') or []}. JSON keys: {fmt.get('keys') or []}. "
+        "The expected output must use those labels, those JSON keys, or free text."
+    )
+    parsed = reasoner._complete_json(prompt, purpose="test cases")
+    rows = []
+    if isinstance(parsed, dict):
+        rows = parsed.get("cases") or []
+    built = []
+    for index, row in enumerate(rows, start=1):
+        if isinstance(row, dict) and row.get("input") is not None and row.get("expected") is not None and row.get("expected") != "":
+            built.append(
+                EvalCase(
+                    id=f"{task.id}-more-{index}",
+                    task_id=task.id,
+                    input=row.get("input"),
+                    expected=row.get("expected"),
+                    source="synthetic",
+                )
+            )
+    return built
+
+
+def _fitting_cases(task: TaskSpec, cases: list) -> list:
+    from model_selector.case_format import case_fits, step_format
+
+    fmt = step_format(task)
+    return _distinct_cases([case for case in cases if case_fits(case.expected, fmt)])
+
+
+def _distinct_cases(cases: list) -> list:
+    seen = set()
+    distinct = []
+    for case in cases:
+        key = json.dumps({"input": case.input, "expected": case.expected}, sort_keys=True, default=str)
+        if key in seen:
+            continue
+        seen.add(key)
+        distinct.append(case)
+    return distinct
+
+
+def _repair_short_cases(task: TaskSpec, real: list, cfg: dict[str, Any]):
+    from model_selector.interactive import ask, stdin_is_interactive
+    from model_selector.models import EvalCase
+    from model_selector.screens import print_next_steps
+
+    name = task.name or _plain_step_name(task.id)
+    count = len(real)
+    if not stdin_is_interactive():
+        raise RuntimeError(
+            f"{name} has fewer than 2 real test cases. Add cases with expected answers before any model is ranked."
+        )
+    from model_selector.callguard import estimate_call_usd
+    from model_selector.reasoner import resolve_reasoning
+
+    resolved = resolve_reasoning(cfg or {})
+    model = str(resolved.get("model") or "the reasoning model").split("/")[-1]
+    cost = estimate_call_usd(resolved.get("model") or "", resolved.get("provider") or "", "cases", 800)
+    cost_text = f"about ${cost:.2f}" if cost >= 0.01 else "less than $0.01"
+    while len(real) < 2:
+        noun = "test case" if count == 1 else "test cases"
+        print(f"Question 6b of 8: I could only write {count} {noun} for {name}.", flush=True)
+        print_next_steps(
+            [
+                ("r", f"ask {model} to write more ({cost_text})"),
+                ("a", "add a case yourself"),
+                ("s", "skip this step"),
+                ("n", "stop"),
+            ]
+        )
+        answer = ask("Your choice: ", optional=True).strip().lower()
+        if answer in {"n", "no"}:
+            raise RuntimeError("Stopped. No models were tested.")
+        if answer in {"s", "skip"}:
+            print(f"Skipped. {name} won't be tested.", flush=True)
+            return None
+        if answer in {"a", "add"}:
+            incoming = ask("Case input: ", optional=True).strip()
+            expected = ask("Expected output: ", optional=True).strip()
+            if incoming and expected:
+                real.append(
+                    EvalCase(
+                        id=f"{task.id}-case-{len(real) + 1}",
+                        task_id=task.id,
+                        input=incoming,
+                        expected=expected,
+                        source="example",
+                    )
+                )
+                real = _fitting_cases(task, real)
+                count = len(real)
+            continue
+        if answer in {"r", "retry"}:
+            real.extend(_more_cases_from_model(task, cfg or {}))
+            real = _fitting_cases(task, real)
+            count = len(real)
+            continue
+        print("Type r, a, s, or n.", flush=True)
+    return real
+
+
+def _is_placeholder(case: Any) -> bool:
+    expected = getattr(case, "expected", None)
+    if expected is None and isinstance(case, dict):
+        expected = case.get("expected")
+    text = str(expected or "").strip().lower()
+    return text in {"", "placeholder expected output", "unknown"}
+
+
+def _fallback_candidates(task: TaskSpec, catalog: dict[str, Any], kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from model_selector.live_catalog import short_catalog
+
+    have = {str((item.get("candidate") or {}).get("model") or item.get("model") or "") for item in kept}
+    extra = []
+    for row in short_catalog(catalog):
+        model = str(row.get("id") or "")
+        if not model or model in have:
+            continue
+        provider = "openrouter"
+        for catalog_row in catalog.get("models") or []:
+            if str(catalog_row.get("model") or "") == model and catalog_row.get("provider"):
+                provider = str(catalog_row.get("provider"))
+                break
+        extra.append(
+            {
+                "model": model,
+                "provider": provider,
+                "why": "Added so this step has more than one model to test.",
+                "candidate": {"id": f"{task.id}:{model}", "model": model, "provider": provider, "tier": "small"},
+            }
+        )
+        if len(extra) + len(have) >= 2:
+            break
+    return extra
+
+
+def _failed_call_phrase(count: int) -> str:
+    n = int(count or 0)
+    return f"{n} call failed" if n == 1 else f"{n} calls failed"
+
+
+def _plain_step_name(task_id: str) -> str:
+    import re
+
+    text = str(task_id)
+    if re.fullmatch(r"group_\d+", text):
+        return f"Step {text.split('_', 1)[1]}"
+    text = text.replace("_", " ").replace("-", " ")
+    parts = text.split()
+    if parts and parts[0] == "step" and len(parts) > 1 and parts[1].isdigit():
+        return f"Step {parts[1]}: {' '.join(parts[2:]).capitalize()}"
+    return text[:1].upper() + text[1:]
+
+
+def _confirm_steps_have_models(test_plan: dict[str, Any], tasks: list[TaskSpec]) -> None:
+    if not test_plan.get("tasks"):
+        return
+    by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
+    empty = []
+    for task in tasks:
+        suggestions = (by_id.get(task.id) or {}).get("suggestions") or []
+        ai = [
+            item
+            for item in suggestions
+            if str((item.get("candidate") or {}).get("provider") or item.get("provider") or "") not in {"code", ""}
+            and str((item.get("candidate") or {}).get("model") or item.get("model") or "") != "code"
+        ]
+        if not ai:
+            empty.append(_plain_step_name(task.id))
+    if not empty:
+        return
+    print(
+        "These steps have no model that can be tested with the keys you have: " + ", ".join(empty) + ".",
+        file=__import__("sys").stderr,
+    )
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if not stdin_is_interactive():
+        raise RuntimeError(
+            "No model can be tested for "
+            + ", ".join(empty)
+            + ". Add a key for a gateway that offers those models, or run again and choose to continue."
+        )
+    answer = ask("Continue without testing a model for those steps? [y/N] ", optional=True).strip().lower()
+    if answer not in {"y", "yes"}:
+        raise RuntimeError("Stopped. No model calls were made.")
+
+
+def _shrink_cases_to_budget(
+    cfg: dict[str, Any],
+    tasks: list[TaskSpec],
+    test_plan: dict[str, Any],
+    cases_by_task: dict[str, list],
+) -> None:
+    budget = cfg.get("budget_usd")
+    if budget is None:
+        return
+    while True:
+        _screen, total = _run_plan_screen(cfg, tasks, test_plan, cases_by_task)
+        if total <= float(budget) + 1e-12:
+            return
+        removed = False
+        for task in tasks:
+            cases = cases_by_task.get(task.id) or []
+            for index in range(len(cases) - 1, -1, -1):
+                if getattr(cases[index], "source", "") == "synthetic" and len(cases) > 2:
+                    del cases[index]
+                    removed = True
+                    break
+            if removed:
+                break
+        if not removed:
+            return
+
+
+def _tasks_from_groups(flow: dict[str, Any], sites) -> list[TaskSpec]:
+    groups = flow.get("groups") or []
+    if not groups:
+        return []
+    by_key = {}
+    for site in sites:
+        function = site.enclosing or site.function or ""
+        by_key[f"{site.file}:{function}:{site.line}"] = site
+    tasks = []
+    for index, group in enumerate(groups, start=1):
+        call_sites = []
+        for call in group.get("calls") or []:
+            site = by_key.get(f"{call.get('file')}:{call.get('function')}:{call.get('line')}")
+            if site is not None:
+                row = site.to_dict()
+                row["agent"] = call.get("agent")
+                call_sites.append(row)
+        name = str(group.get("name") or f"Group {index}")
+        prompt = " ".join(str(site.get("prompt") or "") for site in call_sites if site.get("prompt"))
+        task_type = _group_task_type(group, flow, prompt, name)
+        from model_selector.case_format import step_format
+
+        probe = TaskSpec(id=f"group_{index}", name=name, task_type=task_type, prompt=prompt, question=prompt, call_sites=call_sites)
+        fmt = step_format(probe)
+        if fmt.get("labels") == ["Yes", "No"]:
+            task_type = "yes_no"
+        elif fmt.get("labels"):
+            task_type = "pick_one"
+        elif fmt.get("keys"):
+            task_type = "extraction"
+        tasks.append(
+            TaskSpec(
+                id=f"group_{index}",
+                name=name,
+                task_type=task_type,
+                description=name,
+                question=prompt,
+                prompt=prompt,
+                choices=list(fmt.get("labels") or []),
+                fields=list(fmt.get("keys") or []),
+                grader=suggested_grader(task_type),
+                call_sites=call_sites,
+                custom={"type_from_code": True},
+            )
+        )
+    return tasks
+
+
+def _group_task_type(group: dict[str, Any], flow: dict[str, Any], prompt: str = "", name: str = "") -> str:
+    files = {str(call.get("file") or "") for call in group.get("calls") or []}
+    stems = {Path(item).stem.replace("_", "-") for item in files if item}
+    for step in flow.get("steps") or []:
+        step_files = {str(item.get("file") or "") for item in step.get("call_sites") or [] if isinstance(item, dict)}
+        step_id = str(step.get("id") or "").replace("_", "-")
+        members = {str(item).replace("_", "-") for item in (step.get("from_steps") or [])}
+        if step.get("task_type") and ((files & step_files) or step_id in stems or stems & members):
+            return str(step.get("task_type"))
+    from model_selector.infer import infer_task_type
+
+    guessed = infer_task_type(f"{name} {prompt}", default="")
+    return guessed or "writing"
 
 
 def _tasks_from_flow_steps(flow: dict[str, Any], sites) -> list[TaskSpec]:
@@ -1727,6 +3127,469 @@ def _heading_titles(design_path: Path) -> list[str]:
     return titles
 
 
+def _normalize_expected(tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> None:
+    for task in tasks:
+        if task.task_type != "extraction":
+            continue
+        for case in cases_by_task.get(task.id) or []:
+            if isinstance(case.expected, str):
+                try:
+                    parsed = json.loads(case.expected)
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    case.expected = parsed
+
+
+def _save_answers(out_dir: Path, run: dict[str, Any]) -> None:
+    rows = []
+    for result in run.get("results") or []:
+        for item in result.get("outputs") or []:
+            rows.append(
+                {
+                    "step": result.get("task_id"),
+                    "model": result.get("model") or result.get("candidate_id"),
+                    "case": item.get("case_id"),
+                    "answer": item.get("answer"),
+                    "expected": item.get("expected"),
+                    "score": item.get("score"),
+                    "error": item.get("error"),
+                }
+            )
+    path = Path(out_dir) / "answers.json"
+    path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
+    from model_selector.privacy import restrict_file
+
+    restrict_file(path)
+
+
+def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None:
+    print("", flush=True)
+    print("Results", flush=True)
+    for task in run.get("decisions") or []:
+        name = task.get("group_name") or task.get("task_id")
+        pick_row = task.get("pick") or {}
+        evidence = task.get("evidence") or {}
+        tested = []
+        for row in evidence.get("candidates") or []:
+            from model_selector.report.render import plain_model_name
+
+            tested.append(
+                plain_model_name(
+                    row.get("model") or row.get("candidate_id"),
+                    row.get("tier"),
+                    row.get("provider"),
+                )
+            )
+        print(f"{name}", flush=True)
+        print("  Models tested: " + (", ".join(tested) if tested else "none"), flush=True)
+        if pick_row.get("model"):
+            from model_selector.report.render import plain_model_name, plain_report_text
+
+            print(
+                f"  Primary model: {plain_model_name(pick_row.get('model'), pick_row.get('tier'), pick_row.get('provider'))}",
+                flush=True,
+            )
+            fallback = task.get("fallback") or {}
+            fb_model = fallback.get("model")
+            print(
+                f"  Secondary model: {plain_model_name(fb_model, fallback.get('tier'), fallback.get('provider')) if fb_model else 'No second model met your targets'}",
+                flush=True,
+            )
+        else:
+            print(f"  {task.get('why') or 'No model met the targets.'}", flush=True)
+            failed = []
+            for row in evidence.get("candidates") or []:
+                from model_selector.report.render import plain_model_name
+
+                reasons = (row.get("metrics") or {}).get("error_reasons") or {}
+                n_err = int(row.get("n_errors") or 0)
+                if not reasons or n_err <= 0:
+                    continue
+                label = plain_model_name(
+                    row.get("model") or row.get("candidate_id"),
+                    row.get("tier"),
+                    row.get("provider"),
+                )
+                n_cases = int(row.get("n_cases") or 0)
+                n_attempts = int((row.get("metrics") or {}).get("n_attempts") or 0)
+                total_calls = n_attempts or max(n_cases, n_err)
+                if len(reasons) == 1 and n_err > 0:
+                    reason = next(iter(reasons))
+                    if total_calls > n_err:
+                        failed.append(f"  {label}: {n_err} of {total_calls} calls failed ({reason})")
+                    else:
+                        failed.append(f"  {label}: all {n_err} calls failed ({reason})")
+                else:
+                    for reason, count in reasons.items():
+                        if total_calls > count:
+                            failed.append(f"  {label}: {count} of {total_calls} calls failed ({reason})")
+                        else:
+                            failed.append(f"  {label}: {_failed_call_phrase(count)} ({reason})")
+            for line in failed:
+                print(line, flush=True)
+            from model_selector.report.render import _empty_answers_note
+
+            for row in evidence.get("candidates") or []:
+                note = _empty_answers_note(row)
+                if note:
+                    print(f"  {note.replace('**Empty answers:** ', '')}", flush=True)
+            continue
+        from model_selector.report.render import plain_report_text, _empty_answers_note
+
+        print(f"  {plain_report_text(task.get('why') or '')}", flush=True)
+        for row in evidence.get("candidates") or []:
+            note = _empty_answers_note(row)
+            if note:
+                print(f"  {note.replace('**Empty answers:** ', '')}", flush=True)
+    _print_run_outcome_summary(run)
+    spent = (run.get("budget") or {}).get("spent_usd") or 0.0
+    print(f"Total spend: ${float(spent):.4f}", flush=True)
+    report_path = (reports or {}).get("markdown") or (reports or {}).get("md") or "report.md"
+    print(f"Full report: {report_path}", flush=True)
+    print("Each model's answers and scores are in answers.json.", flush=True)
+
+
+def _task_repeat_inconsistent(task: dict[str, Any]) -> bool:
+    return "between repeats" in str(task.get("why") or "")
+
+
+def _print_run_outcome_summary(run: dict[str, Any]) -> None:
+    inconsistent: list[dict[str, Any]] = []
+    missed: list[dict[str, Any]] = []
+    for task in run.get("decisions") or []:
+        if (task.get("pick") or {}).get("model"):
+            continue
+        if _task_repeat_inconsistent(task):
+            inconsistent.append(task)
+        else:
+            missed.append(task)
+    for task in inconsistent:
+        name = str(task.get("group_name") or task.get("task_id"))
+        closest = (task.get("evidence") or {}).get("closest") or {}
+        best = closest.get("quality")
+        if best is not None:
+            print(f"Close, but not consistent across repeats: {name} (best score {float(best):.2f}).", flush=True)
+        else:
+            print(f"Close, but not consistent across repeats: {name}.", flush=True)
+    if missed:
+        names = ", ".join(str(task.get("group_name") or task.get("task_id")) for task in missed)
+        print(f"No model met the target for: {names}.", flush=True)
+
+
+def _offer_next_round(
+    run: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    tasks: list[TaskSpec] | None = None,
+    cases_by_task: dict[str, list] | None = None,
+    test_plan: dict[str, Any] | None = None,
+    out_dir: Path | None = None,
+    offline: bool = False,
+) -> None:
+    missed = [task for task in run.get("decisions") or [] if not (task.get("pick") or {}).get("model")]
+    if not missed:
+        return ""
+    from model_selector.interactive import ask, stdin_is_interactive
+    from model_selector.screens import print_next_steps
+
+    if not stdin_is_interactive():
+        return ""
+    retry_targets = [task for task in missed if not _task_repeat_inconsistent(task)]
+    if not retry_targets:
+        print("No other round is suggested for steps that were close but inconsistent across repeats.", flush=True)
+    print_next_steps(
+        [
+            ("r", "try another round of suggested models for those steps"),
+            ("p", "prepare a pull request with the model changes that met the targets"),
+            ("n", "stop"),
+        ]
+    )
+    if not retry_targets:
+        return ""
+    answer = ask("Next choice: ", optional=True).strip().lower()
+    if answer in {"n", "no", ""}:
+        print("Stopped. The report is saved.", flush=True)
+        return "stop"
+    if answer in {"p", "pr"}:
+        return "pr"
+    if answer in {"r", "round"}:
+        _start_another_round(
+            run,
+            cfg,
+            missed,
+            tasks=tasks or [],
+            cases_by_task=cases_by_task or {},
+            test_plan=test_plan or {},
+            out_dir=out_dir,
+            offline=offline,
+        )
+    return ""
+
+
+def _offer_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if not stdin_is_interactive():
+        return
+    picks = [row for row in run.get("decisions") or [] if (row.get("pick") or {}).get("model")]
+    if not picks:
+        print("No step has a model that met every must-meet target, so there is no pull request to prepare.", flush=True)
+        return
+    print("Pick one of these as your next step:", flush=True)
+    print("  • Type 'p' to prepare a pull request with these model changes", flush=True)
+    print("  • Type 'n' to stop", flush=True)
+    answer = ask("Next choice: ", optional=True).strip().lower()
+    if answer not in {"p", "pr"}:
+        print("Stopped. The report is saved. No pull request was opened.", flush=True)
+        return
+    print("This will create a branch in the agent repo and change only the steps that met every target.", flush=True)
+    confirm = ask("Type 'y' to prepare the pull request: ", optional=True).strip().lower()
+    if confirm not in {"y", "yes"}:
+        print("Stopped. Nothing was pushed and no pull request was opened.", flush=True)
+        return
+    _prepare_pull_request(run, repo=repo, out_dir=out_dir, decisions_path=decisions_path)
+
+
+def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) -> Path | None:
+    """Create model-selector/apply-decisions and commit the model changes there."""
+    from model_selector.pathsafety import inside
+    from model_selector.safesubprocess import assert_safe_ref, assert_safe_relpath, run_git
+
+    repo = Path(repo).resolve()
+    out_dir = Path(out_dir).resolve()
+    branch = assert_safe_ref("model-selector/apply-decisions")
+    identity = run_git(["config", "user.name"], cwd=repo, check=False)
+    email = run_git(["config", "user.email"], cwd=repo, check=False)
+    if not ((identity.stdout or "").strip() and (email.stdout or "").strip()):
+        print(
+            "Set your git name and email with: git config user.name \"Your Name\" and git config user.email \"you@example.com\".",
+            flush=True,
+        )
+        return None
+    worktree = (out_dir / "review-worktree").resolve()
+    worktree.parent.mkdir(parents=True, exist_ok=True)
+    added = run_git(["worktree", "add", "-B", branch, str(worktree)], cwd=repo, check=False)
+    if added.returncode != 0 and "already used by worktree" in ((added.stderr or "") + (added.stdout or "")):
+        run_git(["worktree", "remove", "--force", str(worktree)], cwd=repo, check=False)
+        added = run_git(["worktree", "add", "-B", branch, str(worktree)], cwd=repo, check=False)
+    if added.returncode != 0 or not worktree.exists():
+        detail = (added.stderr or added.stdout or "git worktree add failed").strip()
+        print(f"Could not create the review branch. {detail}", flush=True)
+        return None
+    patch = Path(written.get("code") or out_dir / "model-selector.patch")
+    touched: list[str] = []
+    if patch.exists() and "--- a/" in patch.read_text(encoding="utf-8"):
+        for line in patch.read_text(encoding="utf-8").splitlines():
+            if line.startswith("+++ b/") or line.startswith("--- a/"):
+                rel = assert_safe_relpath(line[6:])
+                target = inside(worktree, worktree / rel)
+                if target.is_symlink() or (worktree / rel).is_symlink():
+                    raise RuntimeError(f"refusing to patch a symlink: {rel}")
+                if line.startswith("+++ b/"):
+                    touched.append(rel)
+        applied = run_git(["apply", "--", str(patch.resolve())], cwd=worktree, check=False)
+        if applied.returncode != 0:
+            rewritten = _patch_for_worktree(patch, worktree)
+            if rewritten != patch:
+                applied = run_git(["apply", "--", str(rewritten.resolve())], cwd=worktree, check=False)
+        if applied.returncode != 0:
+            detail = (applied.stderr or applied.stdout or "git apply failed").strip()
+            print(f"The review patch did not apply. {detail}", flush=True)
+            return None
+    if touched:
+        run_git(["add", "--", *touched], cwd=worktree, check=False)
+    committed = run_git(["commit", "-m", "Apply model-selector decisions"], cwd=worktree, check=False)
+    if committed.returncode != 0:
+        detail = (committed.stderr or committed.stdout or "git commit failed").strip()
+        print(f"The review branch was not committed. {detail}", flush=True)
+        return None
+    # Make the branch visible in the original repo as well as the worktree.
+    run_git(["branch", "-f", branch, "HEAD"], cwd=worktree, check=False)
+    return worktree
+
+
+def _push_review_branch(branch_dir: Path, body_file: Path, title: str) -> str:
+    from model_selector.safesubprocess import UnsafeCommand, run_gh, run_git
+
+    pushed = run_git(["push", "-u", "origin", "model-selector/apply-decisions"], cwd=branch_dir, check=False)
+    if pushed.returncode != 0:
+        detail = (pushed.stderr or pushed.stdout or "git push failed").strip()
+        return f"The branch was not pushed. {detail}"
+    try:
+        result = run_gh(
+            ["pr", "create", "--title", title, "--body-file", str(body_file)],
+            cwd=branch_dir,
+        )
+    except UnsafeCommand:
+        return "The branch was pushed. GitHub CLI (gh) is not installed, so the pull request was not opened."
+    if result.returncode != 0:
+        return "The branch was pushed. The pull request was not opened."
+    return (result.stdout or "").strip() or "The pull request was opened."
+
+
+def _prepare_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
+    from model_selector.interactive import ask
+
+    repo = Path(repo)
+    if not (repo / ".git").exists():
+        print(f"{repo} is not a git repository. The patch was written, and no pull request was opened.", flush=True)
+        apply(decisions_path, out_dir=Path(out_dir) / "adapters", repo=repo, open_pr=False)
+        return
+    from model_selector.gates import current
+
+    current().flags.add("write")
+    written = apply(decisions_path, out_dir=Path(out_dir) / "adapters", repo=repo, open_pr=False)
+    title = "Use the models that met the targets"
+    body = _pull_request_body(run, Path(out_dir) / "report.md")
+    pr_dir = Path(out_dir) / "pr"
+    pr_dir.mkdir(parents=True, exist_ok=True)
+    (pr_dir / "pr-title.txt").write_text(title + "\n", encoding="utf-8")
+    (pr_dir / "pr-body.md").write_text(body, encoding="utf-8")
+    branch_dir = _commit_review_branch(repo, Path(out_dir) / "adapters", written)
+    if branch_dir is None:
+        return
+    test_cmd = _known_test_command(branch_dir)
+    if not test_cmd:
+        typed = ask("Test command for this repo, or press Enter to skip: ", optional=True).strip()
+        test_cmd = typed
+    if test_cmd:
+        from model_selector.safesubprocess import run_repo_tests
+
+        print(f"Running tests: {test_cmd}", flush=True)
+        if run_repo_tests(test_cmd, cwd=branch_dir) != 0:
+            print("The tests failed. No pull request was opened.", flush=True)
+            return
+    send = ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()
+    commands = (
+        "git push -u origin model-selector/apply-decisions\n"
+        f"gh pr create --title {title!r} --body-file {pr_dir / 'pr-body.md'}"
+    )
+    if send not in {"y", "yes"}:
+        print("The branch model-selector/apply-decisions was created with the model changes committed. Nothing was pushed.", flush=True)
+        print(commands, flush=True)
+        return
+    opened = _push_review_branch(branch_dir, pr_dir / "pr-body.md", title)
+    print(opened, flush=True)
+    if "not opened" in opened.lower() or "not GitHub" in opened or "not installed" in opened.lower():
+        print(commands, flush=True)
+
+
+def _pull_request_body(run: dict[str, Any], report_path: Path) -> str:
+    lines = [
+        "This pull request changes the model used for each step that met every target.",
+        "",
+    ]
+    for task in run.get("decisions") or []:
+        name = task.get("group_name") or _plain_step_name(str(task.get("task_id") or ""))
+        pick = (task.get("pick") or {}).get("model")
+        evidence = task.get("evidence") or {}
+        if not pick:
+            why = str(task.get("why") or "")
+            if "between repeats" in why:
+                lines.append(f"- {name}: {why}")
+            else:
+                lines.append(f"- {name}: no model met the targets, so this step was left unchanged.")
+            continue
+        from model_selector.report.render import plain_model_name
+
+        lines.append(
+            f"- {name}: use {plain_model_name(pick)}. "
+            f"Score {evidence.get('pick_quality')} against the accuracy target {evidence.get('quality_bar')}. "
+            f"Typical time {evidence.get('pick_latency_p50_ms')} ms against the speed target {evidence.get('latency_budget_ms')} ms. "
+            f"Cost {_money_plain(evidence.get('pick_cost_usd'))}."
+        )
+    lines += ["", "The full report is saved with this run.", ""]
+    return "\n".join(lines)
+
+
+def _money_plain(value: Any) -> str:
+    try:
+        amount = float(value or 0.0)
+        if 0 < amount < 0.0001:
+            return "under $0.0001"
+        if amount == 0:
+            return "under $0.0001"
+        return f"${amount:.4f}"
+    except (TypeError, ValueError):
+        return "$0.00"
+
+
+def _known_test_command(repo: Path) -> str:
+    if (repo / "pytest.ini").exists() or (repo / "pyproject.toml").exists():
+        return "python -m pytest -q"
+    package = repo / "package.json"
+    if package.exists():
+        return "npm test"
+    return ""
+
+
+def _start_another_round(
+    run: dict[str, Any],
+    cfg: dict[str, Any],
+    missed: list[dict[str, Any]],
+    *,
+    tasks: list[TaskSpec],
+    cases_by_task: dict[str, list],
+    test_plan: dict[str, Any],
+    out_dir: Path | None,
+    offline: bool,
+) -> None:
+    """Suggest new models for steps with no winner, then ask before spending."""
+    from model_selector.interactive import ask
+
+    missed_ids = {str(row.get("task_id")) for row in missed}
+    round_tasks = [task for task in tasks if task.id in missed_ids]
+    if not round_tasks:
+        print("No step needs another round.", flush=True)
+        return
+    already = {
+        str(row.get("model") or row.get("candidate_id"))
+        for row in run.get("results") or []
+    }
+    if offline:
+        plan = {"tasks": []}
+        for task in round_tasks:
+            plan["tasks"].append(
+                {
+                    "task_id": task.id,
+                    "suggestions": [{"model": "mock-frontier", "provider": "mock", "candidate": {"model": "mock-frontier", "provider": "mock", "tier": "frontier"}}],
+                }
+            )
+    else:
+        plan = _live_candidate_plan(round_tasks, cfg)
+    print("New models for the steps that missed the targets:", flush=True)
+    for row in plan.get("tasks") or []:
+        kept = []
+        for suggestion in row.get("suggestions") or []:
+            model = str((suggestion.get("candidate") or {}).get("model") or suggestion.get("model") or "")
+            if model and model not in already:
+                kept.append(suggestion)
+                print(f"  {row.get('task_id')}: {model}", flush=True)
+        row["suggestions"] = kept
+    _costs, total = _checked_plan_costs(cfg, round_tasks, plan, cases_by_task)
+    print(f"Estimated cost for this round: about ${total:.2f}", flush=True)
+    print("Pick one of these as your next step:", flush=True)
+    print("  • Type 'y' to test these models", flush=True)
+    print("  • Type 'n' to stop", flush=True)
+    answer = ask("Your choice: ", optional=True).strip().lower()
+    if answer not in {"y", "yes"}:
+        print("Stopped. The report is saved.", flush=True)
+        return
+    by_task, why = _candidates_and_why(plan)
+    extra = run_eval(round_tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why)
+    print("The extra round finished. The updated results are in the report.", flush=True)
+    if out_dir:
+        from model_selector.report.render import write_report
+
+        run["results"] = list(run.get("results") or []) + list(extra.get("results") or [])
+        run["decisions"] = [
+            row for row in run.get("decisions") or [] if str(row.get("task_id")) not in missed_ids
+        ] + list(extra.get("decisions") or [])
+        write_report(Path(out_dir), run, title="Audit report")
+        _print_terminal_report(run, {"markdown": str(Path(out_dir) / "report.md")})
+
+
 def _attach_scenario_tables(
     run: dict[str, Any],
     design_path: Path,
@@ -1741,6 +3604,7 @@ def _attach_scenario_tables(
     root = design_path.parent if design_path.suffix else design_path
     if not example_has_runtime(root):
         return
+    decision_ids = {str(row.get("task_id") or "") for row in run.get("decisions") or []}
     cases_path = None
     if logs_approved and out_dir and (Path(out_dir) / "log-cases.jsonl").exists():
         cases_path = Path(out_dir) / "log-cases.jsonl"
@@ -1748,6 +3612,18 @@ def _attach_scenario_tables(
     if not hasattr(plugin, "scenario_types"):
         return
     groups = plugin.scenario_types()
+    scenario_ids = {
+        str(step.get("task_id") or step.get("id") or "")
+        for group in groups
+        for step in group.get("steps") or []
+    }
+    from model_selector.runstate import canonical_step_id
+
+    listed = {canonical_step_id(item) for item in scenario_ids}
+    # The table must cover every tested step. If the step lists differ, it would
+    # contradict the decisions, so the report uses the decisions alone.
+    if scenario_ids and any(canonical_step_id(item) not in listed for item in decision_ids):
+        return
     request = _request_from_run_outputs(out_dir, logs_approved=logs_approved)
     if request:
         for group in groups:

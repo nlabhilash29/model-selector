@@ -18,7 +18,9 @@ You choose the host and the models. The tool does not ship a default model for e
 | --- | --- |
 | LiteLLM | `LITELLM_BASE_URL`, and `LITELLM_API_KEY` if the proxy requires it |
 | OpenRouter | `OPENROUTER_API_KEY` |
-| Azure OpenAI | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` |
+| Anthropic | `ANTHROPIC_API_KEY` |
+| Azure OpenAI | Experimental, not yet tested with a live account. `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` |
+| Gemini | Experimental, not yet tested with a live account. `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 | OpenAI | `OPENAI_API_KEY` |
 
 Also set `judge_model`, `generator_model`, and the candidate list in your config when the run needs them. A live judge run stops if `judge_model` is missing.

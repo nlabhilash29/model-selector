@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from model_selector.models import Candidate, ModelOutput, TaskSpec
-from model_selector.pii import scrub
+from model_selector.pii import scrub_secrets as scrub
 from model_selector.providers.http_util import env_key, get_json, post_json
 from model_selector.providers.model_ids import native_model_id
 from model_selector.providers.openrouter import _from_chat
@@ -24,6 +24,9 @@ class HostPlugin:
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         self.config = config or {}
+        from model_selector.callguard_catalog import register_gateway
+
+        register_gateway(self.config.get("base_url"))
 
     def complete(self, candidate: Candidate, task: TaskSpec, case_input: Any, prompt: str) -> ModelOutput:
         raise NotImplementedError
@@ -372,12 +375,10 @@ class OpenRouterPlugin(HostPlugin):
         return OpenRouterProvider().complete(candidate, task, case_input, self._prompt(prompt))
 
     def list_models(self) -> list[dict[str, Any]]:
-        headers = {}
-        key = env_key("OPENROUTER_API_KEY")
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
-        data = get_json("https://openrouter.ai/api/v1/models", headers)
-        return [{"id": row.get("id")} for row in data.get("data") or []]
+        from model_selector.gateway_lists import openrouter_chat_rows
+
+        rows = openrouter_chat_rows() or []
+        return [{"id": row.get("id"), "name": row.get("name")} for row in rows]
 
 
 HOSTS = {
@@ -488,7 +489,9 @@ def _signed_post(url: str, body: dict[str, Any], region: str, service: str) -> d
     if not purpose:
         raise RuntimeError("A gateway call was blocked because this run has not named its purpose or approval. Nothing was sent.")
     authorize_call(model="gateway", provider="bedrock", purpose=purpose)
-    with guarded_client(timeout=60) as client:
+    from model_selector.providers.http_util import request_timeout
+
+    with guarded_client(timeout=request_timeout()) as client:
         response = client.post(url, headers=headers, content=payload)
         if response.status_code >= 400:
             raise RuntimeError(f"provider returned HTTP {response.status_code}")

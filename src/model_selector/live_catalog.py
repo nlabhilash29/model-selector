@@ -36,6 +36,64 @@ def build_live_catalog(*, offline: bool = False, live: bool = True) -> dict[str,
     return catalog
 
 
+_KNOWN_FAMILIES = (
+    "openai",
+    "anthropic",
+    "google",
+    "gemini",
+    "meta",
+    "qwen",
+    "mistral",
+    "deepseek",
+    "x-ai",
+    "amazon",
+)
+
+
+def short_catalog(catalog: dict[str, Any], *, limit: int = 30) -> list[dict[str, Any]]:
+    """Keep a short priced chat list. The prompt never gets the full live list."""
+    rows = []
+    for row in catalog.get("models") or []:
+        if row.get("available") is False:
+            continue
+        model = str(row.get("model") or row.get("id") or "")
+        if not model or model == "code" or str(row.get("provider") or "") == "code":
+            continue
+        from model_selector.catalog.load import plain_model_id
+
+        if not plain_model_id(model):
+            continue
+        price_in = row.get("live_input_cost_per_mtok", row.get("input_cost_per_mtok"))
+        price_out = row.get("live_output_cost_per_mtok", row.get("output_cost_per_mtok"))
+        if price_in is None and price_out is None and row.get("prior_cost_per_request") is None:
+            continue
+        if price_out is not None and float(price_out) > 75:
+            continue
+        family = model.split("/", 1)[0].lower()
+        rows.append(
+            {
+                "id": model,
+                "price": price_out if price_out is not None else row.get("prior_cost_per_request"),
+                "context": row.get("context_window") or 0,
+                "_known": family in _KNOWN_FAMILIES or any(name in model.lower() for name in _KNOWN_FAMILIES),
+                "_price": float(price_out or price_in or row.get("prior_cost_per_request") or 0.0),
+            }
+        )
+    from model_selector.discover import classify_model
+
+    rows.sort(key=lambda item: (not item["_known"], item["_price"]))
+    chosen = []
+    for tier in ("small", "mid", "frontier", "decision"):
+        tier_rows = [row for row in rows if classify_model(row["id"]) == tier]
+        chosen.extend(tier_rows[:8])
+    for row in rows:
+        if len(chosen) >= min(limit, 30):
+            break
+        if row not in chosen:
+            chosen.append(row)
+    return [{"id": row["id"], "price": row["price"], "context": row["context"]} for row in chosen[: min(limit, 30)]]
+
+
 def catalog_brief(catalog: dict[str, Any]) -> list[dict[str, Any]]:
     """Compact rows the reasoning model can read. No secrets."""
     brief = []
