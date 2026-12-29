@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from model_selector.models import Candidate
 
 # USD per 1M tokens. Estimates only; the hard budget uses these before any paid call.
@@ -48,11 +50,32 @@ LATENCY_MS = {
 }
 
 
+def _claude_price(model: str) -> tuple[float, float] | None:
+    """Price Anthropic's own ids, such as claude-haiku-4-5, which carry no vendor prefix.
+
+    Without this a Haiku call was estimated at the most expensive tier.
+    """
+    name = str(model or "")
+    if not name.startswith("claude-"):
+        return None
+    listed = PRICE_TABLE.get("anthropic/" + re.sub(r"-\d{8}$", "", name))
+    if listed:
+        return listed
+    if "haiku" in name:
+        return (1.0, 5.0)
+    if "sonnet" in name:
+        return (3.0, 15.0)
+    return None
+
+
 def token_prices(candidate: Candidate) -> tuple[float, float]:
     if candidate.input_cost_per_mtok is not None and candidate.output_cost_per_mtok is not None:
         return candidate.input_cost_per_mtok, candidate.output_cost_per_mtok
     if candidate.model in PRICE_TABLE:
         return PRICE_TABLE[candidate.model]
+    claude = _claude_price(candidate.model)
+    if claude:
+        return claude
     if candidate.tier in {"decision"}:
         return (0.05, 0.0)
     if candidate.tier in {"small", "slm"}:

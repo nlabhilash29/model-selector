@@ -1173,7 +1173,7 @@ def test_offline_mock_has_no_domain_words():
     text = (ROOT / "src" / "model_selector" / "providers" / "mock.py").read_text(encoding="utf-8").lower()
     assert "contractor" not in text
     assert "admin access" not in text
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "docs" / "reference.md").read_text(encoding="utf-8")
     assert "domain words" in readme
     assert "contractor" in readme
 

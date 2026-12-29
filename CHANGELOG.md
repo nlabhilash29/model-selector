@@ -37,6 +37,9 @@
 - Live calls work through `HTTPS_PROXY`.
 - Anthropic works on its own key: Claude models from the catalog are offered and tested, and `loop` skips models you have no key for.
 - With a LiteLLM proxy, model names are checked against the proxy's list.
+- The report flags test cases where every model disagrees with the expected answer.
+- Anthropic's own model names are no longer priced at the highest tier in estimates.
+- The README is rewritten in plain English; details moved to `docs/reference.md`.
 - A retried empty answer now counts both calls in its time, and the recommended settings keep the output limit the retry needed.
 
 ## Version tag plan

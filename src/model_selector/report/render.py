@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import html
 import json
 import re
@@ -14,6 +16,10 @@ def write_report(out_dir: Path, run: dict[str, Any], *, title: str = "model-sele
     from model_selector.privacy import restrict_dir, restrict_file
 
     restrict_dir(out_dir)
+    if any(row.get("outputs") for row in run.get("results") or []):
+        run["check_cases"] = suspect_cases(run)
+        for note in run["check_cases"]:
+            print(f"Check this test case: {_suspect_text(note)}", file=sys.stderr)
     md = render_markdown(run, title=title)
     page = render_html(run, title=title)
     md_path = out_dir / "report.md"
@@ -26,6 +32,53 @@ def write_report(out_dir: Path, run: dict[str, Any], *, title: str = "model-sele
     restrict_file(html_path)
     restrict_file(run_path)
     return {"markdown": str(md_path), "html": str(html_path)}
+
+
+_MAX_LABEL_CHARS = 60
+
+
+def _answer_label(answer: Any, labels: set[str]) -> str | None:
+    """The one known label an answer names, if it names exactly one."""
+    text = str(answer or "").lower()
+    found = [label for label in labels if re.search(rf"(?<![a-z0-9_]){re.escape(label.lower())}(?![a-z0-9_])", text)]
+    return found[0] if len(found) == 1 else None
+
+
+def suspect_cases(run: dict[str, Any]) -> list[dict[str, str]]:
+    """Cases where every model gave the same answer and it was not the expected one.
+
+    That usually means the expected answer is wrong. Nothing is changed or rescored.
+    """
+    by_step: dict[str, list[dict[str, Any]]] = {}
+    for row in run.get("results") or []:
+        by_step.setdefault(str(row.get("task_id") or ""), []).append(row)
+    notes = []
+    for step, rows in by_step.items():
+        outputs = [(str(row.get("candidate_id")), item) for row in rows for item in row.get("outputs") or []]
+        expected = [item.get("expected") for _, item in outputs]
+        labels = {value.strip() for value in expected if isinstance(value, str) and 0 < len(value.strip()) <= _MAX_LABEL_CHARS}
+        if len(labels) < 2:
+            continue
+        cases: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        for model, item in outputs:
+            cases.setdefault(str(item.get("case_id")), []).append((model, item))
+        for case_id, answers in cases.items():
+            want = str(answers[0][1].get("expected") or "").strip()
+            said = {_answer_label(item.get("answer"), labels) for _, item in answers}
+            models = {model for model, _ in answers}
+            if len(models) < 2 or len(said) != 1 or any(item.get("passed") or item.get("error") for _, item in answers):
+                continue
+            got = next(iter(said))
+            if got and want and got != want:
+                notes.append({"step": step, "case": case_id, "expected": want, "answered": got, "models": str(len(models))})
+    return notes
+
+
+def _suspect_text(note: dict[str, str]) -> str:
+    return (
+        f"{note['step']}, case {note['case']}: it expects \"{note['expected']}\", "
+        f"but all {note['models']} models answered \"{note['answered']}\". The expected answer may be wrong."
+    )
 
 
 def _target_header_md(run: dict[str, Any]) -> list[str]:
@@ -96,6 +149,10 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         lines += ["## Skipped steps", "", "These steps were removed from the test plan and were not run:", ""]
         for task_id in skipped:
             lines.append(f"- `{task_id}`")
+        lines.append("")
+    if run.get("check_cases"):
+        lines += ["## Check these test cases", "", "Fix any wrong expected answer, then run again. The scores below still count them.", ""]
+        lines += [f"- {_suspect_text(note)}" for note in run["check_cases"]]
         lines.append("")
     lines += ["## Results", ""]
     ranking = run.get("ranking") or {}
@@ -569,6 +626,14 @@ def _html_call_problems(candidates: list[dict[str, Any]]) -> str:
     return "".join(f"<p class='why'>{html.escape(note.replace('**', ''))}</p>" for note in notes)
 
 
+def _html_check_cases(run: dict[str, Any]) -> str:
+    notes = run.get("check_cases") or []
+    if not notes:
+        return ""
+    items = "".join(f"<li>{html.escape(_suspect_text(note))}</li>" for note in notes)
+    return f"<section class='card'><h2>Check these test cases</h2><ul>{items}</ul></section>"
+
+
 def render_html(run: dict[str, Any], *, title: str) -> str:
     header = "".join(f"<p>{html.escape(line)}</p>" for line in _target_header_md(run) if line and not line.startswith("#"))
     header += (
@@ -673,6 +738,7 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
   <h1>{html.escape(title)}</h1>
   <p class="meta">Budget estimate ${budget.get('estimated_usd', 0)} (raw ${budget.get('raw_estimated_usd', budget.get('estimated_usd', 0))}, margin {budget.get('safety_margin', 1)}) · cap ${budget.get('cap_usd', 0)} · spent ${budget.get('spent_usd', 0)}</p>
   {header}
+  {_html_check_cases(run)}
   {_html_results(run.get("decisions") or [])}
   {''.join(cards)}
 </body>
