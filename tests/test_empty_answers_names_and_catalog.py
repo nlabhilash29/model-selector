@@ -123,3 +123,22 @@ def test_catalog_allows_configured_gateway_only_on_its_own_path(monkeypatch):
     for url in ("http://localhost:4001/v1/models", "http://localhost:4000/other/models"):
         with pytest.raises(RuntimeError, match="catalog lookup"):
             authorize_catalog_http(method="GET", url=url)
+
+
+def test_a_retried_case_counts_both_calls_and_keeps_the_bigger_limit():
+    from model_selector.engine import decide_task
+
+    class _Timed(_Scripted):
+        def complete(self, candidate, task, case_input, prompt):
+            output = super().complete(candidate, task, case_input, prompt)
+            output.latency_ms = 100.0
+            return output
+
+    result = _run(_Timed(needs_tokens=4096), n=1)
+    assert result.latency_p50_ms == 200.0
+    assert result.metrics["answered_with"] == {"max_tokens": 4096, "reasoning_effort": "low"}
+    task = TaskSpec(id="step", name="Diagnosis", task_type="pick_one", choices=["A", "B"], quality_bar=0.8)
+    cand = Candidate(id="c", tier="small", model="vendor/model", provider="mock")
+    decision = decide_task(task, [result], {}, [cand])
+    assert decision.pick["max_tokens"] == 4096
+    assert decision.pick["reasoning_effort"] == "low"

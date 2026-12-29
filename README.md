@@ -43,6 +43,8 @@ No model call runs without an approval already given in this run. A first intera
 
 ## Quickstart
 
+You need Python 3.10 or newer. Check with `python3 --version`.
+
 From a fresh checkout:
 
 ```bash
