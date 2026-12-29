@@ -50,3 +50,37 @@ def test_watch_takes_models_from_the_decisions_file():
     found = _candidates_from_decisions(previous, [TaskSpec(id="a", name="A", task_type="pick_one")], {})
     assert [c.model for c in found["a"]] == ["vendor/one", "vendor/two", "vendor/three"]
     assert {c.provider for c in found["a"]} == {"openrouter"}
+
+
+def test_cases_per_step_flag_trims_only_when_given():
+    from model_selector.runstate import limit_to_cases_override, set_cases_override
+
+    cases = {"a": [1, 2, 3]}
+    assert limit_to_cases_override(cases) == cases
+    set_cases_override(2)
+    try:
+        assert limit_to_cases_override(cases) == {"a": [1, 2]}
+    finally:
+        set_cases_override(None)
+
+
+def test_another_providers_key_does_not_stand_in(monkeypatch):
+    from model_selector.runstate import require_live_credentials
+
+    for name in ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    with pytest.raises(RuntimeError, match="API key"):
+        require_live_credentials({"provider": "openai"})
+    require_live_credentials({"provider": "bedrock"})
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    require_live_credentials({"provider": "openai", "candidates": [{"provider": "openrouter"}]})
+
+
+def test_a_gateway_declared_in_the_config_counts(monkeypatch):
+    from model_selector.providers import registry
+    from model_selector.runstate import require_live_credentials
+
+    monkeypatch.setattr(registry, "list_configured", lambda: [{"name": "my-gateway", "configured": True}])
+    require_live_credentials({"provider": "openai", "providers": [{"name": "my-gateway"}]})
+    require_live_credentials({"provider": "openai", "models": [{"provider": "my-gateway"}]})

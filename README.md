@@ -87,7 +87,7 @@ Groq stays in the code. It is not listed as supported until a live check passes.
 
 - Azure OpenAI and Gemini are Experimental. They are in the code, but they have not been tested with a live account.
 - Amazon Bedrock is not supported in this release.
-- Plan and Watch can finish an offline run on the example design. They are not the live audit path.
+- Live runs do not work behind an HTTP proxy. The network guard connects directly and ignores `HTTPS_PROXY`.
 
 ## Add your own model gateway
 
@@ -150,7 +150,7 @@ Nothing paid runs without approval. The ordered flow is `model-selector flow`.
 
 ## Privacy
 
-Before a case is sent to a model, the tool scrubs emails, phone numbers, and similar identifiers. You can list catalog terms that should stay readable. Reports keep scores and model names. They do not print raw case text.
+Before a case is sent to a model, the tool scrubs emails, phone numbers, and similar identifiers. You can list catalog terms that should stay readable. Reports show scores, model names, and the test inputs and answers, after that scrubbing. `answers.json` holds each model's answers and is readable only by you on macOS and Linux. Scrubbing can miss things, so read a report before you share it, and keep the output folder out of version control.
 
 ## How to read the results
 
@@ -166,6 +166,8 @@ If Audit finds no call sites, it warns and asks you to declare wrappers or call 
 ## Cost
 
 You set the budget. The tool estimates the run before any paid call and stops if the estimate is over the cap you approved.
+
+The estimate is approximate. It adds a 1.2× margin (`estimate_safety_margin` in the config) and does not include the calls that draft the flow and suggest models. On OpenRouter it uses the listed price of each model.
 
 ## Samples
 

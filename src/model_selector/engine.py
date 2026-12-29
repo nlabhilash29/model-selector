@@ -78,6 +78,9 @@ def run_eval(
                 }
             )
         )
+    from model_selector.runstate import limit_to_cases_override
+
+    cases_by_task = limit_to_cases_override(cases_by_task)
     _fill_missing_choices(tasks, cases_by_task)
     candidates = candidates_from_config(cfg)
     model_warnings: list[str] = []

@@ -237,6 +237,9 @@ def plan(
 
     cases_by_task = prepare_tasks(tasks, cases_by_task, cfg, repo=Path(design_path).parent)
     cases_by_task = _ensure_case_counts(tasks, cases_by_task, cfg)
+    from model_selector.runstate import limit_to_cases_override
+
+    cases_by_task = limit_to_cases_override(cases_by_task)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     eval_dir = out_dir / "evals"
@@ -262,6 +265,9 @@ def plan(
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
     cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
     cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
+    from model_selector.runstate import limit_to_cases_override
+
+    cases_by_task = limit_to_cases_override(cases_by_task)
     from model_selector.cases_file import write_test_cases
 
     write_test_cases(out_dir / "test-cases.md", tasks, cases_by_task)
@@ -3152,6 +3158,9 @@ def _save_answers(out_dir: Path, run: dict[str, Any]) -> None:
             )
     path = Path(out_dir) / "answers.json"
     path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
+    from model_selector.privacy import restrict_file
+
+    restrict_file(path)
 
 
 def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None:

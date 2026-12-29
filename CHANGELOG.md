@@ -20,6 +20,9 @@
 - `loop` sends suggested models through a gateway you have a key for.
 - `watch` re-tests the models in the decisions file when the config lists none.
 - `loop` writes `model-decisions.yaml`, so `watch` and `apply` can use its results.
+- `--cases-per-step` applies to every command, not only `audit`.
+- A live run with no key for the chosen provider stops, even when another provider's key is set.
+- `answers.json` is readable only by its owner.
 
 ## 0.1.0
 

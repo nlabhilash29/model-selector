@@ -40,6 +40,11 @@ def test_ssrf_blocks_metadata_private_and_http():
 
 
 def test_ssrf_allows_public_https_literal(monkeypatch):
+    # A fixed public answer, so the test does not depend on the machine's DNS.
+    monkeypatch.setattr(
+        "model_selector.netguard.socket.getaddrinfo",
+        lambda host, port, **_: [(2, 1, 6, "", ("93.184.216.34", port))],
+    )
     with pytest.raises((UnsafeURL, RuntimeError)):
         check_url("https://1.1.1.1/v1")
     monkeypatch.setenv("MODEL_SELECTOR_ALLOW_BENCHMARK_DNS", "1")
