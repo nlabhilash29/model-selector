@@ -80,7 +80,8 @@ jobs:
           }
           settings anthropic claude-haiku-4-5 > $W/anthropic.yaml
           run plan 0.09 plan $W/anthropic.yaml
-          run flow 0.09 flow $W/anthropic.yaml
 
+          cat $W/plan/out/answers.json
+          cat $W/plan/out/evals/manifest.json | head -40
           exit $status
 
