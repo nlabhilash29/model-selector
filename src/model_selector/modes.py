@@ -1968,6 +1968,10 @@ def _explicit_gateways(cfg: dict[str, Any]) -> set[str]:
     return found
 
 
+def _served_by_anthropic(model: str, reachable: set[str]) -> bool:
+    return "anthropic" in reachable and model.startswith("anthropic/")
+
+
 def _map_suggestions_to_keyed_gateways(suggestions: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
     from model_selector.firstrun import found_gateways
 
@@ -1982,11 +1986,16 @@ def _map_suggestions_to_keyed_gateways(suggestions: list[dict[str, Any]], cfg: d
         if provider in reachable or provider in explicit or model.startswith("mock-") or provider in {"mock", "code"}:
             mapped.append(row)
             continue
+        target = ""
         if "openrouter" in reachable and _model_on_openrouter(model):
+            target = "openrouter"
+        elif _served_by_anthropic(model, reachable):
+            target = "anthropic"
+        if target:
             row["mapped_from"] = provider
-            row["provider"] = "openrouter"
+            row["provider"] = target
             cand["mapped_from"] = provider
-            cand["provider"] = "openrouter"
+            cand["provider"] = target
             row["candidate"] = cand
         mapped.append(row)
     return mapped
@@ -2047,6 +2056,9 @@ def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any
             mapped["mapped_from"] = provider
             mapped["provider"] = "openrouter"
             kept.append(mapped)
+            continue
+        if _served_by_anthropic(model, reachable):
+            kept.append({**row, "mapped_from": provider, "provider": "anthropic"})
             continue
         dropped.append(
             {

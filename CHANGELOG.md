@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
+- First tagged release of the offline and live model-selection workflow.
+- Plan, audit, loop, flow, apply, and watch share one settings and scoring path.
+- Sample fixtures cover a help-desk agent and a parcel-router agent.
+- Live runs map decision-model ids, drop gateway models that are not listed before the spend gate, and skip code-rule candidates when no rule is registered.
+- Rank scoring reads nested ranked JSON and matches playbook ids to titles.
+- Spend counts only calls that reached the provider, and uses the provider usage cost when the response includes one.
 - An empty answer is retried once with more output room and light reasoning. Empty answers now count toward the error limit.
 - Reports say why calls failed.
 - The over-budget screen offers one key, 'y', to run with fewer cases.
@@ -29,15 +35,8 @@
 - `loop` ignores a drafted `pipeline.yaml` that has no test cases and misses a step written in the design.
 - Folder paths are no longer shown as `[PHONE]`, and GPT-4o names are spelled one way.
 - Live calls work through `HTTPS_PROXY`.
-
-## 0.1.0
-
-- First tagged release of the offline and live model-selection workflow.
-- Plan, audit, loop, flow, apply, and watch share one settings and scoring path.
-- Sample fixtures cover a help-desk agent and a parcel-router agent.
-- Live runs map decision-model ids, drop gateway models that are not listed before the spend gate, and skip code-rule candidates when no rule is registered.
-- Rank scoring reads nested ranked JSON and matches playbook ids to titles.
-- Spend counts only calls that reached the provider, and uses the provider usage cost when the response includes one.
+- Anthropic works on its own key: Claude models from the catalog are offered and tested, and `loop` skips models you have no key for.
+- With a LiteLLM proxy, model names are checked against the proxy's list.
 
 ## Version tag plan
 
