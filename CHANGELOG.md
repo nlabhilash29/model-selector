@@ -23,6 +23,7 @@
 - `--cases-per-step` applies to every command, not only `audit`.
 - A live run with no key for the chosen provider stops, even when another provider's key is set.
 - `answers.json` is readable only by its owner.
+- Live calls work through `HTTPS_PROXY`.
 
 ## 0.1.0
 

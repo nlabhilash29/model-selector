@@ -10,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
+import urllib.request
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
@@ -137,6 +138,18 @@ def _host_allowed(host: str) -> bool:
     return any(host.endswith(suffix) for suffix in _BUILTIN_SUFFIXES)
 
 
+def proxy_for(url: str) -> str | None:
+    """The proxy the environment sets for this URL, if any. Local hosts never use one."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").strip(".").lower()
+    if not host or host in {"localhost", "localhost.localdomain", "127.0.0.1", "::1"}:
+        return None
+    proxies = urllib.request.getproxies_environment()
+    if urllib.request.proxy_bypass_environment(parsed.netloc, proxies):
+        return None
+    return proxies.get(parsed.scheme) or proxies.get("all") or None
+
+
 def check_url(url: str) -> str:
     """Validate scheme, host, and every resolved address. Returns the URL."""
     if _NETWORK_FORBIDDEN:
@@ -167,7 +180,15 @@ def check_url(url: str) -> str:
         if not local_ok:
             raise UnsafeURL("provider URL must use https unless localhost is explicitly allowed")
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    for addr in _resolve(host, port):
+    try:
+        addresses = _resolve(host, port)
+    except UnsafeURL:
+        # Behind a proxy this machine may have no DNS; the proxy looks the name up.
+        # The host has already passed the allowlist above.
+        if proxy_for(url):
+            return url
+        raise
+    for addr in addresses:
         _assert_ip_allowed(addr, localhost_ok=local_ok)
     return url
 
@@ -242,11 +263,20 @@ class _ValidatingTransport(httpx.BaseTransport):
     def __init__(self, *, read_timeout: float = 60.0) -> None:
         self._read_timeout = read_timeout
         self._inner = httpx.HTTPTransport(verify=True, retries=0)
+        self._proxied: dict[str, httpx.HTTPTransport] = {}
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         check_url(str(request.url))
-        response = self._inner.handle_request(request)
-        peer = _peer_ip(response)
+        proxy = proxy_for(str(request.url))
+        if proxy:
+            if proxy not in self._proxied:
+                self._proxied[proxy] = httpx.HTTPTransport(verify=True, retries=0, proxy=proxy)
+            response = self._proxied[proxy].handle_request(request)
+            # The connected address is the proxy itself, so there is no peer to check.
+            peer = None
+        else:
+            response = self._inner.handle_request(request)
+            peer = _peer_ip(response)
         if peer is not None:
             host = (request.url.host or "").lower()
             localhost = host in {"localhost", "localhost.localdomain", "127.0.0.1", "::1"}
@@ -272,6 +302,8 @@ class _ValidatingTransport(httpx.BaseTransport):
 
     def close(self) -> None:
         self._inner.close()
+        for transport in self._proxied.values():
+            transport.close()
 
 
 def _read_response_body(response: httpx.Response, timeout: float) -> bytes:
