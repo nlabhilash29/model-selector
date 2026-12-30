@@ -126,3 +126,13 @@ def test_a_judge_failure_is_not_blamed_on_the_tested_model():
 
     name = next(n for n, f in vars(engine).items() if getattr(f, "__doc__", "") and "secret-free reason" in f.__doc__)
     assert getattr(engine, name)("judge failed: http 500") == "the judge could not score the answer"
+
+
+def test_extraction_accepts_the_same_short_phrase_written_differently():
+    from model_selector.graders.extraction_match import values_match
+
+    assert values_match("request_access", "access request")
+    assert values_match("Manage team's projects", "manage team projects")
+    assert not values_match("remove access", "request access")
+    assert not values_match("10 2", "2 10")
+    assert not values_match("Figma", "Jira")

@@ -7,6 +7,7 @@
 - A step with a high score but changing answers is shown as "answers varied", not "No model met the target".
 - Over budget, the first option now also drops to the cheapest models when that is what it takes to fit.
 - The check on written test cases now runs; before, the spend guard always blocked it. The tool says if it cannot run.
+- Extracted fields that differ only in word order, underscores or a possessive ("request_access", "access request") count as the same.
 - At the estimate screen a mistyped key asks again instead of ending the run, and the screen says what budget a small run needs.
 - Estimates for long answers no longer assume every reply fills the model's limit.
 - A run that reaches the budget lists the steps and models it did not test, in the terminal and the report.
