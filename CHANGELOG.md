@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Answers are marked by a small model by default, and the suggested model for reading your code leaves nearly all of the budget for testing.
+- A tested DeepSeek model that returns an empty answer is retried with thinking switched off, and the report records that setting.
 - A provider call that trickles on is stopped after twice the timeout, instead of holding the run for many minutes.
 - Real runs are no longer padded with copies of the same test case. The planning model writes 5 different cases per step, and your own cases are tested as they are.
 - Direct Anthropic: models that reject "temperature" no longer fail, and your chosen judge is no longer swapped for another model.

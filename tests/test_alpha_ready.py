@@ -159,3 +159,13 @@ def test_a_call_that_never_finishes_is_given_up(monkeypatch):
     else:
         raise AssertionError("expected to give up")
     assert time.monotonic() - started < 2
+
+
+def test_an_empty_answer_retry_turns_thinking_off_for_deepseek():
+    from model_selector.engine import _with_more_room
+    from model_selector.models import Candidate
+
+    deepseek = Candidate(id="d", tier="small", model="deepseek/deepseek-v4.1-flash", provider="openrouter", max_tokens=1024)
+    other = Candidate(id="o", tier="small", model="vendor/m", provider="openrouter", max_tokens=1024)
+    assert _with_more_room(deepseek).reasoning_effort == "none"
+    assert _with_more_room(other).reasoning_effort == "low"
