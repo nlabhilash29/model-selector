@@ -71,7 +71,7 @@ def meter_text(message: str, elapsed: int, meter: dict, now: float) -> str:
     if not total:
         return f"{message} ({elapsed}s)"
     text = f"{message} {_bar(done, total)} {done} of {total} · {elapsed}s"
-    if now - float(meter.get("last") or now) >= _QUIET_AFTER_S:
+    if now - float(meter.get("last", now)) >= _QUIET_AFTER_S:
         return text + " · waiting"
     if done and elapsed >= 5 and done < total:
         return text + f" · ~{int(elapsed / done * (total - done)) + 1}s left"
