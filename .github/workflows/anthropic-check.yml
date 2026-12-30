@@ -1,0 +1,111 @@
+name: anthropic-check
+
+on:
+  push:
+    branches: [claude/anthropic-check]
+
+permissions:
+  contents: read
+
+jobs:
+  anthropic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q .
+      - name: Anthropic direct
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -u
+          test -n "$ANTHROPIC_API_KEY" || { echo "ANTHROPIC_API_KEY secret is empty"; exit 1; }
+          W=/tmp/w; mkdir -p $W
+          cat > $W/design.md <<'DESIGN'
+          # Ticket classifier
+
+          ## Tasks
+
+          ### classify-ticket
+          - id: classify-ticket
+          - task_type: pick_one
+          - choices: billing, bug, how_to
+          - question: Classify the ticket as billing, bug, or how-to
+
+          Examples:
+          - input: I was charged twice on my invoice
+            expected: billing
+          - input: The export button crashes the page
+            expected: bug
+          - input: How do I reset my password?
+            expected: how_to
+
+          ### pull-details
+          - id: pull-details
+          - task_type: extraction
+          - question: Return JSON with keys app, problem and goal
+
+          Examples:
+          - input: Figma will not open and I need to export a design today
+            expected: {"app": "Figma", "problem": "will not open", "goal": "export a design"}
+          - input: Slack notifications stopped, so I am missing urgent messages
+            expected: {"app": "Slack", "problem": "notifications stopped", "goal": "see urgent messages"}
+          - input: I cannot sign in to Jira to update my sprint tasks
+            expected: {"app": "Jira", "problem": "cannot sign in", "goal": "update sprint tasks"}
+
+          ### handover
+          - id: handover
+          - task_type: summarization
+          - question: Summarise the ticket for the next person
+
+          Examples:
+          - input: "Done: Okta account created. Pending: GitHub access needs manager approval. Owner: IT."
+            expected: Okta is done. GitHub access is waiting on manager approval. IT owns it.
+          - input: "Checkout errors since 09:00. Rolled back at 09:40. Errors stopped. Open: tell payments."
+            expected: Checkout errors from 09:00 were fixed by a 09:40 rollback. The payments team still needs telling.
+          - input: "VPN drops every 30 minutes since a certificate change. Next: check token refresh."
+            expected: VPN has dropped every 30 minutes since a certificate change. Next, check token refresh.
+          DESIGN
+          settings() {
+            cat <<CFG
+          version: 1
+          budget_usd: 0.25
+          targets:
+            default: {accuracy: 0.8, latency_ms: 5000}
+          repeats: 1
+          synthetic_per_example: 0
+          max_rounds: 2
+          provider: $1
+          reasoning_provider: $1
+          reasoning_model: $2
+          judge_model: $2
+          judge_family: anthropic
+          generator_model: $2
+          ranking:
+            priority: accuracy
+            limits: {accuracy: hard, cost: hard, latency: soft}
+          CFG
+          }
+          A="--approver test --approve-calibration --approve-design-send --approve-flow-send --approve-flow --approve-plan --approve-send --approve-spend --approve-judge --approve-lookup --approve-round"
+          status=0
+          run() {
+            name=$1; budget=$2; command=$3; cfg=$4
+            mkdir -p $W/$name; cp $W/design.md $W/$name/
+            if timeout 600 .venv/bin/model-selector $command $W/$name/design.md --config $cfg --budget $budget --cases-per-step 3 --out $W/$name/out $A < /dev/null > $W/$name.log 2>&1; then echo "== $name: ran"; else echo "== $name: FAILED"; status=1; fi
+            grep -a "^error\|Traceback\|Dropped\|not available" $W/$name.log | head -8
+            grep -E "Spent:|^\||Why calls failed|Empty answers|Pick" $W/$name/out/report.md 2>/dev/null | cut -c1-220
+            grep -aE "Dropped|skipped|not listed|availab|Unscored" $W/$name.log | head -8
+            grep -E "model:|provider:|reason:" $W/$name/out/test-plan.yaml 2>/dev/null | head -30
+          }
+          settings anthropic claude-haiku-4-5 > $W/anthropic.yaml
+          run plan 0.25 plan $W/anthropic.yaml
+
+          cat $W/plan/out/answers.json
+          echo CASES; cat $W/plan/out/test-cases.md; echo ENDCASES
+          exit $status
+
