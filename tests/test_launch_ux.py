@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from model_selector import firstrun
 from model_selector.interactive import meter_text, progress_work
 from model_selector.screens import next_step_lines, section_lines
@@ -141,3 +143,40 @@ def test_an_earlier_pull_request_branch_is_left_alone(tmp_path):
     assert modes._unused_review_branch(repo) == "model-selector/apply-decisions"
     git("push", "-q", "origin", "HEAD:model-selector/apply-decisions", cwd=repo)
     assert modes._unused_review_branch(repo) == "model-selector/apply-decisions-2"
+
+
+def _answers(monkeypatch, *replies):
+    from model_selector import interactive
+
+    left = list(replies)
+    monkeypatch.setattr(interactive, "stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": left.pop(0))
+    return left
+
+
+def test_a_mistyped_target_is_asked_again(monkeypatch):
+    from model_selector import firstrun
+
+    left = _answers(monkeypatch, "c", "high", "nan", "85%", "fast", "300 ms")
+    cfg = {"targets": {"default": {"accuracy": 0.8, "latency_ms": 200}, "steps": {}}}
+    firstrun._ask_targets(cfg)
+    assert cfg["targets"]["default"] == {"accuracy": 0.85, "latency_ms": 300.0} and not left
+
+
+@pytest.mark.parametrize("typed", ["nan", "inf", "0", "-1", "abc", ""])
+def test_a_budget_that_cannot_cap_spending_is_refused(typed):
+    from model_selector.firstrun import _parse_budget
+
+    with pytest.raises(RuntimeError):
+        _parse_budget(typed)
+    assert _parse_budget("$1.50") == 1.5
+
+
+def test_the_file_list_is_shown_each_time_until_declined(monkeypatch, capsys, tmp_path):
+    from model_selector import gates
+
+    left = _answers(monkeypatch, "f", "f", "n")
+    gates.configure(audit_path=tmp_path / "a.jsonl")
+    with pytest.raises(gates.ApprovalRequired):
+        gates.require("flow-send", {"model": "m", "host": "h", "files": [{"file": "app/step.py"}]})
+    assert capsys.readouterr().out.count("  app/step.py") == 2 and not left

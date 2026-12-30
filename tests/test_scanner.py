@@ -79,3 +79,37 @@ def test_scan_sample_repo_finds_six_call_sites():
     assert "handover_summary.py" in files
     assert "root_cause.py" in files
     assert len(sites) >= 6
+
+
+def _js_call(content: str) -> str:
+    return f'''const res = await client.chat.completions.create({{
+  model: "openai/gpt-4o",
+  messages: [{{ role: "user", content: {content} }}],
+}});
+'''
+
+
+def test_scan_js_reads_a_template_prompt_and_fills_in_constants():
+    source = (
+        'export const RULES = "Refund within 30 days." +\n  " Never share a customer\'s email.";\n'
+        + _js_call("`Rules: ${RULES}\\nCase: ${ticket.text ?? `none`} \\`end\\``")
+    )
+    assert scan_js(source, "a.ts")[0].prompt == (
+        "Rules: Refund within 30 days. Never share a customer's email.\nCase: {...} `end`"
+    )
+
+
+def test_scan_js_keeps_the_whole_text_and_every_message():
+    source = _js_call('"Extract the customer\'s name. " + text')
+    assert scan_js(source, "a.js")[0].prompt == "Extract the customer's name. "
+    both = source.replace("messages: [", 'messages: [{ role: "system", content: "Be brief." }, ')
+    assert scan_js(both, "a.js")[0].prompt == "Be brief.\nExtract the customer's name. "
+    named = "const prompt = `Sort ${x}`;\n" + _js_call("prompt")
+    assert scan_js(named, "a.js")[0].prompt == "Sort {...}"
+
+
+def test_scan_js_does_not_read_a_neighbouring_call():
+    second = _js_call("text").replace("openai/gpt-4o", "openai/gpt-4o-mini").replace("const res", "const other")
+    first, other = scan_js(_js_call('"First."') + second, "a.js")
+    assert (first.model, first.prompt) == ("openai/gpt-4o", "First.")
+    assert (other.model, other.prompt) == ("openai/gpt-4o-mini", None)

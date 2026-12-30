@@ -354,6 +354,14 @@ def test_javascript_clients(tmp_path, sent):
     assert changes.steps[0].status == "left_out" and "browser" in changes.steps[0].reason
 
 
+def test_a_template_prompt_reaches_the_test_request(tmp_path, sent):
+    source = 'const RULES = "Refund within 30 days.";\n' + FETCH.replace('"Extract. " + text', "`Rules: ${RULES}\\nCase: ${text}`")
+    changes = safe_pr.prepare(_run(_step(tmp_path, "s", "ask.ts", source)), tmp_path)
+    assert changes.steps[0].status == "works"
+    assert sent[0][2]["messages"][0]["content"].startswith("Rules: Refund within 30 days.\nCase: {...} ")
+    assert "content: `Rules: ${RULES}\\nCase: ${text}`" in changes.patch
+
+
 def test_windows_line_endings_and_accents_survive(tmp_path, sent):
     source = OPENAI_CLIENT.replace("Pick one.", "Choisissez, s'il vous plaît é.").replace("\n", "\r\n")
     (tmp_path / "app.py").write_bytes(source.encode("utf-8"))

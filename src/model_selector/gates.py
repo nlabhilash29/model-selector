@@ -144,18 +144,17 @@ def require(gate: str, summary: dict[str, Any]) -> None:
 
         from model_selector.screens import CHOICE_PROMPT, print_next_steps
 
-        print_next_steps(_approval_actions(gate))
-        answer = ask_yes_no(CHOICE_PROMPT)
-        if answer == "f" and gate in {"flow-send", "design-send"}:
-            for item in record["summary"].get("files") or []:
-                name = item.get("file") if isinstance(item, dict) else item
-                print(f"  {name}", flush=True)
+        while True:
             print_next_steps(_approval_actions(gate))
             answer = ask_yes_no(CHOICE_PROMPT)
-        if answer == "e" and gate == "flow":
-            print(f"Edit {record['summary'].get('file')}, then accept the list.", flush=True)
-            print_next_steps(_approval_actions(gate))
-            answer = ask_yes_no(CHOICE_PROMPT)
+            if answer == "f" and gate in {"flow-send", "design-send"}:
+                for item in summary.get("files") or []:
+                    name = item.get("file") if isinstance(item, dict) else item
+                    print(f"  {name}", flush=True)
+            elif answer == "e" and gate == "flow":
+                print(f"Edit {record['summary'].get('file')}, then accept the list.", flush=True)
+            else:
+                break
         if answer in {"y", "yes"}:
             state.flags.add(gate)
             _audit(gate, "approved", record["summary"], state)

@@ -1496,12 +1496,14 @@ def _approve_run_plan(
             if answer in {"b", "budget"}:
                 raw = ask("New budget in US dollars: ", optional=True).strip()
                 try:
-                    cfg["budget_usd"] = float(raw)
+                    from model_selector.firstrun import _parse_budget
+
+                    cfg["budget_usd"] = _parse_budget(raw)
                     budget = cfg["budget_usd"]
                     from model_selector.callguard import choose_cap
 
                     choose_cap(float(budget))
-                except ValueError:
+                except RuntimeError:
                     print("Type a number, like 1 or 0.50.", file=__import__("sys").stderr)
                     continue
                 _refresh_cases_from_file(cfg, tasks, cases_by_task)
@@ -1533,7 +1535,7 @@ def _approve_run_plan(
                 else:
                     print(screen, file=__import__("sys").stderr)
                 continue
-            if over_cap and answer not in {"", "n", "no"}:
+            if answer not in {"", "n", "no"}:
                 # A mistyped key must not end the run and lose the work so far.
                 print("That is not one of the choices. Type 'n' to stop.", file=__import__("sys").stderr)
                 continue

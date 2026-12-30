@@ -439,6 +439,7 @@ def scan_js(source: str, filename: str = "<stdin>") -> list[CallSite]:
     if len(source) > MAX_SOURCE_BYTES:
         source = source[:MAX_SOURCE_BYTES]
         lines = source.splitlines()
+    reader = _JsReader(source)
     for i, line in enumerate(lines):
         line = line[:MAX_LINE_CHARS]
         sdk = None
@@ -454,14 +455,18 @@ def scan_js(source: str, filename: str = "<stdin>") -> list[CallSite]:
         if not sdk:
             continue
         window = "\n".join(lines[max(0, i - 20) : min(len(lines), i + 12)])
+        call = reader.call_at(i, line, pattern)
+        model, prompt = reader.read_call(call) if call else (None, _UNREAD)
+        if prompt is _UNREAD:
+            prompt = _regex_prompt(window, reader.constants)
         sites.append(
             CallSite(
                 file=filename,
                 line=i + 1,
                 language="javascript",
                 sdk=sdk,
-                model=_regex_model(window) or _js_assigned_model(lines[: i + 1]),
-                prompt=_regex_prompt(window),
+                model=model or _regex_model(window) or _js_assigned_model(lines[: i + 1]),
+                prompt=prompt,
                 function=None,
                 snippet=line.strip(),
             )
@@ -489,6 +494,165 @@ def _regex_model(text: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _regex_prompt(text: str) -> str | None:
-    match = re.search(r"""(?:content|prompt)\s*[:=]\s*['"]([^'"]+)['"]""", text)
-    return match.group(1) if match else None
+_UNREAD: Any = object()
+_JS_NAME = r"[A-Za-z_$][\w$]*"
+_JS_TEXT_KEY = re.compile(r"""(?<![\w$.])(["']?)(?:content|prompt)\1\s*[:=]\s*(?=["'`\w$])""")
+_JS_MODEL_KEY = re.compile(r"""(?<![\w$.])(["']?)model\1\s*:\s*(?=["'`\w$])""")
+_JS_CONSTANT = re.compile(rf"^(?:export\s+)?const\s+({_JS_NAME})(?:\s*:\s*string)?\s*=\s*(?=[\"'`\w$])", re.M)
+_JS_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\n": ""}
+
+
+def _js_literal(text: str, start: int, constants: dict[str, str]) -> tuple[str, int] | None:
+    """The string that starts here, and where it ends. In a template, ${NAME} is filled in when
+    NAME is a known constant, and any other ${...} is shown as {...}."""
+    quote = text[start]
+    out: list[str] = []
+    index = start + 1
+    while index < len(text):
+        char = text[index]
+        if char == quote:
+            return "".join(out), index + 1
+        if char == "\\" and index + 1 < len(text):
+            out.append(_JS_ESCAPES.get(text[index + 1], text[index + 1]))
+            index += 2
+        elif char == "\n" and quote != "`":
+            return None
+        elif quote == "`" and text.startswith("${", index):
+            begin = index = index + 2
+            depth = 1
+            while index < len(text) and depth:
+                if text[index] in "\"'`":
+                    inner = _js_literal(text, index, constants)
+                    if inner is None:
+                        return None
+                    index = inner[1]
+                    continue
+                depth += {"{": 1, "}": -1}.get(text[index], 0)
+                index += 1
+            if depth:
+                return None
+            out.append(constants.get(text[begin : index - 1].strip(), "{...}"))
+        else:
+            out.append(char)
+            index += 1
+    return None
+
+
+def _js_text(text: str, start: int, constants: dict[str, str]) -> tuple[str | None, bool]:
+    """The text of `"a" + NAME + ...`, and whether every part could be read. Unknown parts are dropped."""
+    found: list[str] = []
+    complete = True
+    index = start
+    while index < len(text):
+        if text[index] in "\"'`":
+            literal = _js_literal(text, index, constants)
+            if literal is None:
+                return ("".join(found) or None), False
+            found.append(literal[0])
+            index = literal[1]
+        else:
+            name = re.compile(_JS_NAME).match(text, index)
+            if not name:
+                return ("".join(found) or None), False
+            index = name.end()
+            if name.group() in constants and not re.compile(r"\s*[.(\[?]").match(text, index):
+                found.append(constants[name.group()])
+            else:
+                return ("".join(found) or None), False
+        plus = re.compile(r"\s*\+\s*").match(text, index)
+        if not plus:
+            # `"a".trim()` or `"a" || b` is not simply that text.
+            complete = complete and not re.compile(r"\s*[.(\[?|&]").match(text, index)
+            break
+        index = plus.end()
+    return ("".join(found) or None), complete
+
+
+class _JsReader:
+    """Finds the text and model written inside one call, so a neighbouring call is not read instead."""
+
+    def __init__(self, source: str) -> None:
+        self.source = source
+        self.starts = [0]
+        for row in source.splitlines(keepends=True):
+            self.starts.append(self.starts[-1] + len(row))
+        self.mask: str | None = None
+        self.constants: dict[str, str] = {}
+        try:
+            from model_selector.safe_pr_js import _mask
+
+            self.mask = _mask(source)
+        except Exception:  # noqa: BLE001 - unusual code falls back to the nearby lines
+            return
+        for match in _JS_CONSTANT.finditer(self.mask):
+            value, complete = _js_text(source, match.end(), self.constants)
+            if value is not None and complete:
+                self.constants[match.group(1)] = value
+
+    def call_at(self, row: int, line: str, pattern: re.Pattern[str]) -> tuple[int, int] | None:
+        """Start and end of the brackets of the call on this line."""
+        found = pattern.search(line)
+        if self.mask is None or not found:
+            return None
+        at = self.starts[row] + found.end()
+        opening = at - 1 if self.mask[at - 1] == "(" else self._enclosing(at - 1)
+        if opening is None:
+            return None
+        depth = 0
+        for index in range(opening, len(self.mask)):
+            depth += {"(": 1, ")": -1}.get(self.mask[index], 0)
+            if not depth:
+                return opening, index
+        return None
+
+    def _enclosing(self, at: int) -> int | None:
+        depth = 0
+        for index in range(at, -1, -1):
+            char = (self.mask or "")[index]
+            if char == ")":
+                depth += 1
+            elif char == "(":
+                if not depth:
+                    return index
+                depth -= 1
+            elif char == ";" and not depth:
+                return None
+        return None
+
+    def _values(self, key: re.Pattern[str], call: tuple[int, int]) -> list[str | None]:
+        constants = {**self.constants, **self._nearby(call[0])}
+        values = []
+        for match in key.finditer(self.source, call[0], call[1]):
+            if "\x00" not in (self.mask or "")[match.end() - 1 : match.end()] and self._is_code(match):
+                values.append(_js_text(self.source, match.end(), constants)[0])
+        return values
+
+    def _is_code(self, match: re.Match[str]) -> bool:
+        """False inside a string or a comment. A quoted key keeps its quotes in the mask."""
+        return (self.mask or "")[match.start()] != "\x00"
+
+    def _nearby(self, before: int) -> dict[str, str]:
+        """Strings named shortly before the call, such as `const prompt = ...` in the same function."""
+        row = self.source.count("\n", 0, before)
+        found: dict[str, str] = {}
+        pattern = re.compile(rf"\b(?:const|let|var)\s+({_JS_NAME})(?:\s*:\s*string)?\s*=\s*(?=[\"'`\w$])")
+        for match in pattern.finditer(self.mask or "", self.starts[max(0, min(row, len(self.starts) - 1) - 20)], before):
+            value, _complete = _js_text(self.source, match.end(), {**self.constants, **found})
+            if value is not None:
+                found[match.group(1)] = value
+        return found
+
+    def read_call(self, call: tuple[int, int]) -> tuple[str | None, Any]:
+        """The model, and the prompt or _UNREAD when the call does not hold its own text."""
+        models = [value for value in self._values(_JS_MODEL_KEY, call) if value]
+        texts = self._values(_JS_TEXT_KEY, call)
+        prompt = "\n".join(value for value in texts if value) or None
+        return (models[0] if models else None), prompt if texts else _UNREAD
+
+
+def _regex_prompt(text: str, constants: dict[str, str] | None = None) -> str | None:
+    for match in _JS_TEXT_KEY.finditer(text):
+        value = _js_text(text, match.end(), constants or {})[0]
+        if value:
+            return value
+    return None
