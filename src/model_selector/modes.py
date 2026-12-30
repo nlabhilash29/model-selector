@@ -348,6 +348,9 @@ def audit(
     repo = primary_repo(repos)
     if repo is None:
         raise RuntimeError("audit needs at least one repo")
+    for path in repos:
+        if not Path(path).exists():
+            raise RuntimeError(f"I could not find that folder: {path}")
     out_dir = Path(out_dir).expanduser().resolve()
     if config_path:
         cfg_path = Path(config_path).expanduser().resolve()
@@ -4106,11 +4109,15 @@ def _start_another_round(
     if not round_tasks:
         print("No step needs another round.", flush=True)
         return
-    already = {
-        # A result names its model as "step:model".
-        str(row.get("model") or str(row.get("candidate_id") or "").removeprefix(f"{row.get('task_id')}:"))
-        for row in run.get("results") or []
-    }
+    already: dict[str, set[str]] = {}
+    for row in run.get("results") or []:
+        cid = str(row.get("candidate_id") or "")
+        already.setdefault(str(row.get("task_id") or ""), set()).add(str(row.get("model") or cid.split(":", 1)[-1]))
+    for row in (test_plan or {}).get("tasks") or []:
+        # A result only holds an id such as "small-openai"; the plan says which model that was.
+        for item in row.get("suggestions") or []:
+            name = (item.get("candidate") or {}).get("model") or item.get("model")
+            already.setdefault(str(row.get("task_id") or ""), set()).add(str(name or ""))
     if offline:
         plan = {"tasks": []}
         for task in round_tasks:
@@ -4127,7 +4134,7 @@ def _start_another_round(
         kept = []
         for suggestion in row.get("suggestions") or []:
             model = str((suggestion.get("candidate") or {}).get("model") or suggestion.get("model") or "")
-            if model and model not in already:
+            if model and model not in already.get(str(row.get("task_id")), set()):
                 if not found_new:
                     print("New models for the steps that missed the targets:", flush=True)
                 found_new = True
@@ -4148,13 +4155,20 @@ def _start_another_round(
     extra = run_eval(round_tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why)
     _attach_agent_overrides(extra, round_tasks, cases_by_task)
     _attach_tested_with(extra, round_tasks, cases_by_task)
-    for decision, task in zip(extra.get("decision_objects") or [], round_tasks):
-        decision.evidence["call_sites"] = task.call_sites  # Without these it cannot go in a pull request.
+    before = {str(row.get("task_id")): (row.get("evidence") or {}).get("candidates") or [] for row in missed}
+    sites = {task.id: task.call_sites for task in round_tasks}
+    evidence = {id(item): (str(row["task_id"]), item) for row in extra.get("decisions") or [] if (item := row.get("evidence")) is not None}
+    evidence.update({id(row.evidence): (str(row.task_id), row.evidence) for row in extra.get("decision_objects") or []})
+    for task_id, item in evidence.values():
+        item["call_sites"] = sites.get(task_id) or []  # Without these it cannot go in a pull request.
+        # The report lists the models of the first round too.
+        item["candidates"] = [*before.get(task_id, []), *(item.get("candidates") or [])]
     print("The extra round finished. The updated results are in the report.", flush=True)
     if out_dir:
         from model_selector.report.render import write_report
 
         run["results"] = list(run.get("results") or []) + list(extra.get("results") or [])
+        run["budget"] = {**(run.get("budget") or {}), "spent_usd": (extra.get("budget") or {}).get("spent_usd")}
         run["decisions"] = [
             row for row in run.get("decisions") or [] if str(row.get("task_id")) not in missed_ids
         ] + list(extra.get("decisions") or [])

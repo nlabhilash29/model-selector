@@ -215,7 +215,7 @@ def test_another_round_skips_tested_models_and_saves_its_result(monkeypatch, tmp
     task = TaskSpec(id="group_1", name="Classify", task_type="pick_one", choices=["billing", "bug"], grader="pick_one", call_sites=[site])
     cases = {"group_1": [EvalCase(id=f"c{i}", task_id="group_1", input=f"billing question {i}", expected="billing", source="imported") for i in range(4)]}
     cfg = {"budget_usd": 5.0, "quality_bar": 0.0, "latency_budget_ms": 1e6, "ranking": {"priority": "accuracy", "limits": {"accuracy": "soft", "cost": "soft", "latency": "soft"}}, "judge_model": "mock-judge", "provider": "mock"}
-    missed = [{"task_id": "group_1", "group_name": "Classify", "pick": {}}]
+    missed = [{"task_id": "group_1", "group_name": "Classify", "pick": {}, "evidence": {"candidates": [{"candidate_id": "first"}]}}]
     call = {"tasks": [task], "cases_by_task": cases, "test_plan": {}, "out_dir": tmp_path, "offline": True}
 
     tested = {"decisions": missed, "results": [{"task_id": "group_1", "candidate_id": "group_1:mock-frontier"}]}
@@ -227,6 +227,15 @@ def test_another_round_skips_tested_models_and_saves_its_result(monkeypatch, tmp
     _answers(monkeypatch, "y")
     modes._start_another_round(run, cfg, missed, **call)
     assert run["decisions"][0]["group_name"] == "Classify"
-    assert run["decisions"][0]["evidence"]["call_sites"] == [site]
+    evidence = run["decisions"][0]["evidence"]
+    assert evidence["call_sites"] == [site]
+    assert [row["candidate_id"] for row in evidence["candidates"]] == ["first", "group_1:mock-frontier"]
     assert (tmp_path / "run.json").exists() and "mock-frontier" in (tmp_path / "model-decisions.yaml").read_text(encoding="utf-8")
     assert read_decisions(tmp_path / "model-decisions.yaml")
+
+
+def test_the_budget_question_refuses_a_number_that_is_not_one(monkeypatch):
+    from model_selector.targets import ensure_run_settings
+
+    left = _answers(monkeypatch, "nan", "-1", "0.50")
+    assert ensure_run_settings({}, interactive=True)["budget_usd"] == 0.5 and not left
