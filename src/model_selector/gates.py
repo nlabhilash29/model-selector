@@ -71,6 +71,7 @@ class ApprovalState:
 
 _STATE = ApprovalState()
 
+from model_selector.screens import print_section
 
 def configure(
     *,
@@ -143,18 +144,17 @@ def require(gate: str, summary: dict[str, Any]) -> None:
 
         from model_selector.screens import CHOICE_PROMPT, print_next_steps
 
-        print_next_steps(_approval_actions(gate))
-        answer = ask_yes_no(CHOICE_PROMPT)
-        if answer == "f" and gate in {"flow-send", "design-send"}:
-            for item in record["summary"].get("files") or []:
-                name = item.get("file") if isinstance(item, dict) else item
-                print(f"  {name}", flush=True)
+        while True:
             print_next_steps(_approval_actions(gate))
             answer = ask_yes_no(CHOICE_PROMPT)
-        if answer == "e" and gate == "flow":
-            print(f"Edit {record['summary'].get('file')}, then accept the list.", flush=True)
-            print_next_steps(_approval_actions(gate))
-            answer = ask_yes_no(CHOICE_PROMPT)
+            if answer == "f" and gate in {"flow-send", "design-send"}:
+                for item in summary.get("files") or []:
+                    name = item.get("file") if isinstance(item, dict) else item
+                    print(f"  {name}", flush=True)
+            elif answer == "e" and gate == "flow":
+                print(f"Edit {record['summary'].get('file')}, then accept the list.", flush=True)
+            else:
+                break
         if answer in {"y", "yes"}:
             state.flags.add(gate)
             _audit(gate, "approved", record["summary"], state)
@@ -190,7 +190,7 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         files = summary.get("files") or []
         skipped = summary.get("skipped") or []
         path = summary.get("path") or "this project"
-        print("Question 5 of 8: Send your code for review?", flush=True)
+        print_section("Question 5 of 8: Send your code for review?")
         print(
             f"To work out your agent's steps, model-selector will send your code to {summary.get('model')} through {summary.get('host')}.",
             flush=True,
@@ -209,7 +209,9 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         else:
             print("Left out: none", flush=True)
         cost = summary.get("estimated_cost_usd")
-        print(f"Estimated cost: about ${float(cost or 0):.4f}", flush=True)
+        print(f"Approx. max cost: ${float(summary.get('max_cost_usd') or cost or 0):.2f}", flush=True)
+        if summary.get("max_cost_usd"):
+            print("  Covers reading your code, suggesting models and writing test cases.", flush=True)
         print("Nothing is sent until you type y.", flush=True)
         return
     if gate == "flow":
@@ -230,7 +232,15 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         print("Question 8 of 8: Run the test?", flush=True)
         return
     if gate == "pr":
-        print("One last step: create a pull request?", flush=True)
+        print_section("One last step: create a pull request?")
+        requests = int(summary.get("test_requests") or 0)
+        if requests:
+            noun = "request" if requests == 1 else "requests"
+            print(
+                f"First, {requests} small test {noun} will be sent to check the changes "
+                f"(under ${float(summary.get('estimated_cost_usd') or 0):.2f} in all).",
+                flush=True,
+            )
         return
     print("Please confirm this step.", flush=True)
 

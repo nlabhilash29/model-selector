@@ -275,6 +275,11 @@ def run_loop(
                 "spent_usd": 0.0,
             },
         )
+        if stdin_is_interactive():
+            print(
+                f"Nothing was run. To change the models, edit {out_dir / 'selection-plan.yaml'} and run the same command again.",
+                file=sys.stderr,
+            )
         return {
             "status": "awaiting_plan_approval",
             "plan": str(out_dir / "selection-plan.yaml"),

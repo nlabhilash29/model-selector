@@ -15,7 +15,7 @@ from model_selector.limits import MAX_SCRUB_CHARS, clip
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b")
 # US-style groups, Indian 10-digit mobiles, and E.164.
 PHONE_RE = re.compile(
-    r"(?<!\w)(?:"
+    r"(?<!\w)(?<!\d\.)(?!0\.\d)(?:"
     r"\+91[\s.-]?[6-9]\d{9}|"
     r"[6-9]\d{9}|"
     r"\+\d{1,3}[\s.-]?\d{6,12}|"
@@ -311,7 +311,7 @@ def _hide_names(text: str) -> str:
     return "".join([*pieces, text[done:]])
 
 
-def scrub_text(text: str) -> str:
+def scrub_text(text: str, *, hide_names: bool = True) -> str:
     if not text:
         return text
     text = clip(str(text), MAX_SCRUB_CHARS)
@@ -329,6 +329,8 @@ def scrub_text(text: str) -> str:
     text = IP_RE.sub("[IP]", text)
     text = IPV6_RE.sub("[IP]", text)
 
+    if not hide_names:
+        return text
     text = _protect_allowlisted(text, _hide_names)
     if _EXTRA_DETECTOR is not None:
         try:
@@ -365,7 +367,9 @@ _PERSON = r"([A-Z][a-z]{1,20}[ \t]+[A-Z][a-z]{1,20})(?![-A-Za-z0-9])"
 # A written case is invented text full of product names ("Active Directory", "Google Analytics"),
 # so a name is replaced only where the wording shows it is a person.
 _PERSON_CUES = (
-    re.compile(r"(?:\bI'm|\bI am|\b[Mm]y name is|\b[Tt]his is|\b[Uu]ser:|\b[Rr]equester:|\b[Ee]mployee:)[ \t]+" + _PERSON),
+    re.compile(
+        r"(?:\bI'm|\bI am|\b[Mm]y name is|\b[Tt]his is|\b[Uu]ser:|\b[Rr]equester:|\b[Ee]mployee:|\b[Pp]erson:)[ \t]+" + _PERSON
+    ),
     re.compile(
         _PERSON + r",[ \t]+(?:an?[ \t]+|the[ \t]+)?(?:[A-Z][a-z]+[ \t]+){0,3}"
         r"(?:Manager|Engineer|Lead|Analyst|Director|Designer|Developer|Intern|Contractor|Specialist|Coordinator)\b"
@@ -396,6 +400,9 @@ def _written_person_names(value: Any) -> list[str]:
     return found
 
 
+_NAME_PLACEHOLDER = re.compile(r"\[(?:FULL[ _])?(?:NAME|PERSON|PERSON[ _]NAME|USER[ _]NAME|EMPLOYEE[ _]NAME)\]", re.I)
+
+
 def fakify_written_case(case_input: Any, expected: Any, *, invented: bool = False) -> tuple[Any, Any]:
     """Replace person names in a written case with fake names. Do not use [NAME]."""
     mapping: dict[str, str] = {}
@@ -404,14 +411,19 @@ def fakify_written_case(case_input: Any, expected: Any, *, invented: bool = Fals
     for name in find(case_input) + find(expected):
         key = " ".join(name.split()).lower()
         if key not in mapping:
+            # Given out in order of appearance, so doing this twice changes nothing.
             mapping[key] = _FAKE_NAMES[len(mapping) % len(_FAKE_NAMES)]
+    names = re.compile("|".join(r"\s+".join(map(re.escape, name.split())) for name in sorted(mapping, key=len, reverse=True)), re.I) if mapping else None
+
+    # A model that was shown "[NAME]" writes it too. One case then had a placeholder where the next had a name.
+    taken = f"{case_input} {expected}".lower()
+    spare = next((name for name in _FAKE_NAMES if name not in mapping.values() and name.lower() not in taken), _FAKE_NAMES[-1])
 
     def _walk(value: Any) -> Any:
         if isinstance(value, str):
-            text = value
-            for name, fake in sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True):
-                text = re.sub(re.escape(name), fake, text, flags=re.I)
-            return text
+            text = _NAME_PLACEHOLDER.sub(spare, value) if invented else value
+            # All at once, so a fake name put in for one person is not replaced again as another.
+            return names.sub(lambda match: mapping[" ".join(match.group(0).split()).lower()], text) if names else text
         if isinstance(value, list):
             return [_walk(item) for item in value]
         if isinstance(value, dict):
@@ -463,7 +475,39 @@ def redact_real_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
             return clean
         return value
 
-    return _walk(case_input), _walk(expected)
+    # Numbers too: a phone number typed without quotes is still a phone number.
+    return _hide_contacts(_walk(case_input)), _hide_contacts(_walk(expected))
+
+
+def case_for_sending(case: Any) -> tuple[Any, Any]:
+    """A case's input and expected answer as any model may see them, whichever service it is on.
+
+    Your own cases, from a file, from logs or edited by hand, have personal details removed.
+    Written cases stay as written, because "[NAME]" in one changes how it scores.
+    """
+    source = str(case.source or "")
+    if source in {"example", "design"}:
+        return fakify_written_case(case.input, case.expected)  # Your wording: made-up names, no contacts.
+    if source in {"synthetic", "reasoning-model"}:
+        return case.input, case.expected  # Made up, so it names nobody.
+    return redact_real_case(case.input, case.expected)
+
+
+def scrub_for_sending(value: Any) -> Any:
+    """The last check before any text leaves for a model. Every service uses this one.
+
+    Names are handled earlier, by case_for_sending: here a real name and an invented one look the same.
+    """
+    return _hide_contacts(scrub_secrets(value))
+
+
+def disguise_example(case_input: Any, expected: Any) -> tuple[Any, Any]:
+    """Someone's own example, safe to show a model that will write more like it.
+
+    Made-up names are used, not "[NAME]", because the model copies what it is shown.
+    """
+    fake_input, fake_expected = fakify_written_case(case_input, expected)
+    return scrub(fake_input, hide_names=False), scrub(fake_expected, hide_names=False)
 
 
 def scrub_secrets(value: Any) -> Any:
@@ -482,16 +526,16 @@ def scrub_secrets(value: Any) -> Any:
     return value
 
 
-def scrub(value: Any) -> Any:
+def scrub(value: Any, *, hide_names: bool = True) -> Any:
     if isinstance(value, str):
-        return scrub_text(value)
+        return scrub_text(value, hide_names=hide_names)
     if isinstance(value, list):
-        return [scrub(v) for v in value]
+        return [scrub(v, hide_names=hide_names) for v in value]
     if isinstance(value, dict):
         clean = {}
         for key, item in value.items():
             lowered = str(key).lower()
-            if lowered in _NAME_FIELDS and isinstance(item, str) and item.strip():
+            if hide_names and lowered in _NAME_FIELDS and isinstance(item, str) and item.strip():
                 if item.strip() in _CATALOG_TERMS or item.strip() in _NAME_ALLOWLIST or item.strip().lower() in _DOMAIN_VALUES:
                     clean[key] = item
                 else:
@@ -499,6 +543,6 @@ def scrub(value: Any) -> Any:
             elif lowered in _ADDRESS_FIELDS and isinstance(item, str) and item.strip():
                 clean[key] = "[ADDRESS]"
             else:
-                clean[key] = scrub(item)
+                clean[key] = scrub(item, hide_names=hide_names)
         return clean
     return value

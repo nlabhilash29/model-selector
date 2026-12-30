@@ -41,14 +41,47 @@ def _windows_console(stream) -> bool:
 
 
 def progress(message: str) -> None:
-    """Say what the tool is doing. No silent waits."""
+    """One line about something already done. For a wait, use progress_work so it keeps moving."""
     with progress_work(message):
         return
 
 
-def progress_work(message: str):
+_METER: dict = {}
+_QUIET_AFTER_S = 60
+
+
+def report_progress(done: int, total: int) -> None:
+    """Called as each answer arrives, so the running line can show how far it is."""
+    import time
+
+    if _METER:
+        _METER.update(done=done, total=total, last=time.monotonic())
+
+
+def _bar(done: int, total: int, width: int = 10) -> str:
+    from model_selector.screens import console_supports_unicode
+
+    filled = int(width * done / total) if total else 0
+    full, empty = ("█", "░") if console_supports_unicode() else ("#", ".")
+    return full * filled + empty * (width - filled)
+
+
+def meter_text(message: str, elapsed: int, meter: dict, now: float) -> str:
+    done, total = int(meter.get("done") or 0), int(meter.get("total") or 0)
+    if not total:
+        return f"{message} ({elapsed}s)"
+    text = f"{message} {_bar(done, total)} {done} of {total} · {elapsed}s"
+    if now - float(meter.get("last", now)) >= _QUIET_AFTER_S:
+        return text + " · waiting"
+    if done and elapsed >= 5 and done < total:
+        return text + f" · ~{int(elapsed / done * (total - done)) + 1}s left"
+    return text
+
+
+def progress_work(message: str, *, done_text: str | None = None, hint: str = ""):
     """Keep a spinner alive with elapsed seconds until the block finishes."""
     from contextlib import contextmanager
+    import shutil
     import threading
     import time
 
@@ -62,6 +95,11 @@ def progress_work(message: str):
             tty = bool(stream is not None and stream.isatty())
         except Exception:
             tty = False
+        if _METER:
+            yield  # Already inside a running line; a second one would fight it.
+            return
+        if hint:
+            print(f"  {hint}", flush=True)
         if not tty:
             print(message, flush=True)
             yield
@@ -69,16 +107,19 @@ def progress_work(message: str):
         frames = "|/-\\" if not console_supports_unicode() else "◐◓◑◒"
         stop = threading.Event()
         started = time.monotonic()
-        idx = 0
+        _METER.clear()
+        _METER.update(done=0, total=0, last=started)
+        # A line wider than the window cannot be redrawn in place.
+        width = max(20, shutil.get_terminal_size((100, 24)).columns - 1)
 
         def spin() -> None:
-            nonlocal idx
+            idx = 0
             while not stop.wait(0.2):
-                elapsed = int(time.monotonic() - started)
-                frame = frames[idx % len(frames)]
+                now = time.monotonic()
+                line = f"{frames[idx % len(frames)]} {meter_text(message, int(now - started), _METER, now)}"
                 idx += 1
                 try:
-                    stream.write(f"\r{frame} {message} ({elapsed}s)")
+                    stream.write("\r" + line[:width].ljust(width))
                     stream.flush()
                 except Exception:
                     break
@@ -90,12 +131,14 @@ def progress_work(message: str):
         finally:
             stop.set()
             worker.join(timeout=1.0)
+            _METER.clear()
             elapsed = int(time.monotonic() - started)
+            final = f"{done_text or message} ({elapsed}s)"
             try:
-                stream.write(f"\r{message} ({elapsed}s)" + " " * 12 + "\n")
+                stream.write("\r" + final.ljust(width) + "\n")
                 stream.flush()
             except UnicodeEncodeError:
-                print(f"{message} ({elapsed}s)", flush=True)
+                print(final, flush=True)
 
     return _ctx()
 

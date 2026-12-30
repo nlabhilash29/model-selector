@@ -17,10 +17,11 @@ from model_selector.design import parse_design_file
 from model_selector.engine import run_eval, save_run
 from model_selector.importers.base import import_evals
 from model_selector.infer import infer_task_type, slugify, suggested_grader
-from model_selector.interactive import stdin_is_interactive
+from model_selector.interactive import progress_work, stdin_is_interactive
 from model_selector.models import Candidate, EvalCase, TaskSpec
 from model_selector.pii import scrub
 from model_selector.report.render import write_report
+from model_selector.screens import chosen, print_next_steps, print_section, tick
 from model_selector.scanners.scan import scan_repo
 from model_selector.config import estimate_safety_margin, synthetic_count
 from model_selector.mapping import attach_call_sites, attach_sites_to_tasks, load_mapping
@@ -278,6 +279,8 @@ def plan(
     _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
+    _attach_tested_with(run, tasks, cases_by_task)
+    run["practice"] = offline
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
     run["skipped_tasks"] = skipped_tasks
     for decision, task in zip(run["decision_objects"], tasks):
@@ -345,6 +348,9 @@ def audit(
     repo = primary_repo(repos)
     if repo is None:
         raise RuntimeError("audit needs at least one repo")
+    for path in repos:
+        if not Path(path).exists():
+            raise RuntimeError(f"I could not find that folder: {path}")
     out_dir = Path(out_dir).expanduser().resolve()
     if config_path:
         cfg_path = Path(config_path).expanduser().resolve()
@@ -427,10 +433,10 @@ def audit(
         )
     from model_selector.scanners.scan import scan_repos
 
-    from model_selector.interactive import progress
+    from model_selector.interactive import progress_work
 
-    progress("Reading your code…")
-    sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
+    with progress_work("Reading your code…"):
+        sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
     from model_selector.scanners.wrappers import declared_wrappers, manual_call_sites, scan_wrappers
 
     if declared_wrappers(cfg):
@@ -465,7 +471,7 @@ def audit(
                 from model_selector.design import read_design
 
                 design_text = read_design(Path(design_path))
-            progress("Working out your agent's steps…")
+            print_section("Working out your agent's steps", file=__import__("sys").stderr)
             draft_flow(sites, repos, cfg=cfg, offline=False, design_text=design_text, out_dir=out_dir)
             flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir), sites=sites, repos=repos, cfg=cfg)
         except ApprovalRequired as exc:
@@ -704,6 +710,7 @@ def audit(
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
     _attach_agent_overrides(run, tasks, cases_by_task)
     _attach_tested_with(run, tasks, cases_by_task)
+    run["practice"] = offline
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
     run["skipped_tasks"] = skipped_tasks
     # Attach call sites onto decisions for the code-edit adapter.
@@ -725,7 +732,9 @@ def audit(
     choice = _offer_next_round(run, cfg, tasks=tasks, cases_by_task=cases_by_task, test_plan=test_plan, out_dir=out_dir, offline=offline)
     repo_path = Path(repo) if not isinstance(repo, list) else Path(repo[0])
     if choice == "pr":
-        _prepare_pull_request(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path)
+        from model_selector.pr_screen import offer
+
+        offer(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path, chosen=True)
     elif choice != "stop":
         _offer_pull_request(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path)
     adapters = apply_adapters(read_decisions(decisions_path), out_dir / "adapters", repo=repo)
@@ -844,6 +853,7 @@ def apply(
     from model_selector.planhash import hash_file, plan_hash
 
     from model_selector.runstate import steps_match
+    from model_selector.safe_pr import check_estimate
 
     decisions_path = Path(decisions_path).expanduser().resolve()
     out_dir = Path(out_dir).expanduser().resolve()
@@ -909,13 +919,29 @@ def apply(
             repo_out = Path(out_dir) / "repos" / item.name
             written["repos"][str(item)] = apply_adapters(repo_doc, repo_out, names=adapters or ["code"], repo=item)
     if open_pr:
-        require("pr", {"repo": str(repo) if repo else None, "repos": [str(path) for path in repos], "merge": False})
+        checks = [check_estimate(_doc_for(doc, item, repos), item) for item in repos]
+        require(
+            "pr",
+            {
+                "repo": str(repo) if repo else None,
+                "repos": [str(path) for path in repos],
+                "merge": False,
+                "test_requests": sum(count for count, _ in checks),
+                "estimated_cost_usd": sum(cost for _, cost in checks),
+            },
+        )
         if len(repos) <= 1:
+            if repo and not _write_safe_patch(doc, repo, out_dir, written):
+                written["pull_request"] = "No change is safe to offer, so no pull request was opened."
+                written["merged"] = False
+                return written
             written["pull_request"] = _open_review_pr(repo, out_dir, written)
         else:
             opened = []
             for item in repos:
                 repo_written = (written.get("repos") or {}).get(str(item)) or {}
+                if not _write_safe_patch(_decisions_for_repo(doc, item), item, Path(out_dir) / "repos" / item.name, repo_written):
+                    continue
                 patch = Path(repo_written.get("code") or "")
                 if not patch.exists() or "--- a/" not in patch.read_text(encoding="utf-8"):
                     continue
@@ -923,6 +949,28 @@ def apply(
             written["pull_request"] = "\n".join(opened)
         written["merged"] = False
     return written
+
+
+def _doc_for(doc: dict[str, Any], repo: Path, repos: list[Path]) -> dict[str, Any]:
+    return doc if len(repos) <= 1 else _decisions_for_repo(doc, repo)
+
+
+def _write_safe_patch(doc: dict[str, Any], repo: Path, out_dir: Path, written: dict[str, str]) -> bool:
+    """Replace the review patch with the changes that were tried and work. False when none is left."""
+    from model_selector.safe_pr import prepare, pull_request_body, summary_lines
+
+    changes = prepare(doc, repo)
+    if changes.practice:
+        return True  # Pretend models: the review patch is only for show.
+    print("\n".join(summary_lines(changes)), file=__import__("sys").stderr)
+    if not changes.offered or not changes.patch:
+        return False
+    patch = Path(written.get("code") or Path(out_dir) / "model-selector.patch")
+    patch.write_bytes(changes.patch.encode("utf-8"))
+    review = Path(written.get("review") or Path(out_dir) / "apply-review.md")
+    review.write_text(pull_request_body(changes, doc), encoding="utf-8")
+    written["code"], written["review"] = str(patch), str(review)
+    return True
 
 
 def _print_write_diff(diff_text: str, diff_path: Path, *, limit: int = 80) -> str:
@@ -1378,6 +1426,8 @@ def _approve_run_plan(
         summary["reasoning_model_source"] = "offline"
         summary["reasoning_provider_source"] = "offline"
         summary["notice"] = "Offline test output. This is not a real plan."
+        # The menu above is shown so people can see it. A practice run does not wait for an answer.
+        print("\nThis is a practice run, so you do not need to answer. It costs nothing and starts now.", file=__import__("sys").stderr)
         return
     from model_selector.interactive import ask, stdin_is_interactive
     from model_selector.callguard import raised_cap
@@ -1451,12 +1501,14 @@ def _approve_run_plan(
             if answer in {"b", "budget"}:
                 raw = ask("New budget in US dollars: ", optional=True).strip()
                 try:
-                    cfg["budget_usd"] = float(raw)
+                    from model_selector.firstrun import _parse_budget
+
+                    cfg["budget_usd"] = _parse_budget(raw)
                     budget = cfg["budget_usd"]
                     from model_selector.callguard import choose_cap
 
                     choose_cap(float(budget))
-                except ValueError:
+                except RuntimeError:
                     print("Type a number, like 1 or 0.50.", file=__import__("sys").stderr)
                     continue
                 _refresh_cases_from_file(cfg, tasks, cases_by_task)
@@ -1473,6 +1525,7 @@ def _approve_run_plan(
                 print(screen, file=__import__("sys").stderr)
                 continue
             if answer in {"e", "v", "o", "c"}:
+                shown_before = screen
                 if answer in {"e", "v"}:
                     _show_cases(tasks, cases_by_task or {}, examples_only=answer == "e")
                 elif answer == "o":
@@ -1481,9 +1534,13 @@ def _approve_run_plan(
                     _change_case_count(cfg, tasks, test_plan or {}, cases_by_task or {})
                 _refresh_cases_from_file(cfg, tasks, cases_by_task)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
-                print(screen, file=__import__("sys").stderr)
+                if screen == shown_before:
+                    # Nothing changed, so the whole plan is not repeated.
+                    print(_short_menu(cfg, tasks, test_plan or {}, cases_by_task or {}, total), file=__import__("sys").stderr)
+                else:
+                    print(screen, file=__import__("sys").stderr)
                 continue
-            if over_cap and answer not in {"", "n", "no"}:
+            if answer not in {"", "n", "no"}:
                 # A mistyped key must not end the run and lose the work so far.
                 print("That is not one of the choices. Type 'n' to stop.", file=__import__("sys").stderr)
                 continue
@@ -1556,7 +1613,7 @@ def _cheaper_plan(
             suggestions,
             key=lambda item: _checked_plan_costs(cfg, task, {"tasks": [{**row, "suggestions": [item]}]}, cases_by_task)[1],
         )
-        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:keep]]
+        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:keep] or item.get("role") == "current"]
         changed = True
     if not changed:
         return None
@@ -1628,6 +1685,27 @@ def _default_judge(cfg: dict[str, Any]) -> str:
     return str(cfg.get("reasoning_model") or "")
 
 
+def _money(cost: float) -> str:
+    return f"${cost:.2f}" if cost >= 0.01 else "less than $0.01"
+
+
+def _field(label: str, text: str) -> list[str]:
+    return _wrap_plan_line(f"   {label:<17}: {text}", 80, cont=" " * 22)
+
+
+def _skipped_models(tasks: list[TaskSpec], test_plan: dict[str, Any]) -> list[str]:
+    from model_selector.report.render import plain_model_name
+
+    found: dict[str, str] = {}
+    for row in test_plan.get("tasks") or []:
+        for dropped in row.get("dropped") or []:
+            model = str(dropped.get("model") or dropped.get("id") or "") if isinstance(dropped, dict) else str(dropped)
+            reason = str(dropped.get("reason") or "") if isinstance(dropped, dict) else ""
+            if model or reason:
+                found.setdefault(plain_model_name(model) if model else "A model", reason or "not available")
+    return [f"{name}: {reason}" for name, reason in found.items()]
+
+
 def _run_plan_screen(
     cfg: dict[str, Any],
     tasks: list[TaskSpec],
@@ -1635,115 +1713,108 @@ def _run_plan_screen(
     cases_by_task: dict[str, list],
 ) -> tuple[str, float]:
     _apply_live_model_filter(test_plan, offline=bool(cfg.get("offline")))
-    from model_selector.screens import bullet
+    from model_selector.case_format import judge_note, step_format
+    from model_selector.report.render import plain_model_name
+    from model_selector.screens import bullet, section_lines
 
     mark = bullet()
-    lines = [
-        "Question 8 of 8: Run the test?",
-        "",
-        "For every step, I've picked the models I'll test:",
-        "",
-    ]
-    total = 0.0
-    skipped_models = set()
+    steps_word = "step" if len(tasks) == 1 else "steps"
+    lines = section_lines("Question 8 of 8: Run the test?")
+    lines += ["", f"I found {len(tasks)} {steps_word}. Each one now has models to test and test cases.", ""]
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
-    repeats = int(cfg.get("repeats") or 1)
-    plan_costs, plan_total = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task)
-    for task in tasks:
+    plan_costs, total = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task)
+    for number, task in enumerate(tasks, start=1):
         row = by_id.get(task.id) or {}
         cases = cases_by_task.get(task.id) or task.examples or []
-        suggestions = row.get("suggestions") or []
-        names = []
-        model_providers: list[tuple[str, str, str | None]] = []
-        for suggestion in suggestions:
+        models = []
+        for suggestion in row.get("suggestions") or []:
             cand = suggestion.get("candidate") or {}
             model = str(cand.get("model") or suggestion.get("model") or "")
             provider = str(cand.get("provider") or suggestion.get("provider") or "")
             tier = cand.get("tier") or cand.get("class")
-            model_providers.append((model, provider, str(tier) if tier is not None else None))
-            names.append(model)
-        step_cost = float(plan_costs.get(task.id) or 0.0)
-        for dropped in row.get("dropped") or []:
-            if isinstance(dropped, dict):
-                skipped_models.add(str(dropped.get("model") or dropped.get("id") or ""))
-            else:
-                skipped_models.add(str(dropped))
-        cost_text = f"about ${step_cost:.2f}" if step_cost >= 0.01 else "less than $0.01"
+            shown_model = plain_model_name(model, str(tier) if tier is not None else None, provider)
+            models.append(shown_model + (" (your current model)" if suggestion.get("role") == "current" else ""))
         agents = []
         for site in task.call_sites or []:
             agent = str(site.get("agent") or "")
             if agent and agent not in agents:
                 agents.append(agent)
         shown = task.name if task.name and task.name != task.id else _plain_step_name(task.id)
-        step_line = f"  {mark} {shown}"
         if len(agents) > 1:
-            step_line += " (" + ", ".join(agents) + ")"
-        cost_bit = f", {cost_text}"
-        if len(step_line) + len(cost_bit) <= 80:
-            lines.append(step_line + cost_bit)
-        else:
-            lines.extend(_wrap_plan_line(step_line, 80))
-            lines.append(f"      {cost_text}")
-        from model_selector.report.render import plain_model_name
-
-        if not model_providers:
-            model_providers = [("no model", "", None)]
-        for model, provider, tier in model_providers:
-            if model == "no model":
-                shown_model = "no model"
-            else:
-                shown_model = plain_model_name(model, tier, provider)
-            lines.extend(_wrap_plan_line(f"      {mark} {shown_model}", 80, cont="        "))
-        from model_selector.case_format import judge_note, step_format
-
-        note = judge_note(step_format(task))
+            shown += " (" + ", ".join(agents) + ")"
+        lines += _wrap_plan_line(f"{number}. {shown}", 80, cont="   ")
+        lines += _field("Approx. max cost", _money(float(plan_costs.get(task.id) or 0.0)))
+        lines += _field("Models selected", ", ".join(dict.fromkeys(models)) or "no model")
+        note = "the order of the options" if task.task_type == "rank" else judge_note(step_format(task))
+        for start, short in (
+            ("Answers are judged against these labels: ", "the labels "),
+            ("Answers are judged on the JSON fields ", "the fields "),
+            ("Free-text answers are judged on whether they say ", "whether answers say "),
+            ("Answers are judged as ", ""),
+        ):
+            if note.startswith(start):
+                note = short + note[len(start):]
         if note:
-            lines.extend(_wrap_plan_line(f"      {note}", 80, cont="      "))
-        lines.append(f"      {_case_count_line(cases)}")
-        total += step_cost
+            lines += _field("Judged on", note.rstrip("."))
+        lines += _field("Test cases", _case_count_line(cases))
+        lines.append("")
     budget = cfg.get("budget_usd")
-    total = plan_total
-    total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
-    lines.append("")
-    from model_selector.config import estimate_safety_margin
-
-    margin = estimate_safety_margin(cfg)
-    lines.append(
-        f"Approx. max cost: {total_text.removeprefix('about ')} (budget ${float(budget or 0):.2f}, includes {margin:.2f}× safety margin)"
-    )
-    likely = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task, typical=True)[1]
-    if total >= 0.01 and likely < total * 0.8:
-        likely_text = f"about ${likely:.2f}" if likely >= 0.01 else "less than $0.01"
-        lines.append(f"Likely actual cost: {likely_text} (the figure above allows for long answers).")
     over = budget is not None and total > float(budget) + 1e-12
+    lines += section_lines()
+    lines.append(f"Approx. max cost: {_money(total)} in total   (your budget: ${float(budget or 0):.2f})")
     if over:
-        lines.append(
-            f"This test costs about ${total:.2f}. Your budget is ${float(budget):.2f}."
-        )
+        lines.append(f"This test could cost up to {_money(total)}. Your budget is ${float(budget):.2f}.")
+    notes = ["You will usually pay less than the maximum."]
     judge = str(cfg.get("judge_model") or "")
     if judge and not cfg.get("offline") and any(task.grader == "llm_judge" or task.task_type == "extraction" for task in tasks):
-        from model_selector.report.render import plain_model_name
-
-        lines.extend(_wrap_plan_line(f"Written answers are marked by {plain_model_name(judge)}.", 80))
+        notes.append(f"Written answers are marked by {plain_model_name(judge)}.")
         if str(cfg.get("provider") or "") == "anthropic":
-            lines.extend(_wrap_plan_line("With only an Anthropic key, Claude models are marked by another Claude model.", 80))
-    if skipped_models:
-        noun = "model" if len(skipped_models) == 1 else "models"
-        lines.append(f"{len(skipped_models)} {noun} skipped.")
+            notes.append("With only an Anthropic key, Claude models are marked by another Claude model.")
     for note in test_plan.get("filter_notes") or []:
         if "availability not checked" in str(note):
-            lines.extend(_wrap_plan_line(f"  Note: {note}", 80))
+            notes.append(str(note))
             break
-    lines.append("")
+    lines += ["", "Notes"]
+    for note in notes:
+        lines += _wrap_plan_line(f"  {mark} {note}", 80, cont="    ")
+    missing: dict[str, list[str]] = {}
+    for number, task in enumerate(tasks, start=1):
+        named = str((by_id.get(task.id) or {}).get("current_unavailable") or "")
+        if named:
+            missing.setdefault(plain_model_name(named), []).append(str(number))
+    for name, numbers in missing.items():
+        label = "step" if len(numbers) == 1 else "steps"
+        lines += _wrap_plan_line(
+            f"  {mark} {name}, used now in {label} {', '.join(numbers)}, is not offered on your connections, so it is not compared.",
+            80,
+            cont="    ",
+        )
+    skipped = _skipped_models(tasks, test_plan)
+    if skipped:
+        noun = "model" if len(skipped) == 1 else "models"
+        lines.append(f"  {mark} {len(skipped)} {noun} skipped:")
+        for line in skipped:
+            lines += _wrap_plan_line(f"      - {line}", 80, cont="        ")
+    lines += section_lines("The estimate is over the budget, so the test cannot start yet." if over else "Do you want me to run this test?")
+    lines.extend(_menu_lines(cfg, tasks, test_plan, cases_by_task, total))
+    return "\n".join(lines), total
+
+
+def _menu_lines(cfg, tasks, test_plan, cases_by_task, total: float) -> list[str]:
     from model_selector.screens import next_step_lines
 
-    if over:
-        lines.append("The estimate is over the budget, so the test cannot start yet.")
-    else:
-        lines.append("Do you want me to run this test?")
-    actions = _plan_screen_actions(cfg, tasks, test_plan, cases_by_task, total)
-    lines.extend(next_step_lines(actions))
-    return "\n".join(lines), total
+    return next_step_lines(_plan_screen_actions(cfg, tasks, test_plan, cases_by_task, total))
+
+
+def _short_menu(cfg, tasks, test_plan, cases_by_task, total: float) -> str:
+    """Only the choices again, after something was viewed."""
+    from model_selector.screens import section_lines
+
+    budget = float(cfg.get("budget_usd") or 0.0)
+    lines = section_lines("Question 8 of 8: Run the test?  What next?")
+    lines.append(f"(approx. max cost {_money(total)} · your budget ${budget:.2f})")
+    lines.extend(_menu_lines(cfg, tasks, test_plan, cases_by_task, total))
+    return "\n".join(lines)
 
 
 def _checked_plan_costs(
@@ -1925,14 +1996,20 @@ def _prepare_test_plan(
 
 
 def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, Any]:
+    with progress_work(
+        "Choosing models and writing test cases…", hint="This usually takes 1 to 3 minutes."
+    ):
+        return _live_candidate_plan_now(tasks, cfg)
+
+
+def _live_candidate_plan_now(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, Any]:
     """Ask the reasoning model for candidates. A live run does not use the rule list."""
     from model_selector.live_catalog import build_live_catalog
     from model_selector.reasoner import ensure_reasoning_model, get_reasoner
 
     ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
-    from model_selector.interactive import progress
+    from model_selector.interactive import progress_work
 
-    progress("Choosing models to test for each kind of work…")
     reasoner = get_reasoner(cfg, offline=False)
     catalog = build_live_catalog(offline=False, live=True)
     catalog = _merge_gateway_lists(catalog)
@@ -1960,8 +2037,12 @@ def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str
         dropped.extend(unlisted)
         if len([item for item in kept if str((item.get("candidate") or {}).get("model") or "") != "code"]) < 2:
             kept.extend(_fallback_candidates(task, catalog, kept))
+        kept = _with_current_model(task, kept)
+        named = next((str(site["model"]) for site in task.call_sites or [] if isinstance(site, dict) and site.get("model")), "")
+        untestable = "" if not named or any(item.get("role") == "current" for item in kept) else named
         plans.append(
             {
+                "current_unavailable": untestable,
                 "task_id": task.id,
                 "task_type": task.task_type,
                 "suggestions": kept,
@@ -2243,6 +2324,7 @@ def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str,
 
 def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> None:
     from model_selector.cases_file import _source_label
+    from model_selector.pii import case_for_sending
 
     by_task: dict[str, list] = {}
     for row in run.get("results") or []:
@@ -2258,11 +2340,21 @@ def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_tas
             for result in by_task.get(task.id) or []:
                 match = next((item for item in result.get("outputs") or [] if item.get("case_id") == case.id), None)
                 if match:
-                    answers.append({"model": result.get("model") or result.get("candidate_id"), "answer": match.get("answer")})
+                    tries = [item for item in result.get("outputs") or [] if item.get("case_id") == case.id]
+                    passes = {bool(item.get("passed")) for item in tries}
+                    answers.append(
+                        {
+                            "model": result.get("model") or result.get("candidate_id"),
+                            "answer": match.get("answer"),
+                            "passed": "sometimes" if len(passes) > 1 else passes.pop(),
+                            "error": match.get("error"),
+                        }
+                    )
+            shown_input, shown_expected = case_for_sending(case)
             rows.append(
                 {
-                    "input": case.input,
-                    "expected": case.expected,
+                    "input": shown_input,
+                    "expected": shown_expected,
                     "from": _source_label(case),
                     "answers": answers,
                 }
@@ -2273,7 +2365,7 @@ def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_tas
 def _fakify_written_cases(cases_by_task: dict[str, list]) -> None:
     from model_selector.pii import fakify_written_case
 
-    written = {"synthetic", "example", "design", "reasoning-model", "edited", ""}
+    written = {"synthetic", "example", "design", "reasoning-model", ""}
     for cases in cases_by_task.values():
         for case in cases:
             if str(getattr(case, "source", "") or "") not in written:
@@ -2293,46 +2385,98 @@ def _case_count_line(cases: list) -> str:
     return f"{total} {noun} written for you"
 
 
+def _block(label: str, text: str) -> list[str]:
+    """A labelled value, wrapped under its own column and keeping its line breaks."""
+    out: list[str] = []
+    for index, part in enumerate(str(text).splitlines() or [""]):
+        head = f"    {label:<9}: " if index == 0 else " " * 15
+        out += _wrap_plan_line(head + part, 80, cont=" " * 15)
+    return out
+
+
+def _expected_lines(task: TaskSpec, expected: Any) -> list[str]:
+    from model_selector.case_format import step_format
+
+    fmt = step_format(task)
+    value = expected
+    if isinstance(value, str) and value.strip().startswith(("{", "[")):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    if task.task_type == "rank":
+        order = value if isinstance(value, list) else [part.strip() for part in str(value).split(">") if part.strip()]
+        return _block("Expected", "The model should rank them in this order:\n" + "\n".join(f"  {i}. {item}" for i, item in enumerate(order, 1)))
+    if isinstance(value, dict):
+        rows = "\n".join(f"  {key}: {item}" for key, item in value.items())
+        return _block("Expected", "The model should pull out these details:\n" + rows)
+    if str(value).strip().lower() in {"yes", "no"}:
+        return _block("Expected", f'The model should answer "{value}"')
+    if fmt.get("kind") == "label":
+        return _block("Expected", f'The model should classify this as "{value}"')
+    return _block("Expected", "The model's answer should say the same thing as:\n" + str(value))
+
+
 def _show_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], *, examples_only: bool) -> None:
-    for task in tasks:
+    from model_selector.screens import print_section
+
+    print_section("Example test cases, 2 per step" if examples_only else "All test cases")
+    print("Input    = what the model is sent", flush=True)
+    print("Expected = the answer it should give", flush=True)
+    for number, task in enumerate(tasks, start=1):
         cases = list(cases_by_task.get(task.id) or [])
-        print(task.name or task.id, flush=True)
+        print_section(f"Step {number} of {len(tasks)} · {task.name or task.id}")
         chosen = cases[:2] if examples_only else cases
         if examples_only and len(cases) > 1:
             chosen = [cases[0], cases[-1]]
-        for case in chosen:
-            print(f"  Input: {case.input}", flush=True)
-            print(f"  Expected: {case.expected}", flush=True)
+        for position, case in enumerate(chosen, start=1):
+            kind = ""
+            if examples_only and len(chosen) > 1:
+                kind = " (typical)" if position == 1 else " (tricky)"
+            given = case.input if isinstance(case.input, str) else json.dumps(case.input, ensure_ascii=False, indent=2)
+            print("", flush=True)
+            print(f"  Test case {position}{kind}", flush=True)
+            for line in _block("Input", given) + _expected_lines(task, case.expected):
+                print(line, flush=True)
 
 
 def _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir):
-    from model_selector.importers.base import import_evals
     from model_selector.interactive import ask, stdin_is_interactive
     from model_selector.runstate import steps_match
 
     path = Path(evals_dir) if evals_dir else None
-    if stdin_is_interactive() and path is None:
-        print("Question 7 of 8: Do you have test cases with expected answers for these steps?", flush=True)
-        print("Pick one of these as your next step:", flush=True)
-        print("  • Type 'f' to point to a file (JSONL, DeepEval, Promptfoo, or Braintrust)", flush=True)
-        print("  • Type 'w' for no, write them for me", flush=True)
-        print("  • Type 'n' to stop", flush=True)
-        answer = ask("Test cases: ", optional=True).strip().lower()
-        if answer in {"n", "no"}:
-            raise RuntimeError("Stopped. No models were tested.")
-        if answer in {"f", "file"}:
-            raw = ask("File path: ", optional=True).strip()
-            path = Path(raw) if raw else None
-    if path is None:
-        return cases_by_task
-    if not path.exists():
-        raise RuntimeError(f"I could not find that test-case file: {path}")
-    try:
-        imported = import_evals(path)
-    except Exception as exc:
-        raise RuntimeError(f"I could not read that test-case file. {exc}") from exc
-    if not imported:
-        raise RuntimeError("That file has no test cases with expected answers.")
+    asking = stdin_is_interactive() and path is None
+    while True:
+        if asking:
+            print_section("Question 7 of 8: Do you have test cases with expected answers for these steps?")
+            print_next_steps(
+                [
+                    ("f", "point to a file (JSONL, DeepEval, Promptfoo, or Braintrust)"),
+                    ("w", "say no, and have them written for you"),
+                    ("n", "stop"),
+                ]
+            )
+            path = None
+            answer = ask("Test cases: ", optional=True).strip().lower()
+            if answer in {"n", "no"}:
+                raise RuntimeError("Stopped. No models were tested.")
+            if answer in {"f", "file"}:
+                raw = ask("File path: ", optional=True).strip().strip("\"'")
+                path = Path(raw).expanduser() if raw else None
+        if path is None:
+            return cases_by_task
+        try:
+            imported = _read_golden_cases(path)
+            break
+        except RuntimeError as exc:
+            if not asking:
+                raise
+            print(str(exc), flush=True)  # A mistyped path must not end the run and lose the work so far.
+    if len(tasks) == 1:
+        # With one step there is no doubt where cases that name no step belong.
+        for case in imported:
+            if str(case.task_id or "") in {"", path.stem}:
+                case.task_id = tasks[0].id
     for task in tasks:
         names = {task.id, task.name, _plain_step_name(task.id)}
         matched = [
@@ -2351,7 +2495,22 @@ def _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir):
     unmatched = [case for case in imported if id(case) not in matched_ids]
     if unmatched:
         print(f"{len(unmatched)} cases did not match a step. Name the step on each case.", flush=True)
+        print("Use these names as task_id: " + ", ".join(str(task.name or task.id) for task in tasks), flush=True)
     return cases_by_task
+
+
+def _read_golden_cases(path: Path) -> list:
+    from model_selector.importers.base import import_evals
+
+    if not path.exists():
+        raise RuntimeError(f"I could not find that test-case file: {path}")
+    try:
+        imported = import_evals(path)
+    except Exception as exc:
+        raise RuntimeError(f"I could not read that test-case file. {exc}") from exc
+    if not imported:
+        raise RuntimeError("That file has no test cases with expected answers.")
+    return imported
 
 
 def _case_file(cfg: dict[str, Any]) -> Path:
@@ -2556,7 +2715,19 @@ def _may_pad(cfg: dict[str, Any]) -> bool:
 
 def _written_inputs(cases: list) -> list[str]:
     """Inputs the model may be told not to repeat. The person's own cases are not sent for this."""
-    return [str(case.input) for case in cases if not _user_case(case) and str(case.source or "") != "log"]
+    from model_selector.pii import disguise_example, fakify_written_case
+
+    shown = []
+    for case in cases:
+        source = str(case.source or "")
+        if _user_case(case) or source == "log":
+            continue
+        # Never show "[NAME]" here: the model copies it into the cases it writes next.
+        hide = (lambda value: fakify_written_case(value, None, invented=True)) if source in {"synthetic", "reasoning-model"} else (
+            lambda value: disguise_example(value, None)
+        )
+        shown.append(str(hide(case.input)[0]))
+    return shown
 
 
 def _extra_cases(task, current: list, target: int, cfg: dict[str, Any]) -> list:
@@ -2772,8 +2943,9 @@ def _reasoner_label_check(task: TaskSpec, cases: list, cfg: dict[str, Any], labe
     reasoner = get_reasoner(cfg, offline=False)
     payload = [{"input": case.input, "expected": case.expected} for case in written]
     prompt = (
-        "For each case, say whether the text fits the expected label. "
+        "For each case, say whether the expected label is right for the text under the step's prompt and any rules in it. "
         "Reply with JSON only: {\"keep\":[true,false]}. "
+        f"Step prompt: {scrub(str(task.prompt or task.question or ''))}. "
         f"Labels: {labels}. Cases: {json.dumps(payload, ensure_ascii=False)}"
     )
     try:
@@ -2876,7 +3048,7 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
     from model_selector.models import EvalCase
     from model_selector.reasoner import get_reasoner
 
-    from model_selector.interactive import progress
+    from model_selector.interactive import progress_work
 
     from model_selector.case_format import step_format
 
@@ -2887,19 +3059,21 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
         f"Step: {task.name}. Purpose: {task.description or task.name}. "
         f"Prompt: {fmt.get('prompt') or ''}. Output: {fmt.get('kind')}. "
         f"Labels: {fmt.get('labels') or []}. JSON keys: {fmt.get('keys') or []}. "
-        "The expected output must use those labels, those JSON keys, or free text."
+        "The expected output must use those labels, those JSON keys, or free text. "
+        "Give people made-up full names, never a placeholder such as [NAME]. "
+        "The step's prompt is sent to the model exactly as written, followed by your input. Rules or policy already in the prompt are fixed: do not repeat them, change them or add other rules in the input. Write the input as only what fills the {...} gaps, and make each expected answer follow those rules exactly."
     )
     have = cfg.get("_have_inputs") or []
     if have:
-        prompt += f" Do not repeat these inputs: {json.dumps([scrub(text) for text in have])}"
+        prompt += f" Do not repeat these inputs: {json.dumps(have)}"
     saved = _saved_more_cases(cfg)
     key = hashlib.sha256(f"{cfg.get('reasoning_model')}\n{prompt}".encode("utf-8")).hexdigest()
     if key in saved and not cfg.get("_fresh_cases"):
         rows = saved[key]
     else:
-        progress("Writing more test cases…")
         try:
-            parsed = get_reasoner(cfg, offline=False)._complete_json(prompt, purpose="test cases")
+            with progress_work(f"Writing test cases: {task.name or task.id}…"):
+                parsed = get_reasoner(cfg, offline=False)._complete_json(prompt, purpose="test cases")
         except RuntimeError as exc:
             # A reply that was paid for but unreadable is not bought again on the next run.
             if "could not be parsed" in str(exc):
@@ -3010,6 +3184,45 @@ def _is_placeholder(case: Any) -> bool:
         expected = case.get("expected")
     text = str(expected or "").strip().lower()
     return text in {"", "placeholder expected output", "unknown"}
+
+
+def _current_model_candidate(task: TaskSpec) -> dict[str, Any] | None:
+    """The model the step uses now, so a recommendation can be compared with it."""
+    named = next((str(site["model"]) for site in task.call_sites or [] if isinstance(site, dict) and site.get("model")), "")
+    if not named:
+        return None
+    reachable = _reachable_providers()
+    vendor = "anthropic" if "claude" in named else "openai" if named.startswith(("gpt", "o1", "o3", "o4")) else ""
+    found: tuple[str, str] | None = None
+    if "openrouter" in reachable:
+        for model in (named, f"{vendor}/{named}" if vendor and "/" not in named else named):
+            if "/" in model and _model_on_openrouter(model):
+                found = (model, "openrouter")
+                break
+    if found is None and vendor and vendor in reachable:
+        found = (named.split("/")[-1], vendor)
+    if found is None:
+        return None
+    model, provider = found
+    return {
+        "model": model,
+        "provider": provider,
+        "role": "current",
+        "why": "This is what the step uses now.",
+        "candidate": {"id": f"{task.id}:current:{model}", "model": model, "provider": provider, "tier": "frontier", "max_tokens": 1024},
+    }
+
+
+def _with_current_model(task: TaskSpec, kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    current = _current_model_candidate(task)
+    if current is None:
+        return kept
+    name = current["model"].split("/")[-1]
+    for item in kept:
+        if str((item.get("candidate") or {}).get("model") or item.get("model") or "").split("/")[-1] == name:
+            item["role"] = "current"
+            return kept
+    return [current, *kept]
 
 
 def _fallback_candidates(task: TaskSpec, catalog: dict[str, Any], kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -3439,9 +3652,10 @@ def _save_answers(out_dir: Path, run: dict[str, Any]) -> None:
 
 
 def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None:
-    print("", flush=True)
-    print("Results", flush=True)
-    for task in run.get("decisions") or []:
+    print_section("Results")
+    for number, task in enumerate(run.get("decisions") or [], start=1):
+        if number > 1:
+            print("", flush=True)
         name = task.get("group_name") or task.get("task_id")
         pick_row = task.get("pick") or {}
         evidence = task.get("evidence") or {}
@@ -3517,6 +3731,7 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
             note = _empty_answers_note(row)
             if note:
                 print(f"  {note.replace('**Empty answers:** ', '')}", flush=True)
+    print_section("Summary")
     _print_run_outcome_summary(run)
     if run.get("not_tested"):
         print("Not tested, so the results are incomplete:", flush=True)
@@ -3524,7 +3739,7 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
             print(f"  {row['step']}: {row['reason']}.", flush=True)
     spent = (run.get("budget") or {}).get("spent_usd") or 0.0
     print(f"Total spend: ${float(spent):.4f}", flush=True)
-    report_path = (reports or {}).get("markdown") or (reports or {}).get("md") or "report.md"
+    report_path = (reports or {}).get("html") or (reports or {}).get("markdown") or "report.html"
     print(f"Full report: {report_path}", flush=True)
     print("Each model's answers and scores are in answers.json.", flush=True)
 
@@ -3604,6 +3819,9 @@ def _offer_next_round(
     if not retry_targets:
         return ""
     answer = ask("Next choice: ", optional=True).strip().lower()
+    while answer not in {"n", "no", "", "p", "pr", "r", "round"}:
+        print("Type r, p or n.", flush=True)
+        answer = ask("Next choice: ", optional=True).strip().lower()
     if answer in {"n", "no", ""}:
         print("Stopped. The report is saved.", flush=True)
         return "stop"
@@ -3624,27 +3842,38 @@ def _offer_next_round(
 
 
 def _offer_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
-    from model_selector.interactive import ask, stdin_is_interactive
+    from model_selector.pr_screen import offer
 
-    if not stdin_is_interactive():
-        return
-    picks = [row for row in run.get("decisions") or [] if (row.get("pick") or {}).get("model")]
-    if not picks:
-        print("No step has a model that met every must-meet target, so there is no pull request to prepare.", flush=True)
-        return
-    print("Pick one of these as your next step:", flush=True)
-    print("  • Type 'p' to prepare a pull request with these model changes", flush=True)
-    print("  • Type 'n' to stop", flush=True)
-    answer = ask("Next choice: ", optional=True).strip().lower()
-    if answer not in {"p", "pr"}:
-        print("Stopped. The report is saved. No pull request was opened.", flush=True)
-        return
-    print("This will create a branch in the agent repo and change only the steps that met every target.", flush=True)
-    confirm = ask("Type 'y' to prepare the pull request: ", optional=True).strip().lower()
-    if confirm not in {"y", "yes"}:
-        print("Stopped. Nothing was pushed and no pull request was opened.", flush=True)
-        return
-    _prepare_pull_request(run, repo=repo, out_dir=out_dir, decisions_path=decisions_path)
+    offer(run, repo=repo, out_dir=out_dir, decisions_path=decisions_path)
+
+
+def _safe_changes(
+    run: dict[str, Any], *, repo: Path, decisions_path: Path, exclude: set[str] | None = None, quiet: bool = False
+):
+    """Plan and try each change, and say in plain lines what will and will not be in the pull request."""
+    from model_selector.safe_pr import prepare, summary_lines
+
+    picks = [task.get("pick") or {} for task in run.get("decisions") or []]
+    if not quiet and any(pick.get("model") and pick.get("provider") != "mock" for pick in picks):
+        print("Checking each change with one small test request (under a cent a step)...", flush=True)
+    with progress_work("Trying each change…"):
+        changes = prepare(run, Path(repo), decisions_path=decisions_path, exclude=exclude or ())
+    if not quiet:
+        print("\n".join(summary_lines(changes)), flush=True)
+    return changes
+
+
+def _unused_review_branch(repo: Path) -> str:
+    """A branch name the remote does not have, so an earlier pull request is left alone."""
+    from model_selector.safesubprocess import run_git
+
+    base = "model-selector/apply-decisions"
+    listed = run_git(["ls-remote", "--heads", "origin", base + "*"], cwd=repo, check=False)
+    taken = {line.split("refs/heads/", 1)[1].strip() for line in (listed.stdout or "").splitlines() if "refs/heads/" in line}
+    name, number = base, 2
+    while name in taken:
+        name, number = f"{base}-{number}", number + 1
+    return name
 
 
 def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) -> Path | None:
@@ -3654,7 +3883,7 @@ def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) ->
 
     repo = Path(repo).resolve()
     out_dir = Path(out_dir).resolve()
-    branch = assert_safe_ref("model-selector/apply-decisions")
+    branch = assert_safe_ref(_unused_review_branch(repo))
     identity = run_git(["config", "user.name"], cwd=repo, check=False)
     email = run_git(["config", "user.email"], cwd=repo, check=False)
     if not ((identity.stdout or "").strip() and (email.stdout or "").strip()):
@@ -3705,10 +3934,18 @@ def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) ->
     return worktree
 
 
+def _branch_of(branch_dir: Path) -> str:
+    from model_selector.safesubprocess import assert_safe_ref, run_git
+
+    shown = run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=branch_dir, check=False)
+    return assert_safe_ref((shown.stdout or "").strip() or "model-selector/apply-decisions")
+
+
 def _push_review_branch(branch_dir: Path, body_file: Path, title: str) -> str:
     from model_selector.safesubprocess import UnsafeCommand, run_gh, run_git
 
-    pushed = run_git(["push", "-u", "origin", "model-selector/apply-decisions"], cwd=branch_dir, check=False)
+    branch = _branch_of(branch_dir)
+    pushed = run_git(["push", "-u", "origin", branch], cwd=branch_dir, check=False)
     if pushed.returncode != 0:
         detail = (pushed.stderr or pushed.stdout or "git push failed").strip()
         return f"The branch was not pushed. {detail}"
@@ -3724,29 +3961,60 @@ def _push_review_branch(branch_dir: Path, body_file: Path, title: str) -> str:
     return (result.stdout or "").strip() or "The pull request was opened."
 
 
-def _prepare_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
+def _prepare_pull_request(
+    run: dict[str, Any],
+    *,
+    repo: Path,
+    out_dir: Path,
+    decisions_path: Path,
+    changes: Any = None,
+    exclude: set[str] | None = None,
+    approved: bool = False,
+) -> None:
+    """Commit the safe changes on a branch. `changes` is a safe_pr.SafeChanges; `exclude` holds step ids to leave out."""
     from model_selector.interactive import ask
+    from model_selector.safe_pr import pull_request_body
 
     repo = Path(repo)
-    if not (repo / ".git").exists():
-        print(f"{repo} is not a git repository. The patch was written, and no pull request was opened.", flush=True)
-        apply(decisions_path, out_dir=Path(out_dir) / "adapters", repo=repo, open_pr=False)
+    if changes is None:
+        changes = _safe_changes(run, repo=repo, decisions_path=decisions_path, exclude=exclude)
+    elif exclude:
+        changes = changes.without(exclude)
+    if not changes.offered or not changes.patch:
+        print("No change is safe to offer, so no branch or pull request was made.", flush=True)
         return
-    from model_selector.gates import current
-
-    current().flags.add("write")
-    written = apply(decisions_path, out_dir=Path(out_dir) / "adapters", repo=repo, open_pr=False)
-    title = "Use the models that met the targets"
-    body = _pull_request_body(run, Path(out_dir) / "report.md")
     pr_dir = Path(out_dir) / "pr"
     pr_dir.mkdir(parents=True, exist_ok=True)
+    patch_path = pr_dir / "changes.patch"
+    patch_path.write_bytes(changes.patch.encode("utf-8"))
+    if not (repo / ".git").exists():
+        print(f"{repo} is not a git repository. The patch is in {patch_path}, and no pull request was opened.", flush=True)
+        return
+    from model_selector.gates import current, require
+
+    current().flags.add("write")
+    # On the pull request screen the code is shown only when asked for.
+    diff_preview = "" if approved else _print_write_diff(changes.patch, patch_path)
+    require(
+        "write",
+        {
+            "tasks": len(changes.offered),
+            "repo": str(repo),
+            "open_pr": True,
+            "diff_lines": changes.patch.count("\n"),
+            "diff_path": str(patch_path),
+            "diff_preview": diff_preview,
+        },
+    )
+    title = "Use the models that met the targets"
+    body = pull_request_body(changes, run)
     (pr_dir / "pr-title.txt").write_text(title + "\n", encoding="utf-8")
     (pr_dir / "pr-body.md").write_text(body, encoding="utf-8")
-    branch_dir = _commit_review_branch(repo, Path(out_dir) / "adapters", written)
+    branch_dir = _commit_review_branch(repo, Path(out_dir) / "adapters", {"code": str(patch_path)})
     if branch_dir is None:
         return
     test_cmd = _known_test_command(branch_dir)
-    if not test_cmd:
+    if not test_cmd and not approved:
         typed = ask("Test command for this repo, or press Enter to skip: ", optional=True).strip()
         test_cmd = typed
     if test_cmd:
@@ -3756,16 +4024,22 @@ def _prepare_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, dec
         if run_repo_tests(test_cmd, cwd=branch_dir) != 0:
             print("The tests failed. No pull request was opened.", flush=True)
             return
-    send = ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()
+    send = "y" if approved else ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()
+    branch = _branch_of(branch_dir)
     commands = (
-        "git push -u origin model-selector/apply-decisions\n"
+        f"git push -u origin {branch}\n"
         f"gh pr create --title {title!r} --body-file {pr_dir / 'pr-body.md'}"
     )
     if send not in {"y", "yes"}:
-        print("The branch model-selector/apply-decisions was created with the model changes committed. Nothing was pushed.", flush=True)
+        print(f"The branch {branch} was created with the model changes committed. Nothing was pushed.", flush=True)
         print(commands, flush=True)
         return
     opened = _push_review_branch(branch_dir, pr_dir / "pr-body.md", title)
+    if approved and opened.startswith("http"):
+        count = len(changes.offered)
+        noun = "change" if count == 1 else "changes"
+        print(f"\n{tick()} Pull request opened with {count} {noun}. Review it before merging:\n    {opened}", flush=True)
+        return
     print(opened, flush=True)
     if "not opened" in opened.lower() or "not GitHub" in opened or "not installed" in opened.lower():
         print(commands, flush=True)
@@ -3839,50 +4113,81 @@ def _start_another_round(
     if not round_tasks:
         print("No step needs another round.", flush=True)
         return
-    already = {
-        str(row.get("model") or row.get("candidate_id"))
-        for row in run.get("results") or []
-    }
+    already: dict[str, set[str]] = {}
+    for row in run.get("results") or []:
+        cid = str(row.get("candidate_id") or "")
+        already.setdefault(str(row.get("task_id") or ""), set()).add(str(row.get("model") or cid.split(":", 1)[-1]))
+    for row in (test_plan or {}).get("tasks") or []:
+        # A result only holds an id such as "small-openai"; the plan says which model that was.
+        for item in row.get("suggestions") or []:
+            name = (item.get("candidate") or {}).get("model") or item.get("model")
+            already.setdefault(str(row.get("task_id") or ""), set()).add(str(name or ""))
     if offline:
         plan = {"tasks": []}
         for task in round_tasks:
             plan["tasks"].append(
                 {
                     "task_id": task.id,
-                    "suggestions": [{"model": "mock-frontier", "provider": "mock", "candidate": {"model": "mock-frontier", "provider": "mock", "tier": "frontier"}}],
+                    "suggestions": [{"model": "mock-frontier", "provider": "mock", "candidate": {"id": f"{task.id}:mock-frontier", "model": "mock-frontier", "provider": "mock", "tier": "frontier"}}],
                 }
             )
     else:
         plan = _live_candidate_plan(round_tasks, cfg)
-    print("New models for the steps that missed the targets:", flush=True)
+    found_new = False
     for row in plan.get("tasks") or []:
         kept = []
         for suggestion in row.get("suggestions") or []:
             model = str((suggestion.get("candidate") or {}).get("model") or suggestion.get("model") or "")
-            if model and model not in already:
+            if model and model not in already.get(str(row.get("task_id")), set()):
+                if not found_new:
+                    print("New models for the steps that missed the targets:", flush=True)
+                found_new = True
                 kept.append(suggestion)
                 print(f"  {row.get('task_id')}: {model}", flush=True)
         row["suggestions"] = kept
+    if not found_new:
+        print("Every suggested model was already tested, so there is nothing new to try.", flush=True)
+        return
     _costs, total = _checked_plan_costs(cfg, round_tasks, plan, cases_by_task)
     print(f"Approx. max cost for this round: ${total:.2f}", flush=True)
-    print("Pick one of these as your next step:", flush=True)
-    print("  • Type 'y' to test these models", flush=True)
-    print("  • Type 'n' to stop", flush=True)
+    print_next_steps([("y", "test these models"), ("n", "stop")])
     answer = ask("Your choice: ", optional=True).strip().lower()
     if answer not in {"y", "yes"}:
         print("Stopped. The report is saved.", flush=True)
         return
     by_task, why = _candidates_and_why(plan)
     extra = run_eval(round_tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why)
+    _attach_agent_overrides(extra, round_tasks, cases_by_task)
+    _attach_tested_with(extra, round_tasks, cases_by_task)
+    before = {str(row.get("task_id")): (row.get("evidence") or {}).get("candidates") or [] for row in missed}
+    sites = {task.id: task.call_sites for task in round_tasks}
+    evidence = {id(item): (str(row["task_id"]), item) for row in extra.get("decisions") or [] if (item := row.get("evidence")) is not None}
+    evidence.update({id(row.evidence): (str(row.task_id), row.evidence) for row in extra.get("decision_objects") or []})
+    for task_id, item in evidence.values():
+        item["call_sites"] = sites.get(task_id) or []  # Without these it cannot go in a pull request.
+        # The report lists the models of the first round too.
+        item["candidates"] = [*before.get(task_id, []), *(item.get("candidates") or [])]
     print("The extra round finished. The updated results are in the report.", flush=True)
     if out_dir:
         from model_selector.report.render import write_report
 
         run["results"] = list(run.get("results") or []) + list(extra.get("results") or [])
+        run["budget"] = {**(run.get("budget") or {}), "spent_usd": (extra.get("budget") or {}).get("spent_usd")}
         run["decisions"] = [
             row for row in run.get("decisions") or [] if str(row.get("task_id")) not in missed_ids
         ] + list(extra.get("decisions") or [])
+        run["decision_objects"] = [
+            row for row in run.get("decision_objects") or [] if str(row.task_id) not in missed_ids
+        ] + list(extra.get("decision_objects") or [])
+        write_decisions(
+            Path(out_dir) / "model-decisions.yaml",
+            run["decision_objects"],
+            weights=cfg.get("weights"),
+            quality_bar=cfg.get("quality_bar"),
+        )
+        _save_answers(Path(out_dir), run)
         write_report(Path(out_dir), run, title="Audit report")
+        save_run(Path(out_dir), run)
         _print_terminal_report(run, {"markdown": str(Path(out_dir) / "report.md")})
 
 

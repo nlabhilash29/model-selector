@@ -284,7 +284,7 @@ def test_interactive_setup_prompt_order(tmp_path: Path):
     assert 0 <= budget_at < summary_at
     assert "Which model should read your code?" in output
     assert "accuracy" in output.lower()
-    assert "How should models be ranked?" in output
+    assert "How should we rank the models?" in output
 
 
 def _step_token(label: str) -> str:

@@ -27,8 +27,11 @@ from model_selector.models import (
     TaskDecision,
     TaskSpec,
 )
-from model_selector.pii import scrub
+from model_selector.pii import case_for_sending
 from model_selector.providers.base import Provider, get_provider, render_prompt
+from model_selector.interactive import progress_work, report_progress
+from model_selector.screens import print_section
+from model_selector.report.render import plain_model_name
 
 
 _MAX_DERIVED_CHOICES = 30
@@ -208,20 +211,22 @@ def run_eval(
                 continue
         else:
             task_candidates = _candidates_for_task(task, candidates)
-        from model_selector.interactive import progress_work
-
-        for model_index, cand in enumerate(task_candidates, start=1):
-            step_name = task.name or task.id
-            status = f"Testing step {step_index} of {step_total}: {step_name} (model {model_index} of {len(task_candidates)})"
+        step_name = task.name or task.id
+        print_section(f"Testing · step {step_index} of {step_total} · {int(100 * (step_index - 1) / max(1, step_total))}% done")
+        print(step_name, flush=True)
+        for cand in task_candidates:
+            label = plain_model_name(cand.model, cand.tier)[:24]
+            status = f"  {label:<24}"
             saved_as = f"{cand.id}@{_fingerprint(task, cases, cand, cfg, repeats)}"
             cached = checkpoint.get(f"{task.id}:{saved_as}")
             if cached:
+                print(f"  {label:<24} already tested", flush=True)
                 result = CandidateResult(**{k: cached[k] for k in CandidateResult.__dataclass_fields__ if k in cached})
                 task_results.append(result)
                 results.append(result)
                 continue
             try:
-                with progress_work(status):
+                with progress_work(status, done_text=f"{status} done"):
                     result = _run_candidate(
                         task,
                         cases,
@@ -504,6 +509,8 @@ def _run_candidate(
     from model_selector.report.render import plain_model_name
 
     unavailable: str | None = None
+    timeouts_in_a_row = 0
+    total_answers = len(cases) * max(1, repeats)
 
     for idx, case in enumerate(cases):
         if unavailable:
@@ -526,6 +533,8 @@ def _run_candidate(
         safe_input = _case_input_for_model(case)
         prompt = render_prompt(task, safe_input, cand.prompt_variant)
         for _rep in range(max(1, repeats)):
+            if unavailable:
+                break
             from model_selector.pricing import conservative_estimate
 
             tracker.reserve(0.0 if offline else conservative_estimate(cand, 400, 80))
@@ -565,6 +574,8 @@ def _run_candidate(
             cost += charged
             latencies.append(output.latency_ms)
             n_attempts += 1
+            report_progress(n_attempts, total_answers)
+            timeouts_in_a_row = timeouts_in_a_row + 1 if "took longer than" in str(output.error or "") else 0
             if not output.error and _answer_was_cut_off(output):
                 output.error = "answer was cut off"
             if not output.error and _is_empty_answer(output):
@@ -647,16 +658,18 @@ def _run_candidate(
                         "expected": case.expected,
                     }
                 )
+                if timeouts_in_a_row >= _MAX_TIMEOUTS_IN_A_ROW:
+                    unavailable = f"{plain_model_name(cand.model)} did not answer twice in a row, dropped"
+                    print(f"\n  {unavailable}.", flush=True)
+                    break
                 if _model_unavailable_on_gateway(output.error):
                     unavailable = f"{plain_model_name(cand.model)} isn't available on this gateway, skipped"
                     break
                 continue
             graded = case
             shown_expected = case.expected
-            if str(case.source or "") not in {"synthetic", "example", "design", "reasoning-model", "edited"}:
-                from model_selector.pii import redact_real_case
-
-                _safe, redacted_expected = redact_real_case(case.input, case.expected)
+            if str(case.source or "") not in {"synthetic", "reasoning-model"}:
+                _safe, redacted_expected = case_for_sending(case)
                 shown_expected = redacted_expected
                 graded = EvalCase(
                     id=case.id,
@@ -892,7 +905,7 @@ def _score_case(
 
         with call_purpose("judge"):
             guard_model_call(judge, purpose="judge")
-            judged_input = case.input if str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"} else scrub(case.input)
+            judged_input = case_for_sending(case)[0]
             judged = provider.complete(judge, task, judged_input, prompt)
         tracker.add(
             billed_cost(
@@ -1004,13 +1017,8 @@ def _accuracy_bar(task: TaskSpec, cfg: dict[str, Any]) -> float:
 
 
 def _case_input_for_model(case: EvalCase) -> Any:
-    """Written cases are sent as written. Real log cases are redacted."""
-    if str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"}:
-        return case.input
-    from model_selector.pii import redact_real_case
-
-    safe_input, _expected = redact_real_case(case.input, case.expected)
-    return safe_input
+    """Written cases are sent as written. Your own cases, edited ones included, are redacted."""
+    return case_for_sending(case)[0]
 
 
 def _synthetic_only(cases: list[EvalCase]) -> bool:
@@ -1318,6 +1326,7 @@ def _output_mode_for(cand: Candidate, task: TaskSpec) -> str:
 
 
 _MAX_FAILED_EMPTY_RETRIES = 2
+_MAX_TIMEOUTS_IN_A_ROW = 2
 
 
 def _with_more_room(cand: Candidate) -> Candidate:

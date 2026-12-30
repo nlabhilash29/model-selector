@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import pytest
+
+from model_selector import firstrun
+from model_selector.interactive import meter_text, progress_work
+from model_selector.screens import next_step_lines, section_lines
+
+
+def test_default_speed_target_is_200_ms():
+    assert firstrun.SUGGESTED_LATENCY_MS == 200
+
+
+def test_every_option_says_type_and_has_no_filler_line():
+    lines = next_step_lines([("y", "continue"), ("n", "stop")])
+    assert "Pick one of these" not in "\n".join(lines)
+    assert any("Type 'y' to continue" in line for line in lines)
+
+
+def test_each_section_starts_with_a_gap_and_a_line():
+    lines = section_lines("Models")
+    assert lines[0] == lines[1] == "" and set(lines[2]) <= {"─", "-"} and lines[3] == "Models"
+
+
+def test_a_typed_ranking_order_is_read_or_refused():
+    assert firstrun._parse_order("speed, cost, accuracy") == ["speed", "cost", "accuracy"]
+    assert firstrun._parse_order("cost") == ["cost", "accuracy", "speed"]
+    assert firstrun._parse_order("fast") is None and firstrun._parse_order("speed speed") is None
+
+
+def test_ranking_asks_again_instead_of_guessing(monkeypatch):
+    answers = iter(["quick", "2"])
+    monkeypatch.setattr("model_selector.interactive.ask", lambda *a, **k: next(answers))
+    cfg: dict = {}
+    firstrun._ask_ranking(cfg)
+    assert cfg["ranking"]["priority"] == "speed"
+
+
+def test_all_connected_services_are_listed_and_more_can_be_added(monkeypatch, capsys, tmp_path):
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LITELLM_BASE_URL", "GROQ_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+    answers = iter(["1", "y"])
+    monkeypatch.setattr("model_selector.interactive.ask", lambda *a, **k: next(answers))
+    monkeypatch.setattr("model_selector.interactive.ask_secret", lambda *a, **k: "new-key")
+    firstrun._connections_screen([tmp_path])
+    shown = capsys.readouterr().out
+    assert "All connected services are used together" in shown
+    assert "Anthropic added" in shown
+    import os
+
+    assert os.environ["ANTHROPIC_API_KEY"] == "new-key"
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+
+def test_the_running_line_shows_how_far_it_is():
+    text = meter_text("  Model", 20, {"done": 10, "total": 15, "last": 100.0}, 101.0)
+    assert "10 of 15" in text and "left" in text
+    assert "waiting" in meter_text("  Model", 90, {"done": 1, "total": 15, "last": 0.0}, 90.0)
+
+
+def test_a_wait_inside_a_wait_does_not_start_a_second_line(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+    with progress_work("outer"):
+        with progress_work("inner"):
+            pass
+    assert "outer" in capsys.readouterr().out
+
+
+def test_the_current_model_is_tested_and_never_trimmed(monkeypatch):
+    from model_selector import modes
+    from model_selector.models import TaskSpec
+
+    monkeypatch.setattr(modes, "_reachable_providers", lambda: {"openrouter"})
+    monkeypatch.setattr(modes, "_model_on_openrouter", lambda model: True)
+    task = TaskSpec(id="s", name="S", task_type="pick_one", call_sites=[{"model": "openai/gpt-4o"}])
+    kept = modes._with_current_model(task, [{"model": "vendor/small", "candidate": {"model": "vendor/small"}}])
+    assert kept[0]["role"] == "current" and kept[0]["candidate"]["model"] == "openai/gpt-4o"
+    monkeypatch.setattr(modes, "_checked_plan_costs", lambda cfg, t, plan, c: ({}, float(len(plan["tasks"][0]["suggestions"]))))
+    plan = {"tasks": [{"task_id": "s", "suggestions": kept + [{"model": "b"}, {"model": "c"}]}]}
+    trimmed = modes._cheaper_plan({}, [task], plan, {}, 1)
+    assert any(item.get("role") == "current" for item in trimmed[0]["s"])
+
+
+def test_a_current_model_that_is_no_longer_offered_is_named(monkeypatch):
+    from model_selector import modes
+    from model_selector.models import TaskSpec
+
+    task = TaskSpec(id="s", name="Classify", task_type="pick_one", choices=["a", "b"])
+    plan = {"tasks": [{"task_id": "s", "suggestions": [], "current_unavailable": "anthropic/claude-sonnet-4"}]}
+    screen, _total = modes._run_plan_screen({"budget_usd": 1.0, "offline": True}, [task], plan, {"s": []})
+    assert "not offered on your connections" in " ".join(screen.split())
+
+
+def test_a_step_whose_only_model_was_stopped_early_is_not_called_thin():
+    from model_selector.report.render import few_cases_warning
+
+    step = {"evidence": {"candidates": [{"n_cases": 2, "pruned": True}]}}
+    assert few_cases_warning([step]) is None
+
+
+def test_the_report_says_when_the_current_model_could_not_be_tested():
+    from model_selector.report.page import render_page
+
+    task = {"task_id": "s", "group_name": "Classify", "pick": {}, "evidence": {"call_sites": [{"model": "anthropic/claude-sonnet-4", "file": "a.py"}]}}
+    page = render_page({"decisions": [task], "test_plan": {"tasks": [{"task_id": "s", "current_unavailable": "anthropic/claude-sonnet-4"}]}}, title="t")
+    assert "not offered on your connections" in page and "None" not in page
+
+
+def test_a_windows_console_gets_plain_characters_that_it_can_print(monkeypatch):
+    import io
+
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    text = "\n".join(section_lines("Models") + next_step_lines([("y", "continue")]))
+    text.encode("cp1252")
+    from model_selector.screens import tick
+
+    tick().encode("cp1252")
+
+
+def test_answer_yes_or_no_is_read_as_the_two_labels():
+    from model_selector.case_format import step_format
+    from model_selector.models import TaskSpec
+
+    task = TaskSpec(id="r", name="Refund", task_type="yes_no", question="Is a refund allowed? Answer Yes or No.")
+    assert step_format(task)["labels"] == ["Yes", "No"]
+
+
+def test_an_earlier_pull_request_branch_is_left_alone(tmp_path):
+    import subprocess
+
+    from model_selector import modes
+
+    def git(*args, cwd):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    git("init", "-q", "--bare", "origin.git", cwd=tmp_path)
+    repo = tmp_path / "repo"
+    git("clone", "-q", "origin.git", str(repo), cwd=tmp_path)
+    git("config", "user.name", "t", cwd=repo)
+    git("config", "user.email", "t@example.com", cwd=repo)
+    git("commit", "-q", "--allow-empty", "-m", "start", cwd=repo)
+    assert modes._unused_review_branch(repo) == "model-selector/apply-decisions"
+    git("push", "-q", "origin", "HEAD:model-selector/apply-decisions", cwd=repo)
+    assert modes._unused_review_branch(repo) == "model-selector/apply-decisions-2"
+
+
+def test_rules_defined_elsewhere_are_part_of_the_prompt(tmp_path):
+    from model_selector.scanners.scan import scan_repo
+
+    (tmp_path / "rules.py").write_text('LIMIT = "Refunds within 30 days only."\n', encoding="utf-8")
+    (tmp_path / "app.py").write_text(
+        "from openai import OpenAI\nfrom rules import LIMIT\n\nclient = OpenAI()\nTONE = 'Be kind.'\n\n\n"
+        "def refund(case):\n    return client.chat.completions.create(model='gpt-4o', messages=["
+        "{'role': 'system', 'content': TONE}, {'role': 'user', 'content': f'Rules: {LIMIT}\\nCase: {case}'}])\n\n\n"
+        "def other(TONE):\n    return client.chat.completions.create(model='gpt-4o', messages=[{'role': 'user', 'content': f'Tone: {TONE}'}])\n",
+        encoding="utf-8",
+    )
+    prompts = [site.prompt for site in scan_repo(tmp_path)]
+    assert prompts == ["Be kind.\nRules: Refunds within 30 days only.\nCase: {...}", "Tone: {...}"]
+
+
+def _answers(monkeypatch, *replies):
+    from model_selector import interactive
+
+    left = list(replies)
+    monkeypatch.setattr(interactive, "stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": left.pop(0))
+    return left
+
+
+def test_a_mistyped_target_is_asked_again(monkeypatch):
+    from model_selector import firstrun
+
+    left = _answers(monkeypatch, "c", "high", "nan", "85%", "fast", "300 ms")
+    cfg = {"targets": {"default": {"accuracy": 0.8, "latency_ms": 200}, "steps": {}}}
+    firstrun._ask_targets(cfg)
+    assert cfg["targets"]["default"] == {"accuracy": 0.85, "latency_ms": 300.0} and not left
+
+
+@pytest.mark.parametrize("typed", ["nan", "inf", "0", "-1", "abc", ""])
+def test_a_budget_that_cannot_cap_spending_is_refused(typed):
+    from model_selector.firstrun import _parse_budget
+
+    with pytest.raises(RuntimeError):
+        _parse_budget(typed)
+    assert _parse_budget("$1.50") == 1.5
+
+
+def test_the_file_list_is_shown_each_time_until_declined(monkeypatch, capsys, tmp_path):
+    from model_selector import gates
+
+    left = _answers(monkeypatch, "f", "f", "n")
+    gates.configure(audit_path=tmp_path / "a.jsonl")
+    with pytest.raises(gates.ApprovalRequired):
+        gates.require("flow-send", {"model": "m", "host": "h", "files": [{"file": "app/step.py"}]})
+    assert capsys.readouterr().out.count("  app/step.py") == 2 and not left
+
+
+def test_a_wrong_test_case_path_is_asked_again_and_one_step_takes_every_case(monkeypatch, tmp_path, capsys):
+    from model_selector.models import TaskSpec
+    from model_selector.modes import _ask_for_golden_cases
+
+    good = tmp_path / "suite.yaml"
+    good.write_text("prompts: [p]\ntests:\n  - vars: {t: Billed twice}\n    assert: [{type: equals, value: billing}]\n", encoding="utf-8")
+    left = _answers(monkeypatch, "f", str(tmp_path / "missing.jsonl"), "f", str(good))
+    task = TaskSpec(id="group_1", name="Classify", task_type="pick_one")
+    cases = _ask_for_golden_cases([task], {"group_1": []}, {}, tmp_path, None)
+    assert [case.expected for case in cases["group_1"]] == ["billing"] and not left
+    assert "I could not find that test-case file" in capsys.readouterr().out
+
+
+def test_a_mistyped_key_does_not_end_the_run_plan(monkeypatch, capsys):
+    from model_selector import modes
+
+    left = _answers(monkeypatch, "w", "n")
+    monkeypatch.setattr(modes, "_run_plan_screen", lambda *args: ("plan", 0.01))
+    monkeypatch.setattr(modes, "_confirm_steps_have_models", lambda *args: None)
+    with pytest.raises(RuntimeError, match="Stopped"):
+        modes._approve_run_plan({"budget_usd": 1.0}, offline=False, tasks=[], test_plan={}, cases_by_task={})
+    assert "not one of the choices" in capsys.readouterr().err and not left
+
+
+def test_another_round_skips_tested_models_and_saves_its_result(monkeypatch, tmp_path, capsys):
+    from model_selector import modes
+    from model_selector.decisions import read_decisions
+    from model_selector.models import EvalCase, TaskSpec
+
+    site = {"file": "app.py", "line": 3, "model": "old"}
+    task = TaskSpec(id="group_1", name="Classify", task_type="pick_one", choices=["billing", "bug"], grader="pick_one", call_sites=[site])
+    cases = {"group_1": [EvalCase(id=f"c{i}", task_id="group_1", input=f"billing question {i}", expected="billing", source="imported") for i in range(4)]}
+    cfg = {"budget_usd": 5.0, "quality_bar": 0.0, "latency_budget_ms": 1e6, "ranking": {"priority": "accuracy", "limits": {"accuracy": "soft", "cost": "soft", "latency": "soft"}}, "judge_model": "mock-judge", "provider": "mock"}
+    missed = [{"task_id": "group_1", "group_name": "Classify", "pick": {}, "evidence": {"candidates": [{"candidate_id": "first"}]}}]
+    call = {"tasks": [task], "cases_by_task": cases, "test_plan": {}, "out_dir": tmp_path, "offline": True}
+
+    tested = {"decisions": missed, "results": [{"task_id": "group_1", "candidate_id": "group_1:mock-frontier"}]}
+    _answers(monkeypatch)
+    modes._start_another_round(tested, cfg, missed, **call)
+    assert "already tested" in capsys.readouterr().out
+
+    run = {"decisions": missed, "results": []}
+    _answers(monkeypatch, "y")
+    modes._start_another_round(run, cfg, missed, **call)
+    assert run["decisions"][0]["group_name"] == "Classify"
+    evidence = run["decisions"][0]["evidence"]
+    assert evidence["call_sites"] == [site]
+    assert [row["candidate_id"] for row in evidence["candidates"]] == ["first", "group_1:mock-frontier"]
+    assert (tmp_path / "run.json").exists() and "mock-frontier" in (tmp_path / "model-decisions.yaml").read_text(encoding="utf-8")
+    assert read_decisions(tmp_path / "model-decisions.yaml")
+
+
+def test_the_budget_question_refuses_a_number_that_is_not_one(monkeypatch):
+    from model_selector.targets import ensure_run_settings
+
+    left = _answers(monkeypatch, "nan", "-1", "0.50")
+    assert ensure_run_settings({}, interactive=True)["budget_usd"] == 0.5 and not left

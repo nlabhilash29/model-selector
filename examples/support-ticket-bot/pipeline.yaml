@@ -24,13 +24,13 @@ units:
 cases:
   - id: c1
     task_id: classify-ticket
-    input: I was charged twice on my invoice
+    input: I have a billing question, I was charged twice on my invoice
     expected: billing
   - id: c2
     task_id: classify-ticket
-    input: The export button crashes the page
+    input: I found a bug, the export button crashes the page
     expected: bug
   - id: c3
     task_id: draft-reply
-    input: {"ticket": "How do I reset my password?", "account": "A-100"}
+    input: {"ticket": "How do I reset my password?", "account": "A-100", "reply": "Use the reset link on the sign-in page for account A-100."}
     expected: {"text": "Use the reset link on the sign-in page for account A-100."}

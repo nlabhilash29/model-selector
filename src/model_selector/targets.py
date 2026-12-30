@@ -158,7 +158,7 @@ def ensure_run_settings(
             except ValueError:
                 print("Type a number in US dollars, like 1 or 0.50.", flush=True)
                 continue
-            if cfg["budget_usd"] <= 0:
+            if not 0 < cfg["budget_usd"] < float("inf"):  # "nan" would switch the spending cap off.
                 print("The budget must be greater than 0.", flush=True)
                 continue
             break
@@ -166,7 +166,7 @@ def ensure_run_settings(
     if interactive and not cfg.get("_setup_confirmed"):
         # The summary screen fills the remaining visible defaults after the user accepts them.
         return cfg
-    if float(cfg["budget_usd"]) <= 0:
+    if not float(cfg["budget_usd"]) > 0:
         raise RuntimeError("budget_usd must be greater than 0")
     if interactive and not cfg.get("_per_run_prompted") and per_run_cost_limit is None:
         current = cfg.get("per_run_cost_limit_usd")
@@ -229,10 +229,10 @@ def ensure_run_settings(
             acc_default = current.get("accuracy", default.get("accuracy"))
             lat_default = current.get("latency_ms", default.get("latency_ms"))
             label = canonical_step_id(task.id) or task.id
-            from model_selector.interactive import ask
+            from model_selector.firstrun import _ask_target
 
-            acc_raw = ask(f"Accuracy target for {label} [{acc_default}]: ", optional=True).strip()
-            lat_raw = ask(f"Speed limit for {label} in ms [{lat_default}]: ", optional=True).strip()
+            acc_raw = _ask_target(f"Accuracy target for {label} [{acc_default}]: ", share=True)
+            lat_raw = _ask_target(f"Speed limit for {label} in ms [{lat_default}]: ", share=False)
             for key in list(steps):
                 if steps_match(str(key), task.id) or steps_match(str(key), task.name):
                     steps.pop(key, None)

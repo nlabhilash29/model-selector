@@ -70,6 +70,10 @@ def test_hanging_gateway_replay_completes(tmp_path, monkeypatch):
 
     monkeypatch.setattr("model_selector.providers.http_util.post_json", routed)
     monkeypatch.setattr("model_selector.providers.openrouter.post_json", routed)
+    # This test times the hanging gateway. The live price and model lists are not part of it, and a slow
+    # download of them on a build machine must not count against the limit.
+    monkeypatch.setattr("model_selector.catalog.load.public_openrouter_models", lambda: {})
+    monkeypatch.setattr("model_selector.gateway_lists._rows", lambda provider: None)
     configure(flags={"send", "spend", "plan"}, audit_path=tmp_path / "approvals.jsonl")
     from model_selector.callguard import record_approval
 

@@ -490,7 +490,8 @@ def _suggest_all_prompt(
         "You do not pick the winner. Test results make the final call.\n"
         "Reply with JSON only: "
         '{"steps":[{"id":"...","candidates":[{"model":"...","provider":"...","why":"..."}],"cases":[{"input":"...","expected":"..."}]}]}\n'
-        "For each step, write 5 distinct test cases, each a different situation, with a plausible input and the expected output. Do not repeat a case. Do not use placeholder answers.\n"
+        "For each step, write 5 distinct test cases, each a different situation, with a plausible input and the expected output. Do not repeat a case. Do not use placeholder answers. Give people made-up full names, never a placeholder such as [NAME].\n"
+        "The step's prompt is sent to the model exactly as written, followed by your input. Rules or policy already in the prompt are fixed: do not repeat them, change them or add other rules in the input. Write the input as only what fills the {...} gaps, and make each expected answer follow those rules exactly.\\n"
         "The expected output must match the step: use the same labels, the same JSON keys, or free text when the step writes free text. Do not turn a free-text step into multiple choice.\n"
         "Give real reasons tied to each step. Do not use a fixed one-line slogan.\n"
         f"Steps: {json.dumps(steps, sort_keys=True)}\n"

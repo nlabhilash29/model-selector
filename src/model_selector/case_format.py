@@ -23,7 +23,7 @@ def step_format(task: Any) -> dict[str, Any]:
     match = _LABELS.search(blob)
     if match:
         labels = [part.strip(" .") for part in re.split(r",| or ", match.group(1)) if part.strip(" .")]
-    elif re.search(r"yes\s*/\s*no", blob, re.I):
+    elif re.search(r"yes\s*/\s*no|\b(?:answer|reply|respond)\b[^.?!\n]{0,20}\byes or no\b", blob, re.I):
         labels = ["Yes", "No"]
     guessed = (getattr(task, "custom", None) or {}).get("choices_from_cases")
     if not labels and not guessed and getattr(task, "task_type", "") in {"pick_one", "classification", "yes_no"}:

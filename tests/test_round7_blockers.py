@@ -84,7 +84,7 @@ def test_plan_screen_shows_margined_total():
         {"budget_usd": 2.0, "repeats": 1}, [task], plan, {"group_1": cases}
     )
     assert total == raw_style
-    assert "safety margin" in screen
+    assert "Approx. max cost" in screen
     if total > 2.0:
         assert "Type 'y' to run the test" not in screen
 

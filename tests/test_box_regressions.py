@@ -113,7 +113,7 @@ def test_example_and_all_case_views(capsys):
     ]
     _show_cases([task], {"classify": cases}, examples_only=True)
     shown = capsys.readouterr().out
-    assert "case 0" in shown and "case 3" in shown and "case 1" not in shown
+    assert "Input    : case 0" in shown and "Input    : case 3" in shown and "Input    : case 1" not in shown
     _show_cases([task], {"classify": cases}, examples_only=False)
     shown = capsys.readouterr().out
     assert "case 1" in shown and "case 2" in shown
@@ -275,7 +275,7 @@ def test_run_plan_lists_each_model_under_its_step():
         {"group_5": [EvalCase(id="a", task_id="group_5", input="x", expected="Yes")]},
     )
     assert "Question 8 of 8: Run the test?" in screen
-    assert "For every step, I've picked the models I'll test:" in screen
+    assert "Each one now has models to test and test cases." in screen
     assert "Check the request against policy" in screen
     from model_selector.report.render import plain_model_name
 
@@ -293,7 +293,7 @@ def test_run_plan_lists_each_model_under_its_step():
         for line in screen.splitlines()
         if plain_model_name("openai/gpt-4o-mini") in line or plain_model_name("anthropic/claude-sonnet-5.6") in line
     ]
-    assert len(model_lines) == 2
+    assert len(model_lines) == 1 and "Models selected" in model_lines[0]
 
 
 def test_total_under_a_cent_says_less_than_one_cent():

@@ -168,10 +168,9 @@ def agent_suffix(agents: list[str], *, width: int, prefix: str) -> list[str]:
 def review_lines(groups: list[dict[str, Any]], *, call_count: int, agent_count: int, width: int | None = None) -> list[str]:
     width = width or shutil.get_terminal_size((80, 24)).columns
     multi = agent_count > 1
-    lines = [
-        "Question 6 of 8: Did I find all your model calls?",
-        "",
-    ]
+    from model_selector.screens import section_lines
+
+    lines = section_lines("Question 6 of 8: Did I find all your model calls?") + [""]
     if multi:
         lines.append(f"I found {call_count} model calls across {agent_count} agents and grouped them into {len(groups)} kinds of work.")
     else:

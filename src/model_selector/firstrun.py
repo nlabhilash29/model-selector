@@ -14,7 +14,7 @@ LIMIT_HELP = (
 
 # Suggested values are shown on the summary and used only after the user accepts them.
 SUGGESTED_ACCURACY = 0.80
-SUGGESTED_LATENCY_MS = 2000
+SUGGESTED_LATENCY_MS = 200
 SUGGESTED_RANKING = {
     "priority": "accuracy",
     "limits": {"accuracy": "must_meet", "cost": "must_meet", "latency": "preferred"},
@@ -118,8 +118,8 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
     pool = reachable_models(cfg)
     if not pool and not (resolved["model"] and resolved["provider"]):
         raise RuntimeError(
-            "No gateway lists a suitable reasoning model. Set a gateway key, or set reasoning_model "
-            "and reasoning_provider in the config. No plan was written."
+            "No API key was found, so there is no model to read your code. Set OPENROUTER_API_KEY "
+            "(or another provider's key) and run again. No plan was written."
         )
     if not pool:
         return [
@@ -300,9 +300,9 @@ def confirm_setup(
     from model_selector.interactive import ask
 
     if cfg.get("budget_usd") is None:
-        print("Question 1 of 8: What is your test budget?", flush=True)
-        from model_selector.screens import print_next_steps
+        from model_selector.screens import chosen as show_chosen, print_next_steps, print_section
 
+        print_section("Question 1 of 8: What is your test budget?")
         print_next_steps([("number", "set your budget"), ("n", "stop")])
         while True:
             raw = ask("Type a number in US dollars, like 1 or 0.50: ").strip()
@@ -318,11 +318,12 @@ def confirm_setup(
                 print("Type a number in US dollars, like 1 or 0.50.", flush=True)
                 continue
             cfg["_budget_source"] = "answer given this run"
+            show_chosen(f"Budget: ${cfg['budget_usd']:.2f}")
             break
     if float(cfg["budget_usd"]) <= 0:
         raise RuntimeError("budget_usd must be greater than 0")
     if not offline:
-        _ask_missing_keys(repos)
+        _connections_screen(repos)
     cfg["_reasoning_options"] = reasoning_options(cfg, offline=offline)
     if not cfg.get("reasoning_model"):
         chosen = next(
@@ -364,7 +365,9 @@ def confirm_setup(
         else:
             label = "Costs more than your budget"
     if chosen:
-        print("Question 2 of 8: Which model should read your code?", flush=True)
+        from model_selector.screens import print_section
+
+        print_section("Question 2 of 8: Which model should read your code?")
         print(
             f"{label}: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter or type 'y' to keep it.",
             flush=True,
@@ -382,38 +385,12 @@ def confirm_setup(
             if typed:
                 cfg["reasoning_model"] = typed
                 cfg["reasoning_provider"] = chosen["provider"]
-    print("Question 3 of 8: Use the suggested accuracy and speed targets?", flush=True)
-    from model_selector.screens import print_next_steps
+    if chosen:
+        from model_selector.screens import chosen as show_chosen
 
-    print("Accuracy is required. Speed is preferred: a slower model can still be picked, and the report says so.", flush=True)
-    print_next_steps([("y", "keep accuracy 0.80 and 2000 ms"), ("c", "type new numbers"), ("n", "stop")])
-    answer = ask("Your choice: ", optional=True).strip().lower()
-    if answer in {"n", "no"}:
-        raise RuntimeError("Stopped. The targets were not accepted.")
-    if answer in {"c", "change"}:
-        accuracy = ask("Accuracy target: ", optional=True).strip()
-        latency = ask("Speed limit in ms: ", optional=True).strip()
-        cfg.setdefault("targets", {"default": {}, "steps": {}})
-        if accuracy:
-            cfg["targets"]["default"]["accuracy"] = float(accuracy)
-        if latency:
-            cfg["targets"]["default"]["latency_ms"] = float(latency)
-    print("Question 4 of 8: How should models be ranked?", flush=True)
-    print_next_steps(
-        [
-            ("y", "rank by accuracy first"),
-            ("c", "choose speed or cost instead"),
-            ("n", "stop"),
-        ]
-    )
-    rank_answer = ask("Your choice: ", optional=True).strip().lower()
-    if rank_answer in {"n", "no"}:
-        raise RuntimeError("Stopped. The ranking was not accepted.")
-    if rank_answer in {"c", "change"}:
-        chosen_rank = ask("Rank by accuracy, speed, or cost: ", optional=True).strip().lower() or "accuracy"
-        if chosen_rank not in {"accuracy", "speed", "cost"}:
-            chosen_rank = "accuracy"
-        cfg["ranking"] = {"priority": chosen_rank, "limits": dict(SUGGESTED_RANKING["limits"])}
+        show_chosen(f"Reading model: {cfg.get('reasoning_model')}")
+    _ask_targets(cfg)
+    _ask_ranking(cfg)
     cfg["_setup_confirmed"] = True
     cfg["_per_run_prompted"] = True
     cfg["_same_targets_asked"] = True
@@ -601,9 +578,31 @@ def _strength(row: dict[str, Any]) -> tuple:
 def _parse_budget(raw: str) -> float:
     text = raw.strip().replace("$", "").replace(",", "")
     try:
-        return float(text)
+        value = float(text)
     except ValueError as exc:
         raise RuntimeError("Enter a budget in US dollars, e.g. 1 or $1.") from exc
+    if not 0 < value < float("inf"):  # Also refuses "nan", which no spending check would stop.
+        raise RuntimeError("Enter a budget above 0 in US dollars, e.g. 1 or $1.")
+    return value
+
+
+def _ask_target(prompt: str, *, share: bool) -> float | None:
+    """A typed target, asked again until it can be used. Enter keeps the suggested number."""
+    from model_selector.interactive import ask
+
+    while True:
+        raw = ask(prompt, optional=True).strip().lower()
+        if not raw:
+            return None
+        try:
+            value = float(raw.removesuffix("%" if share else "ms").strip())
+        except ValueError:
+            value = 0.0
+        if share and 1 < value <= 100:
+            value /= 100  # 80 and 80% both mean 0.8.
+        if 0 < value <= (1 if share else 1e9):
+            return value
+        print("Type a number, like 0.8 or 80%." if share else "Type a number of milliseconds, like 200.", flush=True)
 
 
 def _ask_missing_keys(repos: list[Path]) -> None:
@@ -637,6 +636,166 @@ def _ask_missing_keys(repos: list[Path]) -> None:
                 raise RuntimeError("Stopped. No plan was written.")
             if key:
                 os.environ[env_name] = key
+
+
+def _ask_targets(cfg: dict[str, Any]) -> None:
+    from model_selector.interactive import ask
+    from model_selector.screens import chosen as show_chosen, print_next_steps, print_section
+
+    print_section("Question 3 of 8: Use the suggested accuracy and speed targets?")
+    print(f"At least {int(SUGGESTED_ACCURACY * 100)}% of answers must be correct (required).", flush=True)
+    print(f"Answers within {SUGGESTED_LATENCY_MS} ms (preferred: a slower model can still be picked, and is flagged).", flush=True)
+    print_next_steps(
+        [
+            ("y", f"keep accuracy {SUGGESTED_ACCURACY:.2f} and {SUGGESTED_LATENCY_MS} ms"),
+            ("c", "type new numbers"),
+            ("n", "stop"),
+        ]
+    )
+    answer = ask("Your choice: ", optional=True).strip().lower()
+    if answer in {"n", "no"}:
+        raise RuntimeError("Stopped. The targets were not accepted.")
+    if answer in {"c", "change"}:
+        accuracy = _ask_target("Accuracy target (for example 0.8): ", share=True)
+        latency = _ask_target("Speed target in ms (for example 200): ", share=False)
+        cfg.setdefault("targets", {"default": {}, "steps": {}})
+        if accuracy:
+            cfg["targets"]["default"]["accuracy"] = accuracy
+        if latency:
+            cfg["targets"]["default"]["latency_ms"] = latency
+    default = (cfg.get("targets") or {}).get("default") or {}
+    show_chosen(f"Targets: {float(default.get('accuracy') or 0) * 100:.0f}% accuracy, {float(default.get('latency_ms') or 0):.0f} ms")
+
+
+_RANKINGS = {
+    "1": ["accuracy", "cost", "speed"],
+    "2": ["speed", "accuracy", "cost"],
+    "3": ["cost", "accuracy", "speed"],
+}
+
+
+def _parse_order(text: str) -> list[str] | None:
+    """"speed, cost, accuracy" -> that order. One word takes the usual order behind it."""
+    words = [word for word in re.split(r"[\s,>]+", text.strip().lower()) if word]
+    if not words or len(words) != len(set(words)) or any(word not in {"accuracy", "speed", "cost"} for word in words):
+        return None
+    if len(words) == 1:
+        return next(order for order in _RANKINGS.values() if order[0] == words[0])
+    return words + [word for word in ("accuracy", "cost", "speed") if word not in words]
+
+
+def _ask_ranking(cfg: dict[str, Any]) -> None:
+    from model_selector.interactive import ask
+    from model_selector.screens import chosen as show_chosen, print_next_steps, print_section
+
+    accuracy = float(((cfg.get("targets") or {}).get("default") or {}).get("accuracy") or SUGGESTED_ACCURACY)
+    print_section("Question 4 of 8: How should we rank the models?")
+    print(f"You asked for at least {accuracy * 100:.0f}% accuracy, so only models that reach it are ranked.", flush=True)
+    print("Which matters most to you? The same ranking is used for every step.", flush=True)
+    print_next_steps(
+        [
+            ("1", "rank accuracy first, then cost, then speed (default)"),
+            ("2", "rank speed first, then accuracy, then cost"),
+            ("3", "rank cost first, then accuracy, then speed"),
+            ("4", "type your own order, such as speed, cost, accuracy"),
+            ("n", "stop"),
+        ]
+    )
+    order = None
+    while order is None:
+        answer = ask("Your choice: ", optional=True).strip().lower()
+        if answer in {"n", "no"}:
+            raise RuntimeError("Stopped. The ranking was not accepted.")
+        if answer in {"", "y", "yes"}:
+            order = _RANKINGS["1"]
+        elif answer in _RANKINGS:
+            order = _RANKINGS[answer]
+        elif answer in {"4", "c", "change"}:
+            order = _parse_order(ask("Your order: ", optional=True))
+            if order is None:
+                print("Use the words accuracy, speed and cost, each once.", flush=True)
+        else:
+            order = _parse_order(answer)
+            if order is None:
+                print("Type 1, 2, 3, 4 or n.", flush=True)
+    usual = order in _RANKINGS.values()
+    cfg["ranking"] = {"priority": order[0] if usual else "custom", "limits": dict(SUGGESTED_RANKING["limits"])}
+    if not usual:
+        cfg["ranking"]["order"] = list(order)
+    show_chosen("Ranking: " + ", ".join(f"{index}. {name}" for index, name in enumerate(order, start=1)))
+
+
+_CONNECTIONS = (
+    ("4", "OpenRouter", "openrouter", "OPENROUTER_API_KEY", "an OpenRouter key"),
+    ("1", "Anthropic", "anthropic", "ANTHROPIC_API_KEY", "an Anthropic key"),
+    ("2", "OpenAI", "openai", "OPENAI_API_KEY", "an OpenAI key"),
+    ("3", "LiteLLM proxy", "litellm", "LITELLM_BASE_URL", "a LiteLLM proxy"),
+)
+
+
+def _show_connections(repos: list[Path]) -> list[tuple]:
+    from model_selector.screens import console_supports_unicode, print_next_steps
+
+    yes, no = ("✓", "✗") if console_supports_unicode() else ("*", "x")
+    rows = list(_CONNECTIONS)
+    if "groq" in _repo_text(repos).lower() or os.environ.get("GROQ_API_KEY"):
+        rows.append(("5", "Groq", "groq", "GROQ_API_KEY", "a Groq key"))
+    listed = {provider for _key, _label, provider, _env, _what in rows}
+    for _key, label, provider, env, _what in rows:
+        print(f"  {yes if os.environ.get(env) else no} {label:<16} {'connected' if os.environ.get(env) else 'not connected'}", flush=True)
+    for row in found_gateways():
+        if row["provider"] not in listed:
+            print(f"  {yes} {row['label']:<16} connected", flush=True)
+    missing = sorted((row for row in rows if not os.environ.get(row[3])), key=lambda row: row[0])
+    actions = [("y", "continue with what is connected")] if found_gateways() else []
+    actions += [(key, f"add {what}") for key, _label, _provider, _env, what in missing]
+    print_next_steps(actions + [("n", "stop")])
+    return missing
+
+
+def _connections_screen(repos: list[Path]) -> None:
+    """Show what is connected and offer to add more. Every connection with a key is used."""
+    from model_selector.interactive import ask, ask_secret
+    from model_selector.screens import chosen as show_chosen, print_section
+
+    print_section("Models")
+    print("All connected services are used together to find models to test.", flush=True)
+    print("Keys are used for this run only and are not saved.", flush=True)
+    missing = _show_connections(repos)
+    tries = 0
+    while True:
+        answer = ask("Your choice: ", optional=True).strip().lower()
+        if answer in {"n", "no"}:
+            raise RuntimeError("Stopped. No plan was written.")
+        if answer in {"", "y", "yes"}:
+            if found_gateways():
+                return
+            tries += 1
+            if tries >= 3:
+                raise RuntimeError("No API key was found. A key is required before any code is sent.")
+            print("Connect at least one service first.", flush=True)
+            continue
+        row = next((item for item in missing if item[0] == answer), None)
+        if row is None:
+            print("That is not one of the choices.", flush=True)
+            continue
+        _key, label, provider, env, _what = row
+        if provider == "litellm":
+            address = ask("LiteLLM proxy address (for example http://localhost:4000): ", optional=True).strip()
+            if not address:
+                continue
+            os.environ[env] = address
+            secret = ask_secret("Proxy key, or press Enter if it has none: ").strip()
+            if secret:
+                os.environ["LITELLM_API_KEY"] = secret
+        else:
+            secret = ask_secret(f"Paste your {label} key (hidden as you type): ").strip()
+            if not secret:
+                continue
+            os.environ[env] = secret
+        show_chosen(f"{label} added")
+        print("", flush=True)
+        missing = _show_connections(repos)
 
 
 def _planning_cost_text(row: dict[str, Any]) -> str:
