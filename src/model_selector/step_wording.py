@@ -29,7 +29,7 @@ def word_step(purpose: str, request: str, *, number: int | None = None) -> str:
     subject = request_subject(request)
     sentence = str(purpose or "Carry out this step").strip()
     sentence = sentence.replace("{request}", str(request).strip()).replace("{subject}", subject)
-    if "{subject}" not in str(purpose) and "{request}" not in str(purpose):
+    if str(request).strip() and "{subject}" not in str(purpose) and "{request}" not in str(purpose):
         if subject.lower() not in sentence.lower() and str(request).strip().lower() not in sentence.lower():
             sentence = f"{sentence.rstrip('.')} for the request \"{str(request).strip()}\""
     sentence = sentence[0].upper() + sentence[1:] if sentence else sentence

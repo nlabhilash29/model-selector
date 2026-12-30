@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- A run that reaches the budget lists the steps and models it did not test, in the terminal and the report.
+- Before a planning call that does not fit, an interactive run offers a bigger budget.
+- The suggested reading model is one the budget can pay for.
+- Running again offers your previous answers.
+- Speed is a preference by default, not a requirement.
+- Free-text steps are estimated at their reply limit, so estimates are no longer far too low.
+- The estimate screen can drop to the two cheapest models per step.
+- Model answers are shown on one line in reports, so they cannot break the layout.
+- Steps with no test cases are marked "Not tested", not reported as a model failure.
+- The missing-budget error says how to answer the questions instead.
+- Results use the same model names as the plan.
+
 ## 0.1.0
 
 - First tagged release of the offline and live model-selection workflow.

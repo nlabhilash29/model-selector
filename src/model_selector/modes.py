@@ -1377,6 +1377,10 @@ def _approve_run_plan(
         summary["notice"] = "Offline test output. This is not a real plan."
         return
     from model_selector.interactive import ask, stdin_is_interactive
+    from model_selector.callguard import raised_cap
+
+    if raised_cap() is not None and raised_cap() > float(cfg.get("budget_usd") or 0.0):
+        cfg["budget_usd"] = raised_cap()
 
     if stdin_is_interactive():
         while True:
@@ -1430,6 +1434,14 @@ def _approve_run_plan(
                     print(screen, file=__import__("sys").stderr)
                     continue
                 break
+            if answer == "m" and over_cap:
+                cheaper = _cheaper_plan(cfg, tasks, test_plan or {}, cases_by_task or {})
+                if cheaper:
+                    for row in (test_plan or {}).get("tasks") or []:
+                        row["suggestions"] = cheaper[0][row.get("task_id")]
+                screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
+                print(screen, file=__import__("sys").stderr)
+                continue
             if answer in {"b", "budget"}:
                 raw = ask("New budget in US dollars: ", optional=True).strip()
                 try:
@@ -1518,6 +1530,32 @@ def _apply_live_model_filter(test_plan: dict[str, Any] | None, *, offline: bool)
         test_plan["filter_notes"] = unique
 
 
+def _cheaper_plan(
+    cfg: dict[str, Any], tasks: list[TaskSpec], test_plan: dict[str, Any], cases_by_task: dict[str, list]
+) -> tuple[dict[str, list], float] | None:
+    """Each step's two cheapest models, if that lowers the estimate."""
+    kept: dict[str, list] = {}
+    changed = False
+    for row in test_plan.get("tasks") or []:
+        suggestions = list(row.get("suggestions") or [])
+        if len(suggestions) <= 2:
+            kept[row.get("task_id")] = suggestions
+            continue
+        task = [item for item in tasks if item.id == row.get("task_id")]
+        priced = sorted(
+            suggestions,
+            key=lambda item: _checked_plan_costs(cfg, task, {"tasks": [{**row, "suggestions": [item]}]}, cases_by_task)[1],
+        )
+        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:2]]
+        changed = True
+    if not changed:
+        return None
+    trimmed = {**test_plan, "tasks": [{**row, "suggestions": kept[row.get("task_id")]} for row in test_plan.get("tasks") or []]}
+    before = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task)[1]
+    after = _checked_plan_costs(cfg, tasks, trimmed, cases_by_task)[1]
+    return (kept, after) if after < before else None
+
+
 def _plan_screen_actions(
     cfg: dict[str, Any],
     tasks: list[TaskSpec],
@@ -1535,6 +1573,10 @@ def _plan_screen_actions(
             actions.append(("y", f"run with {fit_n} test cases per step ({fit_text}), fits your budget"))
     else:
         actions.append(("y", "run the test"))
+    if over:
+        cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task)
+        if cheaper:
+            actions.append(("m", f"test only the 2 cheapest models per step (about ${cheaper[1]:.2f})"))
     actions.extend(
         [
             ("e", "see 2 example test cases per step (one typical, one tricky)"),
@@ -3278,6 +3320,10 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
             if note:
                 print(f"  {note.replace('**Empty answers:** ', '')}", flush=True)
     _print_run_outcome_summary(run)
+    if run.get("not_tested"):
+        print("Not tested, so the results are incomplete:", flush=True)
+        for row in run["not_tested"]:
+            print(f"  {row['step']}: {row['reason']}.", flush=True)
     spent = (run.get("budget") or {}).get("spent_usd") or 0.0
     print(f"Total spend: ${float(spent):.4f}", flush=True)
     report_path = (reports or {}).get("markdown") or (reports or {}).get("md") or "report.md"
@@ -3293,7 +3339,7 @@ def _print_run_outcome_summary(run: dict[str, Any]) -> None:
     inconsistent: list[dict[str, Any]] = []
     missed: list[dict[str, Any]] = []
     for task in run.get("decisions") or []:
-        if (task.get("pick") or {}).get("model"):
+        if (task.get("pick") or {}).get("model") or (task.get("evidence") or {}).get("not_tested"):
             continue
         if _task_repeat_inconsistent(task):
             inconsistent.append(task)
@@ -3637,6 +3683,8 @@ def _attach_scenario_tables(
 
     design_path = Path(design_path)
     root = design_path.parent if design_path.suffix else design_path
+    from model_selector.runtime.plugin import is_caseless_draft
+
     if not example_has_runtime(root):
         return
     decision_ids = {str(row.get("task_id") or "") for row in run.get("decisions") or []}
@@ -3659,7 +3707,10 @@ def _attach_scenario_tables(
     # contradict the decisions, so the report uses the decisions alone.
     if scenario_ids and any(canonical_step_id(item) not in listed for item in decision_ids):
         return
-    request = _request_from_run_outputs(out_dir, logs_approved=logs_approved)
+    # A list drafted from a code scan has no request of its own. Without logs, borrowing
+    # one step's test case to describe every step would mislead.
+    borrowed = is_caseless_draft(root) and not logs_approved
+    request = "" if borrowed else _request_from_run_outputs(out_dir, logs_approved=logs_approved)
     if request:
         for group in groups:
             group["request"] = request

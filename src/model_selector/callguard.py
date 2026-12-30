@@ -36,12 +36,14 @@ _APPROVALS: list[dict[str, Any]] = []
 _CALLS: list[dict[str, Any]] = []
 _SPENT = 0.0
 _CAP: float | None = None
+_RAISED: float | None = None
 _OUT: Path | None = None
 _SEQ = 0
 
 
 def reset_calls() -> None:
-    global _SPENT, _CAP, _OUT, _SEQ
+    global _SPENT, _CAP, _OUT, _SEQ, _RAISED
+    _RAISED = None
     _APPROVALS.clear()
     _CALLS.clear()
     _SPENT = 0.0
@@ -58,6 +60,37 @@ def set_run_log(out_dir: Path | str | None) -> None:
 def set_spend_cap(cap: float | None) -> None:
     global _CAP
     _CAP = None if cap is None else float(cap)
+    # A budget raised during this run is not lowered again by a later step.
+    if _CAP is not None and _RAISED is not None:
+        _CAP = max(_CAP, _RAISED)
+
+
+def raised_cap() -> float | None:
+    return _RAISED
+
+
+def _offer_to_raise(estimate: float) -> bool:
+    """Ask for a bigger budget before a planning call that does not fit. Never assumes a yes."""
+    global _CAP, _RAISED
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if _CAP is None or not stdin_is_interactive():
+        return False
+    needed = _SPENT + estimate
+    print(
+        f"\nThe next step would cost about ${estimate:.4f}. You have spent ${_SPENT:.4f} of your ${_CAP:.2f} budget.\n"
+        f"Type a new total budget of at least ${needed + 0.005:.2f} to continue, or n to stop.",
+        flush=True,
+    )
+    raw = ask("New budget in US dollars: ", optional=True).strip().lstrip("$")
+    try:
+        value = float(raw)
+    except ValueError:
+        return False
+    if not value >= needed or value == float("inf"):
+        return False
+    _CAP = _RAISED = value
+    return True
 
 
 def record_approval(gate: str, summary: dict[str, Any] | None = None) -> str:
@@ -162,7 +195,8 @@ def authorize_call(*, model: str, provider: str, purpose: str | None = None) -> 
             f"The spend cap of ${_CAP:.4f} is already used. No further model call was sent."
         )
     estimate = _PENDING_ESTIMATE.get()
-    if _CAP is not None and estimate is not None and _SPENT + float(estimate) > _CAP + 1e-12:
+    over = _CAP is not None and estimate is not None and _SPENT + float(estimate) > _CAP + 1e-12
+    if over and not (wanted not in {"benchmark", "judge"} and _offer_to_raise(float(estimate))):
         raise RuntimeError(
             f"This call would cost about ${float(estimate):.4f}, more than the "
             f"${max(0.0, _CAP - _SPENT):.4f} left in the budget. Nothing was sent."
