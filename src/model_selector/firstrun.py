@@ -17,7 +17,7 @@ SUGGESTED_ACCURACY = 0.80
 SUGGESTED_LATENCY_MS = 2000
 SUGGESTED_RANKING = {
     "priority": "accuracy",
-    "limits": {"accuracy": "must_meet", "cost": "must_meet", "latency": "must_meet"},
+    "limits": {"accuracy": "must_meet", "cost": "must_meet", "latency": "preferred"},
 }
 
 GATEWAYS = (
@@ -331,10 +331,22 @@ def confirm_setup(
         cfg["_ranking_source"] = "suggested default"
     options = cfg.get("_reasoning_options") or []
     chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0] if options else None)
+    budget = float(cfg.get("budget_usd") or 0.0)
+    label = "Strongest"
+    if chosen and float(chosen.get("planning_cost_usd") or 0.0) > budget:
+        # Planning should use at most about half the budget, leaving the rest for testing.
+        fits = [row for row in options if float(row.get("planning_cost_usd") or 0.0) <= budget / 2]
+        if fits:
+            chosen = max(fits, key=lambda row: float(row.get("planning_cost_usd") or 0.0))
+            label = "Fits your budget"
+            cfg["reasoning_model"] = chosen["model"]
+            cfg["reasoning_provider"] = chosen["provider"]
+        else:
+            label = "Costs more than your budget"
     if chosen:
         print("Question 2 of 8: Which model should read your code?", flush=True)
         print(
-            f"Strongest: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter or type 'y' to keep it.",
+            f"{label}: {chosen['model']} through {chosen['provider']}, about ${float(chosen.get('planning_cost_usd') or 0):.2f}. Press Enter or type 'y' to keep it.",
             flush=True,
         )
         from model_selector.screens import print_next_steps
@@ -353,6 +365,7 @@ def confirm_setup(
     print("Question 3 of 8: Use the suggested accuracy and speed targets?", flush=True)
     from model_selector.screens import print_next_steps
 
+    print("Accuracy is required. Speed is preferred: a slower model can still be picked, and the report says so.", flush=True)
     print_next_steps([("y", "keep accuracy 0.80 and 2000 ms"), ("c", "type new numbers"), ("n", "stop")])
     answer = ask("Your choice: ", optional=True).strip().lower()
     if answer in {"n", "no"}:
@@ -590,7 +603,7 @@ def _ask_missing_keys(repos: list[Path]) -> None:
         if token in blob and not os.environ.get(env_name):
             from model_selector.screens import print_next_steps
 
-            print(f"Question 1b of 8: {label} key", flush=True)
+            print(f"One more thing before question 2: {label} key", flush=True)
             print(f"Your code calls {label}, but no {label} key is set.", flush=True)
             via_openrouter = bool(os.environ.get("OPENROUTER_API_KEY"))
             if via_openrouter:

@@ -100,6 +100,10 @@ def run_eval(
     repeats = int(cfg.get("repeats") or 1)
     if cfg.get("budget_usd") is None:
         raise RuntimeError("budget_usd is required. It is the test budget spend cap. There is no default.")
+    from model_selector.callguard import raised_cap
+
+    if raised_cap() is not None and raised_cap() > float(cfg.get("budget_usd")):
+        cfg["budget_usd"] = raised_cap()
     cap = float(cfg.get("budget_usd"))
     margin = estimate_safety_margin(cfg)
     judge_model = str(cfg.get("judge_model") or "")
@@ -185,6 +189,7 @@ def run_eval(
     checkpoint = _load_checkpoint(cfg)
     skipped_tasks: list[str] = []
     budget_stop = False
+    not_tested: list[dict[str, str]] = []
     step_total = len(tasks)
     for step_index, task in enumerate(tasks, start=1):
         if candidates_by_task is not None and task.id not in candidates_by_task:
@@ -193,6 +198,8 @@ def run_eval(
         all_cases = [c for c in cases_by_task.get(task.id) or [] if c.approved]
         cases = all_cases[: int(max_cases)] if max_cases else list(all_cases)
         task_results = []
+        if not cases:
+            not_tested.append({"step": task.name or task.id, "reason": "there are no test cases for it"})
         if candidates_by_task is not None:
             task_candidates = list(candidates_by_task.get(task.id) or [])
             if not task_candidates:
@@ -223,8 +230,12 @@ def run_eval(
                         cfg,
                         offline=offline,
                     )
-            except BudgetExceeded:
-                raise
+            except BudgetExceeded as exc:
+                if not results:
+                    raise
+                print(str(exc), flush=True)
+                budget_stop = True
+                break
             except RuntimeError as exc:
                 text = str(exc).lower()
                 if "budget" in text or "spend cap" in text:
@@ -277,8 +288,14 @@ def run_eval(
             task_results.append(result)
             results.append(result)
         if budget_stop and not task_results:
+            not_tested.extend(
+                {"step": later.name or later.id, "reason": "the budget ran out"} for later in tasks[step_index - 1 :]
+            )
             break
         decision = decide_task(task, task_results, cfg, candidates=task_candidates)
+        if not cases:
+            decision.why = "Not tested: there are no test cases for this step."
+            decision.evidence["not_tested"] = True
         expected_values = [json.dumps(case.expected, sort_keys=True, default=str) for case in all_cases if case.expected is not None]
         if len(expected_values) >= 2 and len(set(expected_values)) == 1:
             decision.evidence["constant_expected"] = True
@@ -295,6 +312,12 @@ def run_eval(
             decision.evidence["suggestion_why"] = decision.suggestion_why
         decisions.append(decision)
         if budget_stop:
+            not_tested.append(
+                {"step": task.name or task.id, "reason": f"the budget ran out after {len(task_results)} of {len(task_candidates)} models"}
+            )
+            not_tested.extend(
+                {"step": later.name or later.id, "reason": "the budget ran out"} for later in tasks[step_index:]
+            )
             break
 
     from model_selector.runcost import evaluate_run_limit
@@ -344,6 +367,7 @@ def run_eval(
         "reproducibility": _repro(tasks, cases_by_task, cfg),
         "skipped_tasks": skipped_tasks,
         "stopped_for_budget": budget_stop,
+        "not_tested": not_tested,
         "model_warnings": model_warnings,
         "test_budget_usd": header.get("test_budget_usd"),
         "per_run_cost_limit_usd": header.get("per_run_cost_limit_usd"),
@@ -933,6 +957,15 @@ def _plain_candidate(result) -> str:
     return plain_model_name(model)
 
 
+def _with_model(result: CandidateResult, cand_by_id: dict[str, Candidate]) -> dict[str, Any]:
+    row = result.to_dict()
+    cand = cand_by_id.get(result.candidate_id)
+    if cand:
+        row.setdefault("model", cand.model)
+        row.setdefault("provider", cand.provider)
+    return row
+
+
 def decide_task(
     task: TaskSpec,
     results: list[CandidateResult],
@@ -1087,7 +1120,7 @@ def decide_task(
             "model": (cand_by_id.get(closest.candidate_id).model if cand_by_id.get(closest.candidate_id) else closest.candidate_id),
         } if closest else None,
         "weights": weights,
-        "candidates": [r.to_dict() for r in results],
+        "candidates": [_with_model(r, cand_by_id) for r in results],
         "pick_quality": winner.quality if winner else None,
         "pick_cost_usd": winner.cost_usd if winner else None,
         "pick_latency_p50_ms": winner.latency_p50_ms if winner else None,

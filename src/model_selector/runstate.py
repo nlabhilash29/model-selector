@@ -75,6 +75,23 @@ def limit_to_cases_override(cases_by_task: dict[str, list]) -> dict[str, list]:
     return {task_id: list(cases)[:_CASES_OVERRIDE] for task_id, cases in cases_by_task.items()}
 
 
+def _reuse_last_answers(out_dir: Path, interactive: bool | None) -> dict[str, Any]:
+    from model_selector.interactive import ask, stdin_is_interactive
+
+    if interactive is False or (interactive is None and not stdin_is_interactive()):
+        return {}
+    last = load_saved_settings(out_dir)
+    if not last or last.get("budget_usd") is None:
+        return {}
+    print(
+        f"You answered these questions before: budget ${float(last['budget_usd']):.2f}, "
+        f"model {last.get('reasoning_model') or 'not chosen'}.",
+        flush=True,
+    )
+    answer = ask("Use the same answers? [Y/n] ", optional=True).strip().lower()
+    return {} if answer in {"n", "no"} else last
+
+
 def resolve_settings(
     *,
     config_path: Path | None,
@@ -96,6 +113,8 @@ def resolve_settings(
     if not offline:
         require_live_credentials(cfg)
     saved = load_saved_settings(out_dir) if out_dir and resume else {}
+    if not saved and out_dir and not resume and config_path is None and budget is None:
+        saved = _reuse_last_answers(out_dir, interactive)
     if saved:
         # Reuse saved settings only for --continue and later stages of this same invocation.
         if saved.get("budget_usd") is not None and budget is None:
@@ -133,7 +152,10 @@ def resolve_settings(
 
         interactive = stdin_is_interactive()
     if budget is None and cfg.get("budget_usd") is None and interactive is False:
-        raise RuntimeError("Test budget is required. Pass --budget or set budget_usd in the config. There is no default.")
+        raise RuntimeError(
+            "Test budget is required. Pass --budget or set budget_usd in the config. There is no default. "
+            "Or run the command in a terminal to be asked."
+        )
     ensure_run_settings(
         cfg,
         tasks=tasks,

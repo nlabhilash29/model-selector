@@ -150,6 +150,10 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         for task_id in skipped:
             lines.append(f"- `{task_id}`")
         lines.append("")
+    if run.get("not_tested"):
+        lines += ["## Not tested", "", "This report is incomplete. These steps have no result, or only part of one:", ""]
+        lines += [f"- {row['step']}: {row['reason']}." for row in run["not_tested"]]
+        lines.append("")
     if run.get("check_cases"):
         lines += ["## Check these test cases", "", "Fix any wrong expected answer, then run again. The scores below still count them.", ""]
         lines += [f"- {_suspect_text(note)}" for note in run["check_cases"]]
@@ -204,7 +208,9 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
             f"- Speed target: {evidence_targets.get('latency_budget_ms', task.get('max_latency_ms', 'not set'))} ms",
             "",
         ]
-        if task.get("message") == "No model meets the target yet" or not pick.get("model"):
+        if (task.get("evidence") or {}).get("not_tested"):
+            lines.append("- **Pick:** Not tested")
+        elif task.get("message") == "No model meets the target yet" or not pick.get("model"):
             closest = task.get("closest") or (task.get("evidence") or {}).get("closest") or {}
             best = closest.get("quality")
             lines += [
@@ -311,6 +317,11 @@ def _money(value: Any) -> str:
 
 
 def _plain_case_value(value: Any) -> str:
+    """One line, so a heading or table inside a model's answer cannot reshape the report."""
+    return " ".join(_case_text(value).split())
+
+
+def _case_text(value: Any) -> str:
     if isinstance(value, dict):
         parts = []
         for key, item in value.items():
@@ -478,8 +489,7 @@ def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
         lines += [
             f"### {table.get('scenario_type')}",
             "",
-            f"Request under test: \"{table.get('request')}\"",
-            "",
+            *([f"Request under test: \"{table.get('request')}\"", ""] if table.get("request") else []),
             "| Step | Models suggested and tested | Primary model | Reason | Secondary model | Reason |",
             "| --- | --- | --- | --- | --- | --- |",
         ]
@@ -537,6 +547,11 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
             reason = "This step follows a fixed rule, so no model is needed."
             secondary = "None"
             secondary_reason = "There is no model decision at this step."
+        elif evidence.get("not_tested"):
+            primary = "Not tested"
+            reason = "There are no test cases for this step."
+            secondary = "None"
+            secondary_reason = "Add test cases, then run again."
         elif not pick.get("model"):
             closest = evidence.get("closest") or task.get("closest") or {}
             closest_name = plain_model_name(closest.get("model") or closest.get("candidate_id"))
@@ -626,6 +641,14 @@ def _html_call_problems(candidates: list[dict[str, Any]]) -> str:
     return "".join(f"<p class='why'>{html.escape(note.replace('**', ''))}</p>" for note in notes)
 
 
+def _html_not_tested(run: dict[str, Any]) -> str:
+    rows = run.get("not_tested") or []
+    if not rows:
+        return ""
+    items = "".join(f"<li>{html.escape(str(row['step']))}: {html.escape(str(row['reason']))}.</li>" for row in rows)
+    return f"<section class='card'><h2>Not tested: this report is incomplete</h2><ul>{items}</ul></section>"
+
+
 def _html_check_cases(run: dict[str, Any]) -> str:
     notes = run.get("check_cases") or []
     if not notes:
@@ -688,7 +711,9 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
 <section class="card">
   <h2>{html.escape(str(task.get('task_id')))} <small>{html.escape(str(task.get('task_type')))}</small></h2>
   <p class="pick">{(
-      "No model meets the target yet"
+      "Not tested"
+      if (task.get("evidence") or {}).get("not_tested")
+      else "No model meets the target yet"
       if task.get("needs_human") and not pick.get("model")
       else f"Pick <code>{html.escape(str(pick.get('model')))}</code> <span class='tier'>{html.escape(str(pick.get('tier')))}</span>"
   )}</p>
@@ -738,6 +763,7 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
   <h1>{html.escape(title)}</h1>
   <p class="meta">Budget estimate ${budget.get('estimated_usd', 0)} (raw ${budget.get('raw_estimated_usd', budget.get('estimated_usd', 0))}, margin {budget.get('safety_margin', 1)}) · cap ${budget.get('cap_usd', 0)} · spent ${budget.get('spent_usd', 0)}</p>
   {header}
+  {_html_not_tested(run)}
   {_html_check_cases(run)}
   {_html_results(run.get("decisions") or [])}
   {''.join(cards)}

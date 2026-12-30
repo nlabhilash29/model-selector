@@ -21,6 +21,7 @@ _TASK_TOKENS: dict[str, tuple[int, int]] = {
 _REASONING_OUTPUT = {"low": 80, "medium": 220, "high": 480}
 _RETRY_FACTOR = 1.2
 _JUDGE_TOKENS = (900, 80)
+_FREE_TEXT = {"summarization", "diagnosis", "writing"}
 
 
 class BudgetExceeded(RuntimeError):
@@ -45,6 +46,9 @@ class BudgetPlan:
 def _tokens_for(task: TaskSpec, cand: Candidate) -> tuple[int, int]:
     inn, out = _TASK_TOKENS.get(task.task_type, (400, 80))
     effort = str(cand.reasoning_effort or "")
+    # Free-text answers often run to the reply limit, so price the limit.
+    if task.task_type in _FREE_TEXT and cand.max_tokens:
+        out = max(out, int(cand.max_tokens))
     out += _REASONING_OUTPUT.get(effort, 0)
     if cand.max_tokens:
         out = min(out, int(cand.max_tokens) + _REASONING_OUTPUT.get(effort, 0))
@@ -63,8 +67,8 @@ def _judge_candidate(judge_model: str | None) -> Candidate:
         model=model,
         family=family,
         provider="router",
-        input_cost_per_mtok=0.80 if "haiku" in model else 3.0,
-        output_cost_per_mtok=4.00 if "haiku" in model else 15.0,
+        input_cost_per_mtok=1.00 if "haiku" in model else 3.0,
+        output_cost_per_mtok=5.00 if "haiku" in model else 15.0,
     )
 
 
@@ -109,7 +113,9 @@ def estimate_run(
             cost = calls * unit * _RETRY_FACTOR
             billed_calls = calls
             if not offline and judge_calls and task.grader == "llm_judge" and cand.provider not in {"mock", "code"}:
-                judge_unit = conservative_estimate(judge_cand, *_JUDGE_TOKENS)
+                # The grader reads the whole answer it is grading.
+                extra = out if task.task_type in _FREE_TEXT else 0
+                judge_unit = conservative_estimate(judge_cand, _JUDGE_TOKENS[0] + extra, _JUDGE_TOKENS[1] + (120 if extra else 0))
                 cost += calls * judge_unit * _RETRY_FACTOR
                 billed_calls += calls
             raw_total += cost
