@@ -440,6 +440,7 @@ def scan_js(source: str, filename: str = "<stdin>") -> list[CallSite]:
         source = source[:MAX_SOURCE_BYTES]
         lines = source.splitlines()
     reader = _JsReader(source)
+    has_sdk_call = any(pattern.search(source) for pattern, name in _JS_PATTERNS if name in {"openai", "anthropic"})
     for i, line in enumerate(lines):
         line = line[:MAX_LINE_CHARS]
         sdk = None
@@ -454,6 +455,8 @@ def scan_js(source: str, filename: str = "<stdin>") -> list[CallSite]:
                 break
         if not sdk:
             continue
+        if sdk == "openrouter" and has_sdk_call and re.search(r"\bbaseURL\b", line):
+            continue  # The address of a client whose calls are listed on their own lines.
         window = "\n".join(lines[max(0, i - 20) : min(len(lines), i + 12)])
         call = reader.call_at(i, line, pattern)
         model, prompt = reader.read_call(call) if call else (None, _UNREAD)

@@ -180,3 +180,53 @@ def test_the_file_list_is_shown_each_time_until_declined(monkeypatch, capsys, tm
     with pytest.raises(gates.ApprovalRequired):
         gates.require("flow-send", {"model": "m", "host": "h", "files": [{"file": "app/step.py"}]})
     assert capsys.readouterr().out.count("  app/step.py") == 2 and not left
+
+
+def test_a_wrong_test_case_path_is_asked_again_and_one_step_takes_every_case(monkeypatch, tmp_path, capsys):
+    from model_selector.models import TaskSpec
+    from model_selector.modes import _ask_for_golden_cases
+
+    good = tmp_path / "suite.yaml"
+    good.write_text("prompts: [p]\ntests:\n  - vars: {t: Billed twice}\n    assert: [{type: equals, value: billing}]\n", encoding="utf-8")
+    left = _answers(monkeypatch, "f", str(tmp_path / "missing.jsonl"), "f", str(good))
+    task = TaskSpec(id="group_1", name="Classify", task_type="pick_one")
+    cases = _ask_for_golden_cases([task], {"group_1": []}, {}, tmp_path, None)
+    assert [case.expected for case in cases["group_1"]] == ["billing"] and not left
+    assert "I could not find that test-case file" in capsys.readouterr().out
+
+
+def test_a_mistyped_key_does_not_end_the_run_plan(monkeypatch, capsys):
+    from model_selector import modes
+
+    left = _answers(monkeypatch, "w", "n")
+    monkeypatch.setattr(modes, "_run_plan_screen", lambda *args: ("plan", 0.01))
+    monkeypatch.setattr(modes, "_confirm_steps_have_models", lambda *args: None)
+    with pytest.raises(RuntimeError, match="Stopped"):
+        modes._approve_run_plan({"budget_usd": 1.0}, offline=False, tasks=[], test_plan={}, cases_by_task={})
+    assert "not one of the choices" in capsys.readouterr().err and not left
+
+
+def test_another_round_skips_tested_models_and_saves_its_result(monkeypatch, tmp_path, capsys):
+    from model_selector import modes
+    from model_selector.decisions import read_decisions
+    from model_selector.models import EvalCase, TaskSpec
+
+    site = {"file": "app.py", "line": 3, "model": "old"}
+    task = TaskSpec(id="group_1", name="Classify", task_type="pick_one", choices=["billing", "bug"], grader="pick_one", call_sites=[site])
+    cases = {"group_1": [EvalCase(id=f"c{i}", task_id="group_1", input=f"billing question {i}", expected="billing", source="imported") for i in range(4)]}
+    cfg = {"budget_usd": 5.0, "quality_bar": 0.0, "latency_budget_ms": 1e6, "ranking": {"priority": "accuracy", "limits": {"accuracy": "soft", "cost": "soft", "latency": "soft"}}, "judge_model": "mock-judge", "provider": "mock"}
+    missed = [{"task_id": "group_1", "group_name": "Classify", "pick": {}}]
+    call = {"tasks": [task], "cases_by_task": cases, "test_plan": {}, "out_dir": tmp_path, "offline": True}
+
+    tested = {"decisions": missed, "results": [{"task_id": "group_1", "candidate_id": "group_1:mock-frontier"}]}
+    _answers(monkeypatch)
+    modes._start_another_round(tested, cfg, missed, **call)
+    assert "already tested" in capsys.readouterr().out
+
+    run = {"decisions": missed, "results": []}
+    _answers(monkeypatch, "y")
+    modes._start_another_round(run, cfg, missed, **call)
+    assert run["decisions"][0]["group_name"] == "Classify"
+    assert run["decisions"][0]["evidence"]["call_sites"] == [site]
+    assert (tmp_path / "run.json").exists() and "mock-frontier" in (tmp_path / "model-decisions.yaml").read_text(encoding="utf-8")
+    assert read_decisions(tmp_path / "model-decisions.yaml")

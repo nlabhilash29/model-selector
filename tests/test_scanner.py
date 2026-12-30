@@ -113,3 +113,9 @@ def test_scan_js_does_not_read_a_neighbouring_call():
     first, other = scan_js(_js_call('"First."') + second, "a.js")
     assert (first.model, first.prompt) == ("openai/gpt-4o", "First.")
     assert (other.model, other.prompt) == ("openai/gpt-4o-mini", None)
+
+
+def test_scan_js_does_not_count_the_client_address_as_a_call():
+    client = 'const client = new OpenAI({ baseURL: "https://openrouter.ai/api/v1" });\n'
+    assert [site.line for site in scan_js(client + _js_call("text"), "a.js")] == [2]
+    assert len(scan_js(client, "a.js")) == 1
