@@ -80,3 +80,29 @@ def test_over_budget_offers_a_plan_with_fewer_models(monkeypatch):
     monkeypatch.setattr(modes, "_cases_that_fit", fits)
     monkeypatch.setattr(modes, "_cheaper_plan", lambda *a: ({"a": ["x", "y"]}, 0.1))
     assert modes._fit_plan({"budget_usd": 0.05}, tasks, plan, cases) == (4, 0.04, {"a": ["x", "y"]})
+
+
+def test_every_model_call_purpose_has_an_approval_rule():
+    import re
+    from pathlib import Path
+
+    import model_selector
+    from model_selector.callguard import PURPOSE_GATES
+
+    used: set[str] = set()
+    for path in Path(model_selector.__file__).parent.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        used.update(re.findall(r'_complete_json\([^\n]*purpose="([^"]+)"', text))
+        used.update(re.findall(r'call_purpose\("([^"]+)"\)', text))
+    assert "case check" in used
+    assert used <= set(PURPOSE_GATES), used - set(PURPOSE_GATES)
+
+
+def test_long_answers_are_not_priced_at_the_whole_reply_limit():
+    from types import SimpleNamespace
+
+    from model_selector.budget import _tokens_for
+
+    cand = SimpleNamespace(reasoning_effort=None, max_tokens=4096)
+    _, out = _tokens_for(SimpleNamespace(task_type="diagnosis"), cand)
+    assert 340 < out < 4096

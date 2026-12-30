@@ -6,7 +6,8 @@
 - A planning reply that is cut off is retried with a higher limit.
 - A step with a high score but changing answers is shown as "answers varied", not "No model met the target".
 - Over budget, the first option now also drops to the cheapest models when that is what it takes to fit.
-- The tool says when it could not check the test cases it wrote.
+- The check on written test cases now runs; before, the spend guard always blocked it. The tool says if it cannot run.
+- Estimates for long answers no longer assume every reply fills the model's limit.
 - A run that reaches the budget lists the steps and models it did not test, in the terminal and the report.
 - Before a planning call that does not fit, an interactive run offers a bigger budget.
 - The suggested reading model is one the budget can pay for.

@@ -20,6 +20,9 @@ PURPOSE_GATES = {
     "judge": {"plan", "watch"},
     "vision": {"send"},
     "synthetic generation": {"send", "plan"},
+    # Re-reads test cases the planning model wrote from code already approved for sending.
+    "case check": {"flow-send", "design-send", "send", "plan"},
+    "test cases": {"flow-send", "design-send", "send", "plan"},
     "catalog lookup": {"plan", "watch", "flow-send"},
     "health check": {"lookup"},
     "watch rerun": {"watch"},
