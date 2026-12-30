@@ -10,6 +10,8 @@
 - Your current model is tested alongside the others.
 - The pull request screen shows each change, lets you leave steps out, and ends with a link.
 - `model-selector --version`; version 0.1.1.
+- Rules defined elsewhere in the code, and JavaScript backtick prompts, are now read into each step's prompt.
+- A mistyped answer asks again instead of ending the run. Another round of models works offline and updates the saved decisions.
 - A pull request now changes where each request is sent as well as the model name, and tries each change with one small request first. A step that fails or cannot be changed safely is left out with the reason.
 - Full names and phone numbers in test cases you edit by hand are removed before they are sent, on every service.
 - Written test cases no longer mix invented names with "[NAME]".

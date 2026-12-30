@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from model_selector import firstrun
 from model_selector.interactive import meter_text, progress_work
 from model_selector.screens import next_step_lines, section_lines
@@ -156,3 +158,99 @@ def test_rules_defined_elsewhere_are_part_of_the_prompt(tmp_path):
     )
     prompts = [site.prompt for site in scan_repo(tmp_path)]
     assert prompts == ["Be kind.\nRules: Refunds within 30 days only.\nCase: {...}", "Tone: {...}"]
+
+
+def _answers(monkeypatch, *replies):
+    from model_selector import interactive
+
+    left = list(replies)
+    monkeypatch.setattr(interactive, "stdin_is_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": left.pop(0))
+    return left
+
+
+def test_a_mistyped_target_is_asked_again(monkeypatch):
+    from model_selector import firstrun
+
+    left = _answers(monkeypatch, "c", "high", "nan", "85%", "fast", "300 ms")
+    cfg = {"targets": {"default": {"accuracy": 0.8, "latency_ms": 200}, "steps": {}}}
+    firstrun._ask_targets(cfg)
+    assert cfg["targets"]["default"] == {"accuracy": 0.85, "latency_ms": 300.0} and not left
+
+
+@pytest.mark.parametrize("typed", ["nan", "inf", "0", "-1", "abc", ""])
+def test_a_budget_that_cannot_cap_spending_is_refused(typed):
+    from model_selector.firstrun import _parse_budget
+
+    with pytest.raises(RuntimeError):
+        _parse_budget(typed)
+    assert _parse_budget("$1.50") == 1.5
+
+
+def test_the_file_list_is_shown_each_time_until_declined(monkeypatch, capsys, tmp_path):
+    from model_selector import gates
+
+    left = _answers(monkeypatch, "f", "f", "n")
+    gates.configure(audit_path=tmp_path / "a.jsonl")
+    with pytest.raises(gates.ApprovalRequired):
+        gates.require("flow-send", {"model": "m", "host": "h", "files": [{"file": "app/step.py"}]})
+    assert capsys.readouterr().out.count("  app/step.py") == 2 and not left
+
+
+def test_a_wrong_test_case_path_is_asked_again_and_one_step_takes_every_case(monkeypatch, tmp_path, capsys):
+    from model_selector.models import TaskSpec
+    from model_selector.modes import _ask_for_golden_cases
+
+    good = tmp_path / "suite.yaml"
+    good.write_text("prompts: [p]\ntests:\n  - vars: {t: Billed twice}\n    assert: [{type: equals, value: billing}]\n", encoding="utf-8")
+    left = _answers(monkeypatch, "f", str(tmp_path / "missing.jsonl"), "f", str(good))
+    task = TaskSpec(id="group_1", name="Classify", task_type="pick_one")
+    cases = _ask_for_golden_cases([task], {"group_1": []}, {}, tmp_path, None)
+    assert [case.expected for case in cases["group_1"]] == ["billing"] and not left
+    assert "I could not find that test-case file" in capsys.readouterr().out
+
+
+def test_a_mistyped_key_does_not_end_the_run_plan(monkeypatch, capsys):
+    from model_selector import modes
+
+    left = _answers(monkeypatch, "w", "n")
+    monkeypatch.setattr(modes, "_run_plan_screen", lambda *args: ("plan", 0.01))
+    monkeypatch.setattr(modes, "_confirm_steps_have_models", lambda *args: None)
+    with pytest.raises(RuntimeError, match="Stopped"):
+        modes._approve_run_plan({"budget_usd": 1.0}, offline=False, tasks=[], test_plan={}, cases_by_task={})
+    assert "not one of the choices" in capsys.readouterr().err and not left
+
+
+def test_another_round_skips_tested_models_and_saves_its_result(monkeypatch, tmp_path, capsys):
+    from model_selector import modes
+    from model_selector.decisions import read_decisions
+    from model_selector.models import EvalCase, TaskSpec
+
+    site = {"file": "app.py", "line": 3, "model": "old"}
+    task = TaskSpec(id="group_1", name="Classify", task_type="pick_one", choices=["billing", "bug"], grader="pick_one", call_sites=[site])
+    cases = {"group_1": [EvalCase(id=f"c{i}", task_id="group_1", input=f"billing question {i}", expected="billing", source="imported") for i in range(4)]}
+    cfg = {"budget_usd": 5.0, "quality_bar": 0.0, "latency_budget_ms": 1e6, "ranking": {"priority": "accuracy", "limits": {"accuracy": "soft", "cost": "soft", "latency": "soft"}}, "judge_model": "mock-judge", "provider": "mock"}
+    missed = [{"task_id": "group_1", "group_name": "Classify", "pick": {}, "evidence": {"candidates": [{"candidate_id": "first"}]}}]
+    call = {"tasks": [task], "cases_by_task": cases, "test_plan": {}, "out_dir": tmp_path, "offline": True}
+
+    tested = {"decisions": missed, "results": [{"task_id": "group_1", "candidate_id": "group_1:mock-frontier"}]}
+    _answers(monkeypatch)
+    modes._start_another_round(tested, cfg, missed, **call)
+    assert "already tested" in capsys.readouterr().out
+
+    run = {"decisions": missed, "results": []}
+    _answers(monkeypatch, "y")
+    modes._start_another_round(run, cfg, missed, **call)
+    assert run["decisions"][0]["group_name"] == "Classify"
+    evidence = run["decisions"][0]["evidence"]
+    assert evidence["call_sites"] == [site]
+    assert [row["candidate_id"] for row in evidence["candidates"]] == ["first", "group_1:mock-frontier"]
+    assert (tmp_path / "run.json").exists() and "mock-frontier" in (tmp_path / "model-decisions.yaml").read_text(encoding="utf-8")
+    assert read_decisions(tmp_path / "model-decisions.yaml")
+
+
+def test_the_budget_question_refuses_a_number_that_is_not_one(monkeypatch):
+    from model_selector.targets import ensure_run_settings
+
+    left = _answers(monkeypatch, "nan", "-1", "0.50")
+    assert ensure_run_settings({}, interactive=True)["budget_usd"] == 0.5 and not left

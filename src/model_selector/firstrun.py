@@ -578,9 +578,31 @@ def _strength(row: dict[str, Any]) -> tuple:
 def _parse_budget(raw: str) -> float:
     text = raw.strip().replace("$", "").replace(",", "")
     try:
-        return float(text)
+        value = float(text)
     except ValueError as exc:
         raise RuntimeError("Enter a budget in US dollars, e.g. 1 or $1.") from exc
+    if not 0 < value < float("inf"):  # Also refuses "nan", which no spending check would stop.
+        raise RuntimeError("Enter a budget above 0 in US dollars, e.g. 1 or $1.")
+    return value
+
+
+def _ask_target(prompt: str, *, share: bool) -> float | None:
+    """A typed target, asked again until it can be used. Enter keeps the suggested number."""
+    from model_selector.interactive import ask
+
+    while True:
+        raw = ask(prompt, optional=True).strip().lower()
+        if not raw:
+            return None
+        try:
+            value = float(raw.removesuffix("%" if share else "ms").strip())
+        except ValueError:
+            value = 0.0
+        if share and 1 < value <= 100:
+            value /= 100  # 80 and 80% both mean 0.8.
+        if 0 < value <= (1 if share else 1e9):
+            return value
+        print("Type a number, like 0.8 or 80%." if share else "Type a number of milliseconds, like 200.", flush=True)
 
 
 def _ask_missing_keys(repos: list[Path]) -> None:
@@ -634,13 +656,13 @@ def _ask_targets(cfg: dict[str, Any]) -> None:
     if answer in {"n", "no"}:
         raise RuntimeError("Stopped. The targets were not accepted.")
     if answer in {"c", "change"}:
-        accuracy = ask("Accuracy target (for example 0.8): ", optional=True).strip()
-        latency = ask("Speed target in ms (for example 200): ", optional=True).strip()
+        accuracy = _ask_target("Accuracy target (for example 0.8): ", share=True)
+        latency = _ask_target("Speed target in ms (for example 200): ", share=False)
         cfg.setdefault("targets", {"default": {}, "steps": {}})
         if accuracy:
-            cfg["targets"]["default"]["accuracy"] = float(accuracy)
+            cfg["targets"]["default"]["accuracy"] = accuracy
         if latency:
-            cfg["targets"]["default"]["latency_ms"] = float(latency)
+            cfg["targets"]["default"]["latency_ms"] = latency
     default = (cfg.get("targets") or {}).get("default") or {}
     show_chosen(f"Targets: {float(default.get('accuracy') or 0) * 100:.0f}% accuracy, {float(default.get('latency_ms') or 0):.0f} ms")
 

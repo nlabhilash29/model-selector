@@ -348,6 +348,9 @@ def audit(
     repo = primary_repo(repos)
     if repo is None:
         raise RuntimeError("audit needs at least one repo")
+    for path in repos:
+        if not Path(path).exists():
+            raise RuntimeError(f"I could not find that folder: {path}")
     out_dir = Path(out_dir).expanduser().resolve()
     if config_path:
         cfg_path = Path(config_path).expanduser().resolve()
@@ -1423,6 +1426,8 @@ def _approve_run_plan(
         summary["reasoning_model_source"] = "offline"
         summary["reasoning_provider_source"] = "offline"
         summary["notice"] = "Offline test output. This is not a real plan."
+        # The menu above is shown so people can see it. A practice run does not wait for an answer.
+        print("\nThis is a practice run, so you do not need to answer. It costs nothing and starts now.", file=__import__("sys").stderr)
         return
     from model_selector.interactive import ask, stdin_is_interactive
     from model_selector.callguard import raised_cap
@@ -1496,12 +1501,14 @@ def _approve_run_plan(
             if answer in {"b", "budget"}:
                 raw = ask("New budget in US dollars: ", optional=True).strip()
                 try:
-                    cfg["budget_usd"] = float(raw)
+                    from model_selector.firstrun import _parse_budget
+
+                    cfg["budget_usd"] = _parse_budget(raw)
                     budget = cfg["budget_usd"]
                     from model_selector.callguard import choose_cap
 
                     choose_cap(float(budget))
-                except ValueError:
+                except RuntimeError:
                     print("Type a number, like 1 or 0.50.", file=__import__("sys").stderr)
                     continue
                 _refresh_cases_from_file(cfg, tasks, cases_by_task)
@@ -1533,7 +1540,7 @@ def _approve_run_plan(
                 else:
                     print(screen, file=__import__("sys").stderr)
                 continue
-            if over_cap and answer not in {"", "n", "no"}:
+            if answer not in {"", "n", "no"}:
                 # A mistyped key must not end the run and lose the work so far.
                 print("That is not one of the choices. Type 'n' to stop.", file=__import__("sys").stderr)
                 continue
@@ -2434,36 +2441,42 @@ def _show_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], *, exampl
 
 
 def _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir):
-    from model_selector.importers.base import import_evals
     from model_selector.interactive import ask, stdin_is_interactive
     from model_selector.runstate import steps_match
 
     path = Path(evals_dir) if evals_dir else None
-    if stdin_is_interactive() and path is None:
-        print_section("Question 7 of 8: Do you have test cases with expected answers for these steps?")
-        print_next_steps(
-            [
-                ("f", "point to a file (JSONL, DeepEval, Promptfoo, or Braintrust)"),
-                ("w", "say no, and have them written for you"),
-                ("n", "stop"),
-            ]
-        )
-        answer = ask("Test cases: ", optional=True).strip().lower()
-        if answer in {"n", "no"}:
-            raise RuntimeError("Stopped. No models were tested.")
-        if answer in {"f", "file"}:
-            raw = ask("File path: ", optional=True).strip()
-            path = Path(raw) if raw else None
-    if path is None:
-        return cases_by_task
-    if not path.exists():
-        raise RuntimeError(f"I could not find that test-case file: {path}")
-    try:
-        imported = import_evals(path)
-    except Exception as exc:
-        raise RuntimeError(f"I could not read that test-case file. {exc}") from exc
-    if not imported:
-        raise RuntimeError("That file has no test cases with expected answers.")
+    asking = stdin_is_interactive() and path is None
+    while True:
+        if asking:
+            print_section("Question 7 of 8: Do you have test cases with expected answers for these steps?")
+            print_next_steps(
+                [
+                    ("f", "point to a file (JSONL, DeepEval, Promptfoo, or Braintrust)"),
+                    ("w", "say no, and have them written for you"),
+                    ("n", "stop"),
+                ]
+            )
+            path = None
+            answer = ask("Test cases: ", optional=True).strip().lower()
+            if answer in {"n", "no"}:
+                raise RuntimeError("Stopped. No models were tested.")
+            if answer in {"f", "file"}:
+                raw = ask("File path: ", optional=True).strip().strip("\"'")
+                path = Path(raw).expanduser() if raw else None
+        if path is None:
+            return cases_by_task
+        try:
+            imported = _read_golden_cases(path)
+            break
+        except RuntimeError as exc:
+            if not asking:
+                raise
+            print(str(exc), flush=True)  # A mistyped path must not end the run and lose the work so far.
+    if len(tasks) == 1:
+        # With one step there is no doubt where cases that name no step belong.
+        for case in imported:
+            if str(case.task_id or "") in {"", path.stem}:
+                case.task_id = tasks[0].id
     for task in tasks:
         names = {task.id, task.name, _plain_step_name(task.id)}
         matched = [
@@ -2482,7 +2495,22 @@ def _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir):
     unmatched = [case for case in imported if id(case) not in matched_ids]
     if unmatched:
         print(f"{len(unmatched)} cases did not match a step. Name the step on each case.", flush=True)
+        print("Use these names as task_id: " + ", ".join(str(task.name or task.id) for task in tasks), flush=True)
     return cases_by_task
+
+
+def _read_golden_cases(path: Path) -> list:
+    from model_selector.importers.base import import_evals
+
+    if not path.exists():
+        raise RuntimeError(f"I could not find that test-case file: {path}")
+    try:
+        imported = import_evals(path)
+    except Exception as exc:
+        raise RuntimeError(f"I could not read that test-case file. {exc}") from exc
+    if not imported:
+        raise RuntimeError("That file has no test cases with expected answers.")
+    return imported
 
 
 def _case_file(cfg: dict[str, Any]) -> Path:
@@ -3791,6 +3819,9 @@ def _offer_next_round(
     if not retry_targets:
         return ""
     answer = ask("Next choice: ", optional=True).strip().lower()
+    while answer not in {"n", "no", "", "p", "pr", "r", "round"}:
+        print("Type r, p or n.", flush=True)
+        answer = ask("Next choice: ", optional=True).strip().lower()
     if answer in {"n", "no", ""}:
         print("Stopped. The report is saved.", flush=True)
         return "stop"
@@ -4082,30 +4113,41 @@ def _start_another_round(
     if not round_tasks:
         print("No step needs another round.", flush=True)
         return
-    already = {
-        str(row.get("model") or row.get("candidate_id"))
-        for row in run.get("results") or []
-    }
+    already: dict[str, set[str]] = {}
+    for row in run.get("results") or []:
+        cid = str(row.get("candidate_id") or "")
+        already.setdefault(str(row.get("task_id") or ""), set()).add(str(row.get("model") or cid.split(":", 1)[-1]))
+    for row in (test_plan or {}).get("tasks") or []:
+        # A result only holds an id such as "small-openai"; the plan says which model that was.
+        for item in row.get("suggestions") or []:
+            name = (item.get("candidate") or {}).get("model") or item.get("model")
+            already.setdefault(str(row.get("task_id") or ""), set()).add(str(name or ""))
     if offline:
         plan = {"tasks": []}
         for task in round_tasks:
             plan["tasks"].append(
                 {
                     "task_id": task.id,
-                    "suggestions": [{"model": "mock-frontier", "provider": "mock", "candidate": {"model": "mock-frontier", "provider": "mock", "tier": "frontier"}}],
+                    "suggestions": [{"model": "mock-frontier", "provider": "mock", "candidate": {"id": f"{task.id}:mock-frontier", "model": "mock-frontier", "provider": "mock", "tier": "frontier"}}],
                 }
             )
     else:
         plan = _live_candidate_plan(round_tasks, cfg)
-    print("New models for the steps that missed the targets:", flush=True)
+    found_new = False
     for row in plan.get("tasks") or []:
         kept = []
         for suggestion in row.get("suggestions") or []:
             model = str((suggestion.get("candidate") or {}).get("model") or suggestion.get("model") or "")
-            if model and model not in already:
+            if model and model not in already.get(str(row.get("task_id")), set()):
+                if not found_new:
+                    print("New models for the steps that missed the targets:", flush=True)
+                found_new = True
                 kept.append(suggestion)
                 print(f"  {row.get('task_id')}: {model}", flush=True)
         row["suggestions"] = kept
+    if not found_new:
+        print("Every suggested model was already tested, so there is nothing new to try.", flush=True)
+        return
     _costs, total = _checked_plan_costs(cfg, round_tasks, plan, cases_by_task)
     print(f"Approx. max cost for this round: ${total:.2f}", flush=True)
     print_next_steps([("y", "test these models"), ("n", "stop")])
@@ -4115,15 +4157,37 @@ def _start_another_round(
         return
     by_task, why = _candidates_and_why(plan)
     extra = run_eval(round_tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why)
+    _attach_agent_overrides(extra, round_tasks, cases_by_task)
+    _attach_tested_with(extra, round_tasks, cases_by_task)
+    before = {str(row.get("task_id")): (row.get("evidence") or {}).get("candidates") or [] for row in missed}
+    sites = {task.id: task.call_sites for task in round_tasks}
+    evidence = {id(item): (str(row["task_id"]), item) for row in extra.get("decisions") or [] if (item := row.get("evidence")) is not None}
+    evidence.update({id(row.evidence): (str(row.task_id), row.evidence) for row in extra.get("decision_objects") or []})
+    for task_id, item in evidence.values():
+        item["call_sites"] = sites.get(task_id) or []  # Without these it cannot go in a pull request.
+        # The report lists the models of the first round too.
+        item["candidates"] = [*before.get(task_id, []), *(item.get("candidates") or [])]
     print("The extra round finished. The updated results are in the report.", flush=True)
     if out_dir:
         from model_selector.report.render import write_report
 
         run["results"] = list(run.get("results") or []) + list(extra.get("results") or [])
+        run["budget"] = {**(run.get("budget") or {}), "spent_usd": (extra.get("budget") or {}).get("spent_usd")}
         run["decisions"] = [
             row for row in run.get("decisions") or [] if str(row.get("task_id")) not in missed_ids
         ] + list(extra.get("decisions") or [])
+        run["decision_objects"] = [
+            row for row in run.get("decision_objects") or [] if str(row.task_id) not in missed_ids
+        ] + list(extra.get("decision_objects") or [])
+        write_decisions(
+            Path(out_dir) / "model-decisions.yaml",
+            run["decision_objects"],
+            weights=cfg.get("weights"),
+            quality_bar=cfg.get("quality_bar"),
+        )
+        _save_answers(Path(out_dir), run)
         write_report(Path(out_dir), run, title="Audit report")
+        save_run(Path(out_dir), run)
         _print_terminal_report(run, {"markdown": str(Path(out_dir) / "report.md")})
 
 
