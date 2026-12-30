@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 _SCALAR_KEYS = ("name", "full_name", "value", "label", "title", "text")
@@ -109,7 +110,26 @@ def values_match(predicted: Any, expected: Any) -> bool:
         return True
     if pred is None or exp is None:
         return False
-    return _norm(pred) == _norm(exp)
+    return _norm(pred) == _norm(exp) or _same_short_phrase(pred, exp)
+
+
+def _same_short_phrase(predicted: Any, expected: Any) -> bool:
+    """"request_access" and "access request" say the same thing; so do "team's projects" and "team projects".
+
+    Only short phrases of words. Numbers, dates and identifiers must still match exactly.
+    """
+    if not (isinstance(predicted, str) and isinstance(expected, str)):
+        return False
+    left, right = _phrase_words(predicted), _phrase_words(expected)
+    return left is not None and left == right
+
+
+def _phrase_words(value: str) -> list[str] | None:
+    text = re.sub(r"['\u2019]s\b", "", value.lower()).replace("_", " ")
+    words = text.strip().rstrip(".").split()
+    if not 2 <= len(words) <= 6 or not all(word.isalpha() for word in words):
+        return None
+    return sorted(words)
 
 
 def field_f1_matched(projected: dict[str, Any], expected: dict[str, Any]) -> dict[str, float]:

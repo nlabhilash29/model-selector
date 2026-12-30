@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,8 @@ _ROUTE = re.compile(r"""['"](/[A-Za-z0-9_./{}-]+)['"]""")
 _QUEUE = re.compile(r"""(?:queue|topic|routing_key)\s*[=:]\s*['"]([^'"]+)['"]""", re.I)
 _CALL = re.compile(r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(""")
 
+
+_RETRY_REPLY_TOKENS = 12000
 
 def reasoned_flow_enabled(cfg: dict[str, Any], repo_count: int, flag: bool | None = None) -> bool:
     """On by default. Off means the developer will supply explicit YAML steps."""
@@ -442,7 +445,7 @@ def _live_draft(
     from model_selector.models import Candidate, TaskSpec
     from model_selector.providers.registry import RouterProvider
 
-    from model_selector.reasoner import log_reasoning_call, resolve_reasoning
+    from model_selector.reasoner import log_reasoning_call, planning_effort, resolve_reasoning
 
     resolved = resolve_reasoning(cfg)
     model = resolved["model"]
@@ -459,7 +462,9 @@ def _live_draft(
         + json.dumps({"call_sites": packets, "design": (design_text or "")[:4000]})
     )
     # 512 tokens cuts off a flow of 7 to 20 call sites. 4000 leaves room for steps and links.
-    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider, max_tokens=4000)
+    candidate = Candidate(
+        id="reasoner", tier="frontier", model=model, provider=provider, max_tokens=4000, reasoning_effort=planning_effort(provider, model)
+    )
     task = TaskSpec(id="flow", name="flow", task_type="extraction")
     last = "The reasoning model did not return a flow."
     raw_reply = ""
@@ -489,6 +494,8 @@ def _live_draft(
         if parsed is not None:
             return parsed
         last = "The reasoning model returned output that could not be parsed."
+        # Models that think before answering can use up the limit and cut the reply off.
+        candidate = replace(candidate, max_tokens=_RETRY_REPLY_TOKENS, reasoning_effort=planning_effort(provider, model, retry=True))
     _stop_unparsed_flow(last, raw_reply, cfg, out_dir)
 
 
@@ -510,7 +517,7 @@ def _live_design_draft(
     from model_selector.models import Candidate, TaskSpec
     from model_selector.providers.registry import RouterProvider
 
-    from model_selector.reasoner import log_reasoning_call, resolve_reasoning
+    from model_selector.reasoner import log_reasoning_call, planning_effort, resolve_reasoning
 
     resolved = resolve_reasoning(cfg)
     model = resolved["model"]
@@ -525,7 +532,9 @@ def _live_design_draft(
         + json.dumps({"design": design_text, "call_sites": [_site_ref(site) for site in sites]})
     )
     # Same ceiling as the code-flow draft, so a reconciled design flow is not cut off.
-    candidate = Candidate(id="reasoner", tier="frontier", model=model, provider=provider, max_tokens=4000)
+    candidate = Candidate(
+        id="reasoner", tier="frontier", model=model, provider=provider, max_tokens=4000, reasoning_effort=planning_effort(provider, model)
+    )
     task = TaskSpec(id="flow", name="flow", task_type="extraction")
     last = "The reasoning model did not return a flow."
     raw_reply = ""
@@ -555,6 +564,8 @@ def _live_design_draft(
         if parsed is not None:
             return parsed
         last = "The reasoning model returned output that could not be parsed."
+        # Models that think before answering can use up the limit and cut the reply off.
+        candidate = replace(candidate, max_tokens=_RETRY_REPLY_TOKENS, reasoning_effort=planning_effort(provider, model, retry=True))
     _stop_unparsed_flow(last, raw_reply, cfg, out_dir)
 
 

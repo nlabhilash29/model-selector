@@ -8,6 +8,7 @@ Keys come from environment variables only.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 import os
 import re
 from pathlib import Path
@@ -407,6 +408,7 @@ class ProviderReasoner:
             temperature=0.0,
             max_tokens=4000 if purpose == "candidate suggestion" else 1200,
             output_mode="json",
+            reasoning_effort=planning_effort(self.provider_name, self.model),
         )
         task = TaskSpec(id="reasoner", name="reasoner", task_type="writing")
         last_error = "The reasoning model returned nothing."
@@ -443,6 +445,12 @@ class ProviderReasoner:
             if parsed is not None:
                 return parsed
             last_error = "The reasoning model returned output that could not be parsed."
+            # A model that thinks before answering can use up the limit and cut the reply off.
+            candidate = replace(
+                candidate,
+                max_tokens=max(int(candidate.max_tokens or 0), 12000),
+                reasoning_effort=planning_effort(self.provider_name, self.model, retry=True),
+            )
         raise RuntimeError(f"{last_error} No plan was written.")
 
 
@@ -648,6 +656,17 @@ def _save_reasoning_reply(cfg: dict[str, Any], purpose: str, text: str) -> None:
 
     name = "suggestion-reply.txt" if purpose == "candidate suggestion" else "reasoning-reply.txt"
     safe_write_text(Path(folder) / name, redact_text(str(text)), scrubbed=False)
+
+
+def planning_effort(provider: str, model: str, *, retry: bool = False) -> str | None:
+    """Whether a planning call should think. These calls fill in a fixed JSON form.
+
+    Thinking counts against the reply limit and can cut the form off. Some models
+    think at length by default, so it is off for them, and off for any retry.
+    """
+    if provider != "openrouter":
+        return None
+    return "none" if retry or "deepseek" in str(model).lower() else None
 
 
 def parse_reasoning_json(text: str) -> Any:

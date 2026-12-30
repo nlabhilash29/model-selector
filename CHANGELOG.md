@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Written test cases no longer have product names such as "Active Directory" replaced with made-up people's names.
+- Planning replies are no longer cut off by a model's hidden thinking: it is turned off for DeepSeek, including when it judges answers, and on any retry. A judge failure is no longer reported as the tested model's error.
+- A step with a high score but changing answers is shown as "answers varied", not "No model met the target".
+- Over budget, the first option now also drops to the cheapest models when that is what it takes to fit.
+- The check on written test cases now runs; before, the spend guard always blocked it. The tool says if it cannot run.
+- Extracted fields that differ only in word order, underscores or a possessive ("request_access", "access request") count as the same.
+- A result scored on fewer than 3 test cases is marked as an early result.
+- At the estimate screen a mistyped key asks again instead of ending the run, and the screen says what budget a small run needs.
+- Estimates for long answers no longer assume every reply fills the model's limit.
 - A run that reaches the budget lists the steps and models it did not test, in the terminal and the report.
 - Before a planning call that does not fit, an interactive run offers a bigger budget.
 - The suggested reading model is one the budget can pay for.

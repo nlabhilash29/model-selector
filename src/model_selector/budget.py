@@ -22,6 +22,9 @@ _REASONING_OUTPUT = {"low": 80, "medium": 220, "high": 480}
 _RETRY_FACTOR = 1.2
 _JUDGE_TOKENS = (900, 80)
 _FREE_TEXT = {"summarization", "diagnosis", "writing"}
+# Long answers in real runs reach about 1,100 tokens. Pricing the whole reply limit
+# (4,096 for some models) overstated a run several times over.
+_FREE_TEXT_REPLY = 1500
 
 
 class BudgetExceeded(RuntimeError):
@@ -46,9 +49,9 @@ class BudgetPlan:
 def _tokens_for(task: TaskSpec, cand: Candidate) -> tuple[int, int]:
     inn, out = _TASK_TOKENS.get(task.task_type, (400, 80))
     effort = str(cand.reasoning_effort or "")
-    # Free-text answers often run to the reply limit, so price the limit.
+    # Free-text answers run long, so price a long reply, within the limit.
     if task.task_type in _FREE_TEXT and cand.max_tokens:
-        out = max(out, int(cand.max_tokens))
+        out = max(out, min(int(cand.max_tokens), _FREE_TEXT_REPLY))
     out += _REASONING_OUTPUT.get(effort, 0)
     if cand.max_tokens:
         out = min(out, int(cand.max_tokens) + _REASONING_OUTPUT.get(effort, 0))
