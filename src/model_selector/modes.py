@@ -17,10 +17,11 @@ from model_selector.design import parse_design_file
 from model_selector.engine import run_eval, save_run
 from model_selector.importers.base import import_evals
 from model_selector.infer import infer_task_type, slugify, suggested_grader
-from model_selector.interactive import stdin_is_interactive
+from model_selector.interactive import progress_work, stdin_is_interactive
 from model_selector.models import Candidate, EvalCase, TaskSpec
 from model_selector.pii import scrub
 from model_selector.report.render import write_report
+from model_selector.screens import chosen, print_section
 from model_selector.scanners.scan import scan_repo
 from model_selector.config import estimate_safety_margin, synthetic_count
 from model_selector.mapping import attach_call_sites, attach_sites_to_tasks, load_mapping
@@ -427,10 +428,10 @@ def audit(
         )
     from model_selector.scanners.scan import scan_repos
 
-    from model_selector.interactive import progress
+    from model_selector.interactive import progress_work
 
-    progress("Reading your code…")
-    sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
+    with progress_work("Reading your code…"):
+        sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
     from model_selector.scanners.wrappers import declared_wrappers, manual_call_sites, scan_wrappers
 
     if declared_wrappers(cfg):
@@ -465,7 +466,7 @@ def audit(
                 from model_selector.design import read_design
 
                 design_text = read_design(Path(design_path))
-            progress("Working out your agent's steps…")
+            print_section("Working out your agent's steps", file=__import__("sys").stderr)
             draft_flow(sites, repos, cfg=cfg, offline=False, design_text=design_text, out_dir=out_dir)
             flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir), sites=sites, repos=repos, cfg=cfg)
         except ApprovalRequired as exc:
@@ -1925,14 +1926,20 @@ def _prepare_test_plan(
 
 
 def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, Any]:
+    with progress_work(
+        "Choosing models and writing test cases…", hint="This usually takes 1 to 3 minutes."
+    ):
+        return _live_candidate_plan_now(tasks, cfg)
+
+
+def _live_candidate_plan_now(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, Any]:
     """Ask the reasoning model for candidates. A live run does not use the rule list."""
     from model_selector.live_catalog import build_live_catalog
     from model_selector.reasoner import ensure_reasoning_model, get_reasoner
 
     ensure_reasoning_model(cfg, offline=False, config_path=cfg.get("_config_path"))
-    from model_selector.interactive import progress
+    from model_selector.interactive import progress_work
 
-    progress("Choosing models to test for each kind of work…")
     reasoner = get_reasoner(cfg, offline=False)
     catalog = build_live_catalog(offline=False, live=True)
     catalog = _merge_gateway_lists(catalog)
@@ -2876,7 +2883,7 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
     from model_selector.models import EvalCase
     from model_selector.reasoner import get_reasoner
 
-    from model_selector.interactive import progress
+    from model_selector.interactive import progress_work
 
     from model_selector.case_format import step_format
 
@@ -2897,9 +2904,9 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
     if key in saved and not cfg.get("_fresh_cases"):
         rows = saved[key]
     else:
-        progress("Writing more test cases…")
         try:
-            parsed = get_reasoner(cfg, offline=False)._complete_json(prompt, purpose="test cases")
+            with progress_work(f"Writing test cases: {task.name or task.id}…"):
+                parsed = get_reasoner(cfg, offline=False)._complete_json(prompt, purpose="test cases")
         except RuntimeError as exc:
             # A reply that was paid for but unreadable is not bought again on the next run.
             if "could not be parsed" in str(exc):

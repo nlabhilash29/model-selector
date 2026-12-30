@@ -19,10 +19,33 @@ def bullet() -> str:
     return "•" if console_supports_unicode() else "-"
 
 
+def rule() -> str:
+    return ("─" if console_supports_unicode() else "-") * 60
+
+
+def section_lines(title: str = "") -> list[str]:
+    """A blank gap, a line and a heading, so each part of the screen stands apart."""
+    return ["", "", rule(), *([title] if title else [])]
+
+
+def print_section(title: str = "", *, file=None) -> None:
+    for line in section_lines(title):
+        print(line, file=file or sys.stdout, flush=True)
+
+
+def tick() -> str:
+    return "✓" if console_supports_unicode() else "*"
+
+
+def chosen(text: str, *, file=None) -> None:
+    """Echo what was decided, so scrolling back shows the answers."""
+    print(f"{tick()} {text}", file=file or sys.stdout, flush=True)
+
+
 def next_step_lines(actions: list[tuple[str, str]]) -> list[str]:
     """Return the closing lines every interactive screen must show."""
     mark = bullet()
-    lines = ["Pick one of these as your next step:"]
+    lines = [""]
     for key, text in actions:
         if key == "number" and "budget" in text:
             lines.append(f"  {mark} Type a number in US dollars, like '1' or '0.50', to {text}")
