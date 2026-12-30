@@ -499,3 +499,27 @@ def test_answers_seen_in_a_few_cases_are_not_a_full_list_of_labels():
     listed = TaskSpec(id="c", name="Classify", task_type="pick_one", choices=["billing", "bug", "other"])
     listed = refine_task(listed, _cases("c", 2, "billing"))
     assert listed.choices == ["billing", "bug", "other"] and not case_fits("sales", step_format(listed))
+
+
+def test_a_live_plan_tests_the_steps_as_written(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from model_selector import modes, reasoned_flow, reasoner
+    from model_selector.design import parse_design
+
+    design = Path(__file__).resolve().parents[1] / "examples" / "support-ticket-bot" / "design.md"
+    written = parse_design(design.read_text(encoding="utf-8"))
+    rewrite = {"steps": [{"id": "something-else", "task_type": "writing", "purpose": "rewritten"}]}
+    monkeypatch.setattr(reasoner, "ensure_reasoning_model", lambda *a, **k: None)
+    monkeypatch.setattr(reasoned_flow, "draft_design_flow", lambda *a, **k: rewrite)
+    monkeypatch.setattr(reasoned_flow, "approve_flow", lambda *a, **k: None)
+    out = modes._maybe_reason_plan(written, design_path=design, repos=[], cfg={}, offline=False, out_dir=tmp_path, reason_flow=True)
+    assert [t.id for t in out] == [t.id for t in written]
+    assert out[0].question and out[0].choices
+
+
+def test_a_model_stopped_early_does_not_make_a_step_look_thin():
+    from model_selector.report.render import few_cases_warning
+
+    step = {"evidence": {"candidates": [{"n_cases": 2}, {"n_cases": 5}]}}
+    assert few_cases_warning([step]) is None

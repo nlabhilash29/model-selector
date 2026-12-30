@@ -422,7 +422,7 @@ def refine_task(task: TaskSpec, cases: list[EvalCase], handling: str | None = No
         derived = choices_from_cases(cases)
         known = {str(choice).lower() for choice in task.choices or []}
         # A listed answer stays allowed even when no case uses it.
-        listed = len(known) >= 2 and ((task.custom or {}).get("type_from_code") or {label.lower() for label in derived} <= known)
+        listed = len(known) >= 2 and ((task.custom or {}).get("type_from_code") or {label.lower() for label in derived} < known)
         if derived and not listed:
             task.choices = derived
             task.custom = {**(task.custom or {}), "choices_from_cases": True}

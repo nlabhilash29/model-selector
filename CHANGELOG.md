@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Planning from a design file with real models now tests the steps as you wrote them, not the planning model's rewrite.
 - Fixed before release, from a second review: a full name after an ordinary word ("Hi Priya Sharma") is removed again; saved scores are not reused when the test cases change; reordered phrases are not counted as equal; timed-out and direct Anthropic calls count against the budget.
 - Asking for more test cases shows the cost and waits for your yes before anything is written, then writes up to the number you asked for.
 - `loop` also needs at least 3 test cases to recommend a model. A step that is short of cases asks for cases, not for other models.
