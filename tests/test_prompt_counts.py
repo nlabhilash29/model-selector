@@ -163,7 +163,7 @@ def test_run_plan_total_includes_synthetic_and_judge_costs():
     assert "Write" in screen
     # 2 cases * $0.10 benchmark, plus one synthetic generator call and judge calls.
     assert total > 0.20
-    assert "Estimated cost: about $" in screen
+    assert "Approx. max cost: $" in screen
     assert "Do you want me to run this test?" in screen
 
 

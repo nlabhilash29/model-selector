@@ -1709,7 +1709,7 @@ def _run_plan_screen(
 
     margin = estimate_safety_margin(cfg)
     lines.append(
-        f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f}, includes {margin:.2f}× safety margin)"
+        f"Approx. max cost: {total_text.removeprefix('about ')} (budget ${float(budget or 0):.2f}, includes {margin:.2f}× safety margin)"
     )
     likely = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task, typical=True)[1]
     if total >= 0.01 and likely < total * 0.8:
@@ -3864,7 +3864,7 @@ def _start_another_round(
                 print(f"  {row.get('task_id')}: {model}", flush=True)
         row["suggestions"] = kept
     _costs, total = _checked_plan_costs(cfg, round_tasks, plan, cases_by_task)
-    print(f"Estimated cost for this round: about ${total:.2f}", flush=True)
+    print(f"Approx. max cost for this round: ${total:.2f}", flush=True)
     print("Pick one of these as your next step:", flush=True)
     print("  • Type 'y' to test these models", flush=True)
     print("  • Type 'n' to stop", flush=True)

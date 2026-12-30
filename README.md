@@ -130,8 +130,10 @@ Before anything is sent to a model, the tool removes emails, phone numbers and s
 
 ## Good to know
 
-- Cost estimates are rough. Your budget still caps the spend.
+- Review the test cases every time. The tool writes them, so rules may be invented and expected answers may be debatable.
+- The "approx. max cost" is an estimate, usually above the real bill. Your budget still caps the spend.
 - Azure OpenAI and Gemini have not been tried with real accounts.
+- To run without a terminal, put a budget and targets in a settings file.
 - Behind a company proxy, the tool cannot check where a provider's web address leads. It still only contacts approved providers over a secure connection.
 
 See [open issues](https://github.com/nlabhilash29/model-selector/issues) for what is being worked on.
