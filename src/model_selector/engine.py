@@ -27,7 +27,7 @@ from model_selector.models import (
     TaskDecision,
     TaskSpec,
 )
-from model_selector.pii import scrub
+from model_selector.pii import case_for_sending
 from model_selector.providers.base import Provider, get_provider, render_prompt
 from model_selector.interactive import progress_work, report_progress
 from model_selector.screens import print_section
@@ -668,10 +668,8 @@ def _run_candidate(
                 continue
             graded = case
             shown_expected = case.expected
-            if str(case.source or "") not in {"synthetic", "example", "design", "reasoning-model", "edited"}:
-                from model_selector.pii import redact_real_case
-
-                _safe, redacted_expected = redact_real_case(case.input, case.expected)
+            if str(case.source or "") not in {"synthetic", "reasoning-model"}:
+                _safe, redacted_expected = case_for_sending(case)
                 shown_expected = redacted_expected
                 graded = EvalCase(
                     id=case.id,
@@ -907,7 +905,7 @@ def _score_case(
 
         with call_purpose("judge"):
             guard_model_call(judge, purpose="judge")
-            judged_input = case.input if str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"} else scrub(case.input)
+            judged_input = case_for_sending(case)[0]
             judged = provider.complete(judge, task, judged_input, prompt)
         tracker.add(
             billed_cost(
@@ -1019,13 +1017,8 @@ def _accuracy_bar(task: TaskSpec, cfg: dict[str, Any]) -> float:
 
 
 def _case_input_for_model(case: EvalCase) -> Any:
-    """Written cases are sent as written. Real log cases are redacted."""
-    if str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"}:
-        return case.input
-    from model_selector.pii import redact_real_case
-
-    safe_input, _expected = redact_real_case(case.input, case.expected)
-    return safe_input
+    """Written cases are sent as written. Your own cases, edited ones included, are redacted."""
+    return case_for_sending(case)[0]
 
 
 def _synthetic_only(cases: list[EvalCase]) -> bool:

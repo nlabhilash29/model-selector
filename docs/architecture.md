@@ -28,6 +28,7 @@ Watch reloads the committed evals and the current decision file, re-runs, and em
 | `importers/` | promptfoo YAML, JSONL, Braintrust, DeepEval |
 | `synth.py` | Synthetic cases from user examples; sample-approval file |
 | `pii.py` | Email, phone, and name heuristics |
+| `safe_pr.py` | Plans, tries and writes the changes a pull request offers; `safe_pr_python.py` and `safe_pr_js.py` make the edits |
 | `catalog/` | Versioned candidate catalog; priors, optional live gateway prices |
 | `suggest.py` | Per-task candidate suggestions and editable test plan |
 | `live_catalog.py` | Catalog view with prices and context sizes for suggestion |

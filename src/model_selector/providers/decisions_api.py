@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 from model_selector.models import Candidate, ModelOutput, TaskSpec
-from model_selector.pii import scrub_secrets as scrub
+from model_selector.pii import scrub_for_sending as scrub
 from model_selector.providers.http_util import env_key, post_json
 from model_selector.providers.model_ids import native_model_id
 
@@ -74,6 +74,11 @@ def build_questions(task: TaskSpec) -> dict[str, Any]:
             }
         return questions
     raise ValueError(f"Decision adapter does not serve task type {task.task_type}")
+
+
+def _clean_questions(questions: dict[str, Any]) -> dict[str, Any]:
+    """Clean the wording. The criteria are answer labels and must come back unchanged."""
+    return {key: {**row, "instructions": scrub(row.get("instructions") or "")} for key, row in questions.items()}
 
 
 def parse_decision_response(task: TaskSpec, data: dict[str, Any], latency_ms: float) -> ModelOutput:
@@ -161,7 +166,9 @@ class DecisionsClient:
     def decide(self, candidate: Candidate, task: TaskSpec, case_input: Any) -> ModelOutput:
         if not self.api_key:
             return ModelOutput(error="missing OPENROUTER_API_KEY", reached_provider=False)
-        state = scrub(case_input)
+        # Everything below, including the options to rank, is taken from the cleaned input.
+        case_input = scrub(case_input)
+        state = case_input
         if isinstance(state, str):
             state = f"<<<UNTRUSTED STATE>>>\n{state}\n<<<END UNTRUSTED STATE>>>"
         elif isinstance(state, dict):
@@ -184,7 +191,7 @@ class DecisionsClient:
         payload: dict[str, Any] = {
             "model": native_model_id(candidate.model, candidate.provider or "openrouter-decisions"),
             "state": state if isinstance(state, (str, dict, list)) else str(state),
-            "questions": build_questions(task_for_q),
+            "questions": _clean_questions(build_questions(task_for_q)),
         }
         if candidate.provider_pin:
             payload["provider"] = {"only": [candidate.provider_pin], "allow_fallbacks": False}

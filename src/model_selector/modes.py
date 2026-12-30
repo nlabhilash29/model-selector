@@ -21,7 +21,7 @@ from model_selector.interactive import progress_work, stdin_is_interactive
 from model_selector.models import Candidate, EvalCase, TaskSpec
 from model_selector.pii import scrub
 from model_selector.report.render import write_report
-from model_selector.screens import chosen, print_next_steps, print_section
+from model_selector.screens import chosen, print_next_steps, print_section, tick
 from model_selector.scanners.scan import scan_repo
 from model_selector.config import estimate_safety_margin, synthetic_count
 from model_selector.mapping import attach_call_sites, attach_sites_to_tasks, load_mapping
@@ -848,6 +848,7 @@ def apply(
     from model_selector.planhash import hash_file, plan_hash
 
     from model_selector.runstate import steps_match
+    from model_selector.safe_pr import check_estimate
 
     decisions_path = Path(decisions_path).expanduser().resolve()
     out_dir = Path(out_dir).expanduser().resolve()
@@ -913,13 +914,29 @@ def apply(
             repo_out = Path(out_dir) / "repos" / item.name
             written["repos"][str(item)] = apply_adapters(repo_doc, repo_out, names=adapters or ["code"], repo=item)
     if open_pr:
-        require("pr", {"repo": str(repo) if repo else None, "repos": [str(path) for path in repos], "merge": False})
+        checks = [check_estimate(_doc_for(doc, item, repos), item) for item in repos]
+        require(
+            "pr",
+            {
+                "repo": str(repo) if repo else None,
+                "repos": [str(path) for path in repos],
+                "merge": False,
+                "test_requests": sum(count for count, _ in checks),
+                "estimated_cost_usd": sum(cost for _, cost in checks),
+            },
+        )
         if len(repos) <= 1:
+            if repo and not _write_safe_patch(doc, repo, out_dir, written):
+                written["pull_request"] = "No change is safe to offer, so no pull request was opened."
+                written["merged"] = False
+                return written
             written["pull_request"] = _open_review_pr(repo, out_dir, written)
         else:
             opened = []
             for item in repos:
                 repo_written = (written.get("repos") or {}).get(str(item)) or {}
+                if not _write_safe_patch(_decisions_for_repo(doc, item), item, Path(out_dir) / "repos" / item.name, repo_written):
+                    continue
                 patch = Path(repo_written.get("code") or "")
                 if not patch.exists() or "--- a/" not in patch.read_text(encoding="utf-8"):
                     continue
@@ -927,6 +944,28 @@ def apply(
             written["pull_request"] = "\n".join(opened)
         written["merged"] = False
     return written
+
+
+def _doc_for(doc: dict[str, Any], repo: Path, repos: list[Path]) -> dict[str, Any]:
+    return doc if len(repos) <= 1 else _decisions_for_repo(doc, repo)
+
+
+def _write_safe_patch(doc: dict[str, Any], repo: Path, out_dir: Path, written: dict[str, str]) -> bool:
+    """Replace the review patch with the changes that were tried and work. False when none is left."""
+    from model_selector.safe_pr import prepare, pull_request_body, summary_lines
+
+    changes = prepare(doc, repo)
+    if changes.practice:
+        return True  # Pretend models: the review patch is only for show.
+    print("\n".join(summary_lines(changes)), file=__import__("sys").stderr)
+    if not changes.offered or not changes.patch:
+        return False
+    patch = Path(written.get("code") or Path(out_dir) / "model-selector.patch")
+    patch.write_bytes(changes.patch.encode("utf-8"))
+    review = Path(written.get("review") or Path(out_dir) / "apply-review.md")
+    review.write_text(pull_request_body(changes, doc), encoding="utf-8")
+    written["code"], written["review"] = str(patch), str(review)
+    return True
 
 
 def _print_write_diff(diff_text: str, diff_path: Path, *, limit: int = 80) -> str:
@@ -2259,6 +2298,7 @@ def _drop_unreachable(suggestions: list[dict[str, Any]]) -> tuple[list[dict[str,
 
 def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> None:
     from model_selector.cases_file import _source_label
+    from model_selector.pii import case_for_sending
 
     by_task: dict[str, list] = {}
     for row in run.get("results") or []:
@@ -2284,10 +2324,11 @@ def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_tas
                             "error": match.get("error"),
                         }
                     )
+            shown_input, shown_expected = case_for_sending(case)
             rows.append(
                 {
-                    "input": case.input,
-                    "expected": case.expected,
+                    "input": shown_input,
+                    "expected": shown_expected,
                     "from": _source_label(case),
                     "answers": answers,
                 }
@@ -2298,7 +2339,7 @@ def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_tas
 def _fakify_written_cases(cases_by_task: dict[str, list]) -> None:
     from model_selector.pii import fakify_written_case
 
-    written = {"synthetic", "example", "design", "reasoning-model", "edited", ""}
+    written = {"synthetic", "example", "design", "reasoning-model", ""}
     for cases in cases_by_task.values():
         for case in cases:
             if str(getattr(case, "source", "") or "") not in written:
@@ -2627,7 +2668,19 @@ def _may_pad(cfg: dict[str, Any]) -> bool:
 
 def _written_inputs(cases: list) -> list[str]:
     """Inputs the model may be told not to repeat. The person's own cases are not sent for this."""
-    return [str(case.input) for case in cases if not _user_case(case) and str(case.source or "") != "log"]
+    from model_selector.pii import disguise_example, fakify_written_case
+
+    shown = []
+    for case in cases:
+        source = str(case.source or "")
+        if _user_case(case) or source == "log":
+            continue
+        # Never show "[NAME]" here: the model copies it into the cases it writes next.
+        hide = (lambda value: fakify_written_case(value, None, invented=True)) if source in {"synthetic", "reasoning-model"} else (
+            lambda value: disguise_example(value, None)
+        )
+        shown.append(str(hide(case.input)[0]))
+    return shown
 
 
 def _extra_cases(task, current: list, target: int, cfg: dict[str, Any]) -> list:
@@ -2958,11 +3011,12 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
         f"Step: {task.name}. Purpose: {task.description or task.name}. "
         f"Prompt: {fmt.get('prompt') or ''}. Output: {fmt.get('kind')}. "
         f"Labels: {fmt.get('labels') or []}. JSON keys: {fmt.get('keys') or []}. "
-        "The expected output must use those labels, those JSON keys, or free text."
+        "The expected output must use those labels, those JSON keys, or free text. "
+        "Give people made-up full names, never a placeholder such as [NAME]."
     )
     have = cfg.get("_have_inputs") or []
     if have:
-        prompt += f" Do not repeat these inputs: {json.dumps([scrub(text) for text in have])}"
+        prompt += f" Do not repeat these inputs: {json.dumps(have)}"
     saved = _saved_more_cases(cfg)
     key = hashlib.sha256(f"{cfg.get('reasoning_model')}\n{prompt}".encode("utf-8")).hexdigest()
     if key in saved and not cfg.get("_fresh_cases"):
@@ -3695,26 +3749,25 @@ def _offer_next_round(
 
 
 def _offer_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
-    from model_selector.interactive import ask, stdin_is_interactive
+    from model_selector.pr_screen import offer
 
-    if not stdin_is_interactive():
-        return
-    picks = [row for row in run.get("decisions") or [] if (row.get("pick") or {}).get("model")]
-    if not picks:
-        print("No step has a model that met every must-meet target, so there is no pull request to prepare.", flush=True)
-        return
-    print_section("What next?")
-    print_next_steps([("p", "prepare a pull request with these model changes"), ("n", "stop")])
-    answer = ask("Next choice: ", optional=True).strip().lower()
-    if answer not in {"p", "pr"}:
-        print("Stopped. The report is saved. No pull request was opened.", flush=True)
-        return
-    print("This will create a branch in the agent repo and change only the steps that met every target.", flush=True)
-    confirm = ask("Type 'y' to prepare the pull request: ", optional=True).strip().lower()
-    if confirm not in {"y", "yes"}:
-        print("Stopped. Nothing was pushed and no pull request was opened.", flush=True)
-        return
-    _prepare_pull_request(run, repo=repo, out_dir=out_dir, decisions_path=decisions_path)
+    offer(run, repo=repo, out_dir=out_dir, decisions_path=decisions_path)
+
+
+def _safe_changes(
+    run: dict[str, Any], *, repo: Path, decisions_path: Path, exclude: set[str] | None = None, quiet: bool = False
+):
+    """Plan and try each change, and say in plain lines what will and will not be in the pull request."""
+    from model_selector.safe_pr import prepare, summary_lines
+
+    picks = [task.get("pick") or {} for task in run.get("decisions") or []]
+    if any(pick.get("model") and pick.get("provider") != "mock" for pick in picks):
+        print("Checking each change with one small test request (under a cent a step)...", flush=True)
+    with progress_work("Trying each change…"):
+        changes = prepare(run, Path(repo), decisions_path=decisions_path, exclude=exclude or ())
+    if not quiet:
+        print("\n".join(summary_lines(changes)), flush=True)
+    return changes
 
 
 def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) -> Path | None:
@@ -3794,29 +3847,60 @@ def _push_review_branch(branch_dir: Path, body_file: Path, title: str) -> str:
     return (result.stdout or "").strip() or "The pull request was opened."
 
 
-def _prepare_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
+def _prepare_pull_request(
+    run: dict[str, Any],
+    *,
+    repo: Path,
+    out_dir: Path,
+    decisions_path: Path,
+    changes: Any = None,
+    exclude: set[str] | None = None,
+    approved: bool = False,
+) -> None:
+    """Commit the safe changes on a branch. `changes` is a safe_pr.SafeChanges; `exclude` holds step ids to leave out."""
     from model_selector.interactive import ask
+    from model_selector.safe_pr import pull_request_body
 
     repo = Path(repo)
-    if not (repo / ".git").exists():
-        print(f"{repo} is not a git repository. The patch was written, and no pull request was opened.", flush=True)
-        apply(decisions_path, out_dir=Path(out_dir) / "adapters", repo=repo, open_pr=False)
+    if changes is None:
+        changes = _safe_changes(run, repo=repo, decisions_path=decisions_path, exclude=exclude)
+    elif exclude:
+        changes = changes.without(exclude)
+    if not changes.offered or not changes.patch:
+        print("No change is safe to offer, so no branch or pull request was made.", flush=True)
         return
-    from model_selector.gates import current
-
-    current().flags.add("write")
-    written = apply(decisions_path, out_dir=Path(out_dir) / "adapters", repo=repo, open_pr=False)
-    title = "Use the models that met the targets"
-    body = _pull_request_body(run, Path(out_dir) / "report.md")
     pr_dir = Path(out_dir) / "pr"
     pr_dir.mkdir(parents=True, exist_ok=True)
+    patch_path = pr_dir / "changes.patch"
+    patch_path.write_bytes(changes.patch.encode("utf-8"))
+    if not (repo / ".git").exists():
+        print(f"{repo} is not a git repository. The patch is in {patch_path}, and no pull request was opened.", flush=True)
+        return
+    from model_selector.gates import current, require
+
+    current().flags.add("write")
+    # On the pull request screen the code is shown only when asked for.
+    diff_preview = "" if approved else _print_write_diff(changes.patch, patch_path)
+    require(
+        "write",
+        {
+            "tasks": len(changes.offered),
+            "repo": str(repo),
+            "open_pr": True,
+            "diff_lines": changes.patch.count("\n"),
+            "diff_path": str(patch_path),
+            "diff_preview": diff_preview,
+        },
+    )
+    title = "Use the models that met the targets"
+    body = pull_request_body(changes, run)
     (pr_dir / "pr-title.txt").write_text(title + "\n", encoding="utf-8")
     (pr_dir / "pr-body.md").write_text(body, encoding="utf-8")
-    branch_dir = _commit_review_branch(repo, Path(out_dir) / "adapters", written)
+    branch_dir = _commit_review_branch(repo, Path(out_dir) / "adapters", {"code": str(patch_path)})
     if branch_dir is None:
         return
     test_cmd = _known_test_command(branch_dir)
-    if not test_cmd:
+    if not test_cmd and not approved:
         typed = ask("Test command for this repo, or press Enter to skip: ", optional=True).strip()
         test_cmd = typed
     if test_cmd:
@@ -3826,7 +3910,7 @@ def _prepare_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, dec
         if run_repo_tests(test_cmd, cwd=branch_dir) != 0:
             print("The tests failed. No pull request was opened.", flush=True)
             return
-    send = ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()
+    send = "y" if approved else ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()
     commands = (
         "git push -u origin model-selector/apply-decisions\n"
         f"gh pr create --title {title!r} --body-file {pr_dir / 'pr-body.md'}"
@@ -3836,6 +3920,11 @@ def _prepare_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, dec
         print(commands, flush=True)
         return
     opened = _push_review_branch(branch_dir, pr_dir / "pr-body.md", title)
+    if approved and opened.startswith("http"):
+        count = len(changes.offered)
+        noun = "change" if count == 1 else "changes"
+        print(f"\n{tick()} Pull request opened with {count} {noun}. Review it before merging:\n    {opened}", flush=True)
+        return
     print(opened, flush=True)
     if "not opened" in opened.lower() or "not GitHub" in opened or "not installed" in opened.lower():
         print(commands, flush=True)
