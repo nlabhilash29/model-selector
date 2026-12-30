@@ -139,8 +139,12 @@ def test_the_check_sends_the_settings_the_code_sends(tmp_path, sent):
 def test_the_new_code_never_falls_back_to_the_old_key(tmp_path, sent):
     for name, source in {"a.py": OPENAI_CLIENT, "b.py": ANTHROPIC_CLIENT}.items():
         changes = safe_pr.prepare(_run(_step(tmp_path, name, name, source)), tmp_path)
-        # None would make the SDK read OPENAI_API_KEY and send it to OpenRouter.
-        assert 'api_key=os.environ.get("OPENROUTER_API_KEY", "")' in changes.patch
+        # None would make the SDK read the old key and send it to OpenRouter.
+        if name == "a.py":
+            assert 'api_key=os.environ.get("OPENROUTER_API_KEY", "")' in changes.patch
+        else:
+            # Anthropic's library: an empty key, and the OpenRouter key as a bearer token.
+            assert 'api_key=""' in changes.patch and '"Bearer " + os.environ.get("OPENROUTER_API_KEY", "")' in changes.patch
 
 
 SHARED = OPENAI_CLIENT + '''

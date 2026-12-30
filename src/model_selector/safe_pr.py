@@ -502,9 +502,12 @@ def _headers(request: dict[str, Any], key: str) -> dict[str, str]:
     headers = {"Content-Type": "application/json"}
     if not request["shape"].startswith("messages"):
         return {**headers, "Authorization": f"Bearer {key}"}
-    headers.update({"anthropic-version": "2023-06-01", "x-api-key": key})
-    if request["provider"] != "anthropic":
-        headers["Authorization"] = f"Bearer {key}"
+    headers["anthropic-version"] = "2023-06-01"
+    if request["provider"] == "anthropic":
+        headers["x-api-key"] = key
+    else:
+        # Exactly what the rewritten code sends: an empty x-api-key and the key as a bearer token.
+        headers.update({"x-api-key": "", "Authorization": f"Bearer {key}"})
     return headers
 
 

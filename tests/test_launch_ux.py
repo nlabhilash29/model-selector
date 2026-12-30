@@ -78,3 +78,13 @@ def test_the_current_model_is_tested_and_never_trimmed(monkeypatch):
     plan = {"tasks": [{"task_id": "s", "suggestions": kept + [{"model": "b"}, {"model": "c"}]}]}
     trimmed = modes._cheaper_plan({}, [task], plan, {}, 1)
     assert any(item.get("role") == "current" for item in trimmed[0]["s"])
+
+
+def test_a_current_model_that_is_no_longer_offered_is_named(monkeypatch):
+    from model_selector import modes
+    from model_selector.models import TaskSpec
+
+    task = TaskSpec(id="s", name="Classify", task_type="pick_one", choices=["a", "b"])
+    plan = {"tasks": [{"task_id": "s", "suggestions": [], "current_unavailable": "anthropic/claude-sonnet-4"}]}
+    screen, _total = modes._run_plan_screen({"budget_usd": 1.0, "offline": True}, [task], plan, {"s": []})
+    assert "not offered on your connections" in " ".join(screen.split())

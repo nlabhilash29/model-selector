@@ -475,9 +475,11 @@ def _new_settings(family: str, target: Target) -> list[tuple[tuple[str, ...], st
     if target.provider not in bases:
         raise LeaveOut(f"The library this code uses cannot call models at {target.label}.")
     key = f'os.environ.get("{target.key_env}", "")'
-    settings = [(BASE_NAMES, "base_url", f'"{bases[target.provider]}"'), (KEY_NAMES, "api_key", key)]
-    if family == "anthropic" and target.provider != "anthropic":
-        # Older versions of this SDK send the key in another header, which other services may not read.
+    # OpenRouter sends a request carrying a key in "x-api-key" only to Anthropic, so other models fail.
+    # The key goes as a bearer token instead. The empty string stops the SDK reading ANTHROPIC_API_KEY.
+    bearer = family == "anthropic" and target.provider != "anthropic"
+    settings = [(BASE_NAMES, "base_url", f'"{bases[target.provider]}"'), (KEY_NAMES, "api_key", '""' if bearer else key)]
+    if bearer:
         settings.append((("default_headers",), "default_headers", '{"Authorization": "Bearer " + ' + key + "}"))
     return settings
 

@@ -1736,7 +1736,7 @@ def _run_plan_screen(
         lines += _wrap_plan_line(f"{number}. {shown}", 80, cont="   ")
         lines += _field("Approx. max cost", _money(float(plan_costs.get(task.id) or 0.0)))
         lines += _field("Models selected", ", ".join(models) or "no model")
-        note = judge_note(step_format(task))
+        note = "the order of the options" if task.task_type == "rank" else judge_note(step_format(task))
         for start, short in (
             ("Answers are judged against these labels: ", "the labels "),
             ("Answers are judged on the JSON fields ", "the fields "),
@@ -1768,6 +1768,18 @@ def _run_plan_screen(
     lines += ["", "Notes"]
     for note in notes:
         lines += _wrap_plan_line(f"  {mark} {note}", 80, cont="    ")
+    missing: dict[str, list[str]] = {}
+    for number, task in enumerate(tasks, start=1):
+        named = str((by_id.get(task.id) or {}).get("current_unavailable") or "")
+        if named:
+            missing.setdefault(plain_model_name(named), []).append(str(number))
+    for name, numbers in missing.items():
+        label = "step" if len(numbers) == 1 else "steps"
+        lines += _wrap_plan_line(
+            f"  {mark} {name}, used now in {label} {', '.join(numbers)}, is not offered on your connections, so it is not compared.",
+            80,
+            cont="    ",
+        )
     skipped = _skipped_models(tasks, test_plan)
     if skipped:
         noun = "model" if len(skipped) == 1 else "models"
@@ -2017,8 +2029,11 @@ def _live_candidate_plan_now(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict
         if len([item for item in kept if str((item.get("candidate") or {}).get("model") or "") != "code"]) < 2:
             kept.extend(_fallback_candidates(task, catalog, kept))
         kept = _with_current_model(task, kept)
+        named = next((str(site["model"]) for site in task.call_sites or [] if isinstance(site, dict) and site.get("model")), "")
+        untestable = "" if not named or any(item.get("role") == "current" for item in kept) else named
         plans.append(
             {
+                "current_unavailable": untestable,
                 "task_id": task.id,
                 "task_type": task.task_type,
                 "suggestions": kept,

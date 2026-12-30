@@ -373,8 +373,10 @@ def _new_settings(family: str, target: Target) -> dict[str, str]:
         raise LeaveOut(f"The library this code uses cannot call models at {target.label}.")
     # The fallback matters: with an undefined key the SDK would send the key of the old service.
     key = f'process.env.{target.key_env} ?? ""'
-    settings = {"baseURL": f'"{bases[target.provider]}"', "apiKey": key}
-    if family == "anthropic" and target.provider != "anthropic":
+    bearer = family == "anthropic" and target.provider != "anthropic"
+    # See safe_pr_python: a key in "x-api-key" would restrict OpenRouter to Anthropic's own models.
+    settings = {"baseURL": f'"{bases[target.provider]}"', "apiKey": '""' if bearer else key}
+    if bearer:
         settings["defaultHeaders"] = f"{{ Authorization: `Bearer ${{process.env.{target.key_env}}}` }}"
     return settings
 
