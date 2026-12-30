@@ -49,7 +49,7 @@ def _menu(changes: Any, chosen: list[Any]) -> None:
     print_next_steps(actions)
 
 
-def offer(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
+def offer(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path, chosen: bool = False) -> None:
     from model_selector import modes
     from model_selector.interactive import ask, stdin_is_interactive
 
@@ -58,11 +58,12 @@ def offer(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Pat
     if not [row for row in run.get("decisions") or [] if (row.get("pick") or {}).get("model")]:
         print("No step has a model that met every must-meet target, so there is no pull request to prepare.", flush=True)
         return
-    print_section("What next?")
-    print_next_steps([("p", "prepare a pull request with these model changes"), ("n", "stop")])
-    if ask("Next choice: ", optional=True).strip().lower() not in {"p", "pr"}:
-        print("Stopped. The report is saved. No pull request was opened.", flush=True)
-        return
+    if not chosen:  # Otherwise the person already asked for a pull request.
+        print_section("What next?")
+        print_next_steps([("p", "prepare a pull request with these model changes"), ("n", "stop")])
+        if ask("Next choice: ", optional=True).strip().lower() not in {"p", "pr"}:
+            print("Stopped. The report is saved. No pull request was opened.", flush=True)
+            return
     print_section("Checking the changes")
     changes = modes._safe_changes(run, repo=repo, decisions_path=decisions_path, quiet=True)
     skipped: set[str] = set()

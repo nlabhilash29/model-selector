@@ -729,7 +729,9 @@ def audit(
     choice = _offer_next_round(run, cfg, tasks=tasks, cases_by_task=cases_by_task, test_plan=test_plan, out_dir=out_dir, offline=offline)
     repo_path = Path(repo) if not isinstance(repo, list) else Path(repo[0])
     if choice == "pr":
-        _prepare_pull_request(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path)
+        from model_selector.pr_screen import offer
+
+        offer(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path, chosen=True)
     elif choice != "stop":
         _offer_pull_request(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path)
     adapters = apply_adapters(read_decisions(decisions_path), out_dir / "adapters", repo=repo)
@@ -3620,9 +3622,10 @@ def _save_answers(out_dir: Path, run: dict[str, Any]) -> None:
 
 
 def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None:
-    print("", flush=True)
-    print("Results", flush=True)
-    for task in run.get("decisions") or []:
+    print_section("Results")
+    for number, task in enumerate(run.get("decisions") or [], start=1):
+        if number > 1:
+            print("", flush=True)
         name = task.get("group_name") or task.get("task_id")
         pick_row = task.get("pick") or {}
         evidence = task.get("evidence") or {}
@@ -3698,6 +3701,7 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
             note = _empty_answers_note(row)
             if note:
                 print(f"  {note.replace('**Empty answers:** ', '')}", flush=True)
+    print_section("Summary")
     _print_run_outcome_summary(run)
     if run.get("not_tested"):
         print("Not tested, so the results are incomplete:", flush=True)
@@ -3705,7 +3709,7 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
             print(f"  {row['step']}: {row['reason']}.", flush=True)
     spent = (run.get("budget") or {}).get("spent_usd") or 0.0
     print(f"Total spend: ${float(spent):.4f}", flush=True)
-    report_path = (reports or {}).get("markdown") or (reports or {}).get("md") or "report.md"
+    report_path = (reports or {}).get("html") or (reports or {}).get("markdown") or "report.html"
     print(f"Full report: {report_path}", flush=True)
     print("Each model's answers and scores are in answers.json.", flush=True)
 
@@ -3817,7 +3821,7 @@ def _safe_changes(
     from model_selector.safe_pr import prepare, summary_lines
 
     picks = [task.get("pick") or {} for task in run.get("decisions") or []]
-    if any(pick.get("model") and pick.get("provider") != "mock" for pick in picks):
+    if not quiet and any(pick.get("model") and pick.get("provider") != "mock" for pick in picks):
         print("Checking each change with one small test request (under a cent a step)...", flush=True)
     with progress_work("Trying each change…"):
         changes = prepare(run, Path(repo), decisions_path=decisions_path, exclude=exclude or ())
