@@ -1604,7 +1604,7 @@ def _cheaper_plan(
             suggestions,
             key=lambda item: _checked_plan_costs(cfg, task, {"tasks": [{**row, "suggestions": [item]}]}, cases_by_task)[1],
         )
-        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:keep]]
+        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:keep] or item.get("role") == "current"]
         changed = True
     if not changed:
         return None
@@ -1723,7 +1723,8 @@ def _run_plan_screen(
             model = str(cand.get("model") or suggestion.get("model") or "")
             provider = str(cand.get("provider") or suggestion.get("provider") or "")
             tier = cand.get("tier") or cand.get("class")
-            models.append(plain_model_name(model, str(tier) if tier is not None else None, provider))
+            shown_model = plain_model_name(model, str(tier) if tier is not None else None, provider)
+            models.append(shown_model + (" (your current model)" if suggestion.get("role") == "current" else ""))
         agents = []
         for site in task.call_sites or []:
             agent = str(site.get("agent") or "")
@@ -2015,6 +2016,7 @@ def _live_candidate_plan_now(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict
         dropped.extend(unlisted)
         if len([item for item in kept if str((item.get("candidate") or {}).get("model") or "") != "code"]) < 2:
             kept.extend(_fallback_candidates(task, catalog, kept))
+        kept = _with_current_model(task, kept)
         plans.append(
             {
                 "task_id": task.id,
@@ -3135,6 +3137,45 @@ def _is_placeholder(case: Any) -> bool:
         expected = case.get("expected")
     text = str(expected or "").strip().lower()
     return text in {"", "placeholder expected output", "unknown"}
+
+
+def _current_model_candidate(task: TaskSpec) -> dict[str, Any] | None:
+    """The model the step uses now, so a recommendation can be compared with it."""
+    named = next((str(site["model"]) for site in task.call_sites or [] if isinstance(site, dict) and site.get("model")), "")
+    if not named:
+        return None
+    reachable = _reachable_providers()
+    vendor = "anthropic" if "claude" in named else "openai" if named.startswith(("gpt", "o1", "o3", "o4")) else ""
+    found: tuple[str, str] | None = None
+    if "openrouter" in reachable:
+        for model in (named, f"{vendor}/{named}" if vendor and "/" not in named else named):
+            if "/" in model and _model_on_openrouter(model):
+                found = (model, "openrouter")
+                break
+    if found is None and vendor and vendor in reachable:
+        found = (named.split("/")[-1], vendor)
+    if found is None:
+        return None
+    model, provider = found
+    return {
+        "model": model,
+        "provider": provider,
+        "role": "current",
+        "why": "This is what the step uses now.",
+        "candidate": {"id": f"{task.id}:current:{model}", "model": model, "provider": provider, "tier": "frontier", "max_tokens": 1024},
+    }
+
+
+def _with_current_model(task: TaskSpec, kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    current = _current_model_candidate(task)
+    if current is None:
+        return kept
+    name = current["model"].split("/")[-1]
+    for item in kept:
+        if str((item.get("candidate") or {}).get("model") or item.get("model") or "").split("/")[-1] == name:
+            item["role"] = "current"
+            return kept
+    return [current, *kept]
 
 
 def _fallback_candidates(task: TaskSpec, catalog: dict[str, Any], kept: list[dict[str, Any]]) -> list[dict[str, Any]]:

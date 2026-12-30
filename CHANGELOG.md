@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- New report page: the recommendation first, then each step's models and test cases.
+- Each setup question and section is separated, options read "Type ... to ...", and a ranking order can be typed.
+- One screen shows which services are connected and lets you add others.
+- The default speed target is 200 ms, preferred.
+- Every wait shows a running line; each model shows how many answers it has given. A model that does not answer twice in a row is dropped.
+- Your current model is tested alongside the others.
+- The pull request screen shows each change, lets you leave steps out, and ends with a link.
+- `model-selector --version`; version 0.1.1.
 - A pull request now changes where each request is sent as well as the model name, and tries each change with one small request first. A step that fails or cannot be changed safely is left out with the reason.
 - Full names and phone numbers in test cases you edit by hand are removed before they are sent, on every service.
 - Written test cases no longer mix invented names with "[NAME]".

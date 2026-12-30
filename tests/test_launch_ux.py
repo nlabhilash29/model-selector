@@ -63,3 +63,18 @@ def test_a_wait_inside_a_wait_does_not_start_a_second_line(monkeypatch, capsys):
         with progress_work("inner"):
             pass
     assert "outer" in capsys.readouterr().out
+
+
+def test_the_current_model_is_tested_and_never_trimmed(monkeypatch):
+    from model_selector import modes
+    from model_selector.models import TaskSpec
+
+    monkeypatch.setattr(modes, "_reachable_providers", lambda: {"openrouter"})
+    monkeypatch.setattr(modes, "_model_on_openrouter", lambda model: True)
+    task = TaskSpec(id="s", name="S", task_type="pick_one", call_sites=[{"model": "openai/gpt-4o"}])
+    kept = modes._with_current_model(task, [{"model": "vendor/small", "candidate": {"model": "vendor/small"}}])
+    assert kept[0]["role"] == "current" and kept[0]["candidate"]["model"] == "openai/gpt-4o"
+    monkeypatch.setattr(modes, "_checked_plan_costs", lambda cfg, t, plan, c: ({}, float(len(plan["tasks"][0]["suggestions"]))))
+    plan = {"tasks": [{"task_id": "s", "suggestions": kept + [{"model": "b"}, {"model": "c"}]}]}
+    trimmed = modes._cheaper_plan({}, [task], plan, {}, 1)
+    assert any(item.get("role") == "current" for item in trimmed[0]["s"])

@@ -187,6 +187,8 @@ def _build(changes: SafeChanges, *, exclude: set[str], check: bool, on_step=None
                 raise LeaveOut("A simple rule is enough for this step, so there is no model to change.")
             if not pick.get("model"):
                 raise LeaveOut(_no_pick_reason(task))
+            if step.old_model and step.old_model.split("/")[-1].lower() == str(pick.get("model")).split("/")[-1].lower():
+                raise LeaveOut("The best model is the one it already uses, so nothing changes.")
             if changes.practice:
                 continue
             if _pretend(pick):
