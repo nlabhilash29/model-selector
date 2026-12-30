@@ -96,7 +96,7 @@ jobs:
           run() {
             name=$1; budget=$2; command=$3; cfg=$4
             mkdir -p $W/$name; cp $W/design.md $W/$name/
-            if timeout 600 .venv/bin/model-selector $command $W/$name/design.md --config $cfg --budget $budget --cases-per-step 3 --out $W/$name/out $A < /dev/null > $W/$name.log 2>&1; then echo "== $name: ran"; else echo "== $name: FAILED"; status=1; fi
+            if timeout 600 .venv/bin/model-selector $command $W/$name/design.md --config $cfg --budget $budget --cases-per-step 4 --out $W/$name/out $A < /dev/null > $W/$name.log 2>&1; then echo "== $name: ran"; else echo "== $name: FAILED"; status=1; fi
             grep -a "^error\|Traceback\|Dropped\|not available" $W/$name.log | head -8
             grep -E "Spent:|^\||Why calls failed|Empty answers|Pick" $W/$name/out/report.md 2>/dev/null | cut -c1-220
             grep -aE "Dropped|skipped|not listed|availab|Unscored" $W/$name.log | head -8
