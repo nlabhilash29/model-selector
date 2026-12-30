@@ -13,12 +13,15 @@ from model_selector.modes import apply, audit, plan, rerun, suggest, watch
 from model_selector.privacy import cleanup_data, safe_error
 from model_selector.report.render import write_report
 
+from model_selector import __version__
+from model_selector.screens import print_section
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="model-selector",
         description="Decide which model to use for each task, against your own quality bar.",
     )
+    parser.add_argument("--version", action="version", version=f"model-selector {__version__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_suggest = sub.add_parser("suggest", help="Propose candidates and write an editable test plan")
@@ -397,8 +400,21 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.cmd == "audit" and isinstance(result, dict) and result.get("report"):
         return 0
-    print(json.dumps(_public_result(result), indent=2, default=str))
+    _print_result(_public_result(result))
     return 0
+
+
+def _print_result(result) -> None:
+    """A person at a terminal gets two plain lines. A script reading the output gets the JSON."""
+    report = result.get("report") if isinstance(result, dict) else None
+    html = report.get("html") if isinstance(report, dict) else None
+    if not (sys.stdout.isatty() and html and result.get("status") in {"ok", "complete"}):
+        print(json.dumps(result, indent=2, default=str))
+        return
+    print_section("Done")
+    print(f"Your report: {html}", flush=True)
+    opener = "open" if sys.platform == "darwin" else "start" if sys.platform.startswith("win") else "xdg-open"
+    print(f'To open it: {opener} "{html}"', flush=True)
 
 
 def _common(p: argparse.ArgumentParser) -> None:
