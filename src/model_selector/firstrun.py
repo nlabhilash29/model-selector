@@ -90,6 +90,20 @@ def hardcoded_key_warnings(repos: list[Path]) -> list[str]:
     return warnings
 
 
+_PLANNING_SHARE = 0.1
+# Known to read code well and cheaply.
+_GOOD_CHEAP_READER = "anthropic/claude-haiku-4.5"
+
+
+def _affordable_reader(cfg: dict[str, Any], options: list[dict[str, Any]], limit: float) -> dict[str, Any] | None:
+    if any(row.get("provider") == "openrouter" for row in options):
+        row = {"model": _GOOD_CHEAP_READER, "provider": "openrouter", **_planning_estimate_fields(_GOOD_CHEAP_READER, "openrouter")}
+        if 0 < float(row["planning_cost_usd"]) <= limit and not row.get("planning_price_unknown"):
+            return row
+    fits = [row for row in options if float(row.get("planning_cost_usd") or 0.0) <= limit]
+    return max(fits, key=lambda row: float(row.get("planning_cost_usd") or 0.0)) if fits else None
+
+
 def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, Any]]:
     """Three visible choices from gateways the user can actually call."""
     if offline:
@@ -333,8 +347,14 @@ def confirm_setup(
     chosen = next((row for row in options if row.get("role") in {"configured", "strongest"}), options[0] if options else None)
     budget = float(cfg.get("budget_usd") or 0.0)
     label = "Strongest"
-    if chosen and float(chosen.get("planning_cost_usd") or 0.0) > budget:
-        # Planning should use at most about half the budget, leaving the rest for testing.
+    if chosen and chosen.get("role") != "configured" and budget and float(chosen.get("planning_cost_usd") or 0.0) > budget * _PLANNING_SHARE:
+        # Reading the code should leave nearly all of the budget for testing.
+        good = _affordable_reader(cfg, options, budget * _PLANNING_SHARE)
+        if good:
+            chosen, label = good, "Fits your budget"
+            cfg["reasoning_model"] = chosen["model"]
+            cfg["reasoning_provider"] = chosen["provider"]
+    if chosen and label != "Fits your budget" and float(chosen.get("planning_cost_usd") or 0.0) > budget:
         fits = [row for row in options if float(row.get("planning_cost_usd") or 0.0) <= budget / 2]
         if fits:
             chosen = max(fits, key=lambda row: float(row.get("planning_cost_usd") or 0.0))
@@ -549,7 +569,8 @@ def _planning_cost_fields(model: str, row: dict[str, Any] | None = None) -> dict
             "planning_price_unknown": True,
             "planning_cost_note": "price unknown; counted as the $0.01 planning assumption",
         }
-    cost = 0.0 if price is None else round(float(price) * 0.002, 6)
+    # Reading the code and suggesting models and cases writes about 8,000 tokens.
+    cost = 0.0 if price is None else round(float(price) * 0.008, 6)
     return {"planning_cost_usd": cost, "planning_price_unknown": False, "planning_cost_note": ""}
 
 

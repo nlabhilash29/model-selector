@@ -135,3 +135,27 @@ def test_anthropic_retries_without_a_rejected_setting(monkeypatch):
     cand = Candidate(id="c", tier="small", model="claude-x", provider="anthropic", temperature=0.0)
     out = plugin.complete(cand, TaskSpec(id="t", name="t", task_type="writing"), "", "hi")
     assert out.text == "ok" and "temperature" not in sent[-1] and sent[-1]["max_tokens"]
+
+
+def test_the_default_judge_is_small():
+    from model_selector.modes import _default_judge
+
+    assert _default_judge({"reasoning_provider": "openrouter", "reasoning_model": "anthropic/claude-sonnet-5.6"}).endswith("haiku-4.5")
+    assert _default_judge({"reasoning_provider": "anthropic"}) == "claude-haiku-4-5"
+    assert _default_judge({"reasoning_provider": "litellm", "reasoning_model": "my-model"}) == "my-model"
+
+
+def test_a_call_that_never_finishes_is_given_up(monkeypatch):
+    import time
+
+    from model_selector.providers import http_util
+
+    monkeypatch.setattr(http_util, "_send", lambda *a, **k: time.sleep(5))
+    started = time.monotonic()
+    try:
+        http_util._send_within(0.2, "POST", "u", {}, 0.1)
+    except http_util._TooSlow:
+        pass
+    else:
+        raise AssertionError("expected to give up")
+    assert time.monotonic() - started < 2

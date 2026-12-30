@@ -865,7 +865,7 @@ def _score_case(
         # Swap judges only when the chosen one shares the tested model's family.
         chosen_family = str(cfg.get("judge_family") or "") or str(cfg.get("judge_model") or "").split("/")[0]
         if judge_family and judge_family != chosen_family:
-            judge_cfg["judge_model"] = "openai/gpt-4o-mini" if judge_family == "openai" else "anthropic/claude-sonnet-5.6"
+            judge_cfg["judge_model"] = "openai/gpt-4o-mini" if judge_family == "openai" else "anthropic/claude-haiku-4.5"
             judge_cfg["provider"] = cfg.get("provider") or "openrouter"
         host, native = _judge_host_and_model(judge_cfg)
         if str(cfg.get("provider") or "") in {"openrouter", "router"}:

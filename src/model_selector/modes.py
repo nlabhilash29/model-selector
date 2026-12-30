@@ -672,7 +672,7 @@ def audit(
         elif keyed:
             cfg["provider"] = "router"
     if not offline and not cfg.get("judge_model") and cfg.get("reasoning_model"):
-        cfg["judge_model"] = cfg.get("reasoning_model")
+        cfg["judge_model"] = _default_judge(cfg)
         cfg["judge_provider"] = cfg.get("reasoning_provider") or cfg.get("provider")
     cases_by_task = _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir)
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
@@ -1617,6 +1617,16 @@ def _plan_screen_actions(
     return actions
 
 
+def _default_judge(cfg: dict[str, Any]) -> str:
+    """A small model marks answers reliably and costs a fraction of the model that reads the code."""
+    provider = str(cfg.get("reasoning_provider") or cfg.get("provider") or "")
+    if provider in {"openrouter", "router"}:
+        return "anthropic/claude-haiku-4.5"
+    if provider == "anthropic":
+        return "claude-haiku-4-5"
+    return str(cfg.get("reasoning_model") or "")
+
+
 def _run_plan_screen(
     cfg: dict[str, Any],
     tasks: list[TaskSpec],
@@ -1709,6 +1719,11 @@ def _run_plan_screen(
         lines.append(
             f"This test costs about ${total:.2f}. Your budget is ${float(budget):.2f}."
         )
+    judge = str(cfg.get("judge_model") or "")
+    if judge and not cfg.get("offline") and any(task.grader == "llm_judge" or task.task_type == "extraction" for task in tasks):
+        from model_selector.report.render import plain_model_name
+
+        lines.extend(_wrap_plan_line(f"Written answers are marked by {plain_model_name(judge)}.", 80))
     if skipped_models:
         noun = "model" if len(skipped_models) == 1 else "models"
         lines.append(f"{len(skipped_models)} {noun} skipped.")
