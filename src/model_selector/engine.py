@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import defaultdict
@@ -212,7 +213,8 @@ def run_eval(
         for model_index, cand in enumerate(task_candidates, start=1):
             step_name = task.name or task.id
             status = f"Testing step {step_index} of {step_total}: {step_name} (model {model_index} of {len(task_candidates)})"
-            cached = checkpoint.get(f"{task.id}:{cand.id}")
+            saved_as = f"{cand.id}@{_fingerprint(task, cases, cand, cfg, repeats)}"
+            cached = checkpoint.get(f"{task.id}:{saved_as}")
             if cached:
                 result = CandidateResult(**{k: cached[k] for k in CandidateResult.__dataclass_fields__ if k in cached})
                 task_results.append(result)
@@ -284,7 +286,8 @@ def run_eval(
                     error_rate=1.0,
                     invalid=True,
                 )
-            _save_checkpoint(cfg, task.id, cand.id, result)
+            if not result.invalid:  # Failed calls are tried again on the next run.
+                _save_checkpoint(cfg, task.id, saved_as, result)
             task_results.append(result)
             results.append(result)
         if budget_stop and not task_results:
@@ -833,6 +836,9 @@ def _score_case(
     candidate_model: str = "",
 ) -> CaseScore:
     if task.grader == "llm_judge" and not offline:
+        direct = _direct_anthropic_judge(cfg, candidate_model)
+        if direct:
+            cfg = {**cfg, "judge_model": direct, "judge_family": "anthropic-judge"}
         judge_family = str(cfg.get("judge_family") or "") or str(cfg.get("judge_model") or "").split("/")[0]
         generator_family = str(cfg.get("generator_family") or "") or str(candidate_model or "").split("/")[0]
         if judge_family and generator_family and judge_family == generator_family:
@@ -921,6 +927,20 @@ def _score_case(
     return _check_field_wording(task, case, output, score, provider, cfg, tracker=tracker, candidate_model=candidate_model)
 
 
+def _direct_anthropic_judge(cfg: dict[str, Any], tested: str) -> str | None:
+    """With only an Anthropic key, a Claude model marks. It is the configured one unless that is the model tested."""
+    from model_selector.providers.model_ids import native_model_id
+
+    if str(cfg.get("provider") or "") != "anthropic":
+        return None
+    chosen = native_model_id(str(cfg.get("judge_model") or ""), "anthropic")
+    if not chosen.startswith("claude-"):
+        chosen = "claude-haiku-4-5"
+    if chosen != native_model_id(tested, "anthropic"):
+        return chosen
+    return "claude-sonnet-4-6" if "haiku" in chosen else "claude-haiku-4-5"
+
+
 def _check_field_wording(task, case, output, score, provider, cfg, *, tracker, candidate_model):
     """Ask the judge about text fields that are only worded differently. If it cannot, the exact score stands."""
     from model_selector.callguard import call_purpose, guard_model_call
@@ -932,7 +952,10 @@ def _check_field_wording(task, case, output, score, provider, cfg, *, tracker, c
     if not fields or not judge_model:
         return score
     family = str(cfg.get("judge_family") or "") or judge_model.split("/")[0]
-    if family == str(cfg.get("generator_family") or "") or family == str(candidate_model or "").split("/")[0]:
+    direct = _direct_anthropic_judge(cfg, candidate_model)
+    if direct:
+        judge_model, family = direct, "anthropic"
+    if not direct and family in {str(cfg.get("generator_family") or ""), str(candidate_model or "").split("/")[0]}:
         family = "openai" if family != "openai" else "anthropic"
         judge_model = "openai/gpt-4o-mini" if family == "openai" else "anthropic/claude-haiku-4.5"
     host, native = _judge_host_and_model({**cfg, "judge_model": judge_model})
@@ -1021,6 +1044,13 @@ MIN_CASES_TO_RECOMMEND = 3
 def _require_enough_cases(decision: TaskDecision, n_cases: int) -> None:
     """Take back a pick that rests on one or two examples."""
     model = (decision.pick or {}).get("model")
+    tested = [
+        int(row.get("n_cases") or 0)
+        for row in decision.evidence.get("candidates") or []
+        if row.get("candidate_id") == (decision.pick or {}).get("candidate_id")
+    ]
+    if tested and tested[0]:
+        n_cases = min(n_cases, tested[0])
     if not model or not 0 < n_cases < MIN_CASES_TO_RECOMMEND or decision.code_recommended:
         return
     best = next(
@@ -1037,6 +1067,23 @@ def _require_enough_cases(decision: TaskDecision, n_cases: int) -> None:
     decision.pick = {key: None for key in decision.pick}
     decision.fallback = {key: None for key in (decision.fallback or {})}
     decision.config_snippet = ""
+
+
+def _fingerprint(task: TaskSpec, cases: list[EvalCase], cand: Candidate, cfg: dict[str, Any], repeats: int) -> str:
+    """Everything a saved score depends on. A change to any of it means the model is tested again."""
+    blob = json.dumps(
+        [
+            [render_prompt(task, "", cand.prompt_variant), task.task_type, task.grader, task.choices, task.fields, task.rubric],
+            [_accuracy_bar(task, cfg), task.latency_budget_ms, (cfg.get("ranking") or {}).get("limits")],
+            [[case.input, case.expected] for case in cases],
+            [cand.model, cand.provider, cand.max_tokens, cand.reasoning_effort, cand.prompt_variant, cand.temperature],
+            str(cfg.get("judge_model") or ""),
+            int(repeats),
+        ],
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
 def decide_task(

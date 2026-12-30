@@ -116,7 +116,7 @@ def estimate_run(
     breakdown = []
     raw_total = 0.0
     n_calls = 0
-    needs_judge = judge_calls and any(task.grader == "llm_judge" or task.task_type == "extraction" for task in tasks)
+    needs_judge = judge_calls and any(task.grader == "llm_judge" or (judge_model and task.task_type == "extraction") for task in tasks)
     judge_cand = _judge_candidate(judge_model) if needs_judge else None
     margin = 1.0 if typical else max(1.0, float(safety_margin or 1.0))
     retry = 1.0 if typical else _RETRY_FACTOR

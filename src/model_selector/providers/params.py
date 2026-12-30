@@ -18,6 +18,8 @@ OPTIONAL_PARAMS = (
 
 def looks_like_unsupported_param(exc: BaseException | str) -> bool:
     text = str(exc).lower()
+    if "took longer than" in text:  # "400 seconds" is not an HTTP 400.
+        return False
     return "422" in text or "400" in text or "unsupported" in text or "not support" in text
 
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed before release, from a second review: a full name after an ordinary word ("Hi Priya Sharma") is removed again; saved scores are not reused when the test cases change; reordered phrases are not counted as equal; timed-out and direct Anthropic calls count against the budget.
+- Asking for more test cases shows the cost and waits for your yes before anything is written, then writes up to the number you asked for.
+- `loop` also needs at least 3 test cases to recommend a model. A step that is short of cases asks for cases, not for other models.
+- A model whose calls failed is tested again on the next run, instead of keeping the failed result.
+- Planning from a design file keeps your examples and allowed answers ("choices").
+- Written test cases no longer expect an email or phone number that is removed before the model sees it.
 - Answers are marked by a small model by default, and the suggested model for reading your code leaves nearly all of the budget for testing.
 - A tested DeepSeek model that returns an empty answer is retried with thinking switched off, and the report records that setting.
 - A provider call that trickles on is stopped after twice the timeout, instead of holding the run for many minutes.

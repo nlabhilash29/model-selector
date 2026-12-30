@@ -36,7 +36,7 @@ def write_eval_files(eval_dir: Path, tasks: list[TaskSpec], cases_by_task: dict[
                 if str(case.source or "") in {"real", "log"}:
                     row = scrub(row)
                 elif str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"}:
-                    safe_in, safe_out = fakify_written_case(case.input, case.expected)
+                    safe_in, safe_out = fakify_written_case(case.input, case.expected, invented=str(case.source or "") in {"synthetic", "reasoning-model"})
                     row["input"] = safe_in
                     row["expected"] = safe_out
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
