@@ -8,6 +8,7 @@ Keys come from environment variables only.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 import os
 import re
 from pathlib import Path
@@ -443,6 +444,8 @@ class ProviderReasoner:
             if parsed is not None:
                 return parsed
             last_error = "The reasoning model returned output that could not be parsed."
+            # A model that thinks before answering can use up the limit and cut the reply off.
+            candidate = replace(candidate, max_tokens=max(int(candidate.max_tokens or 0), 12000))
         raise RuntimeError(f"{last_error} No plan was written.")
 
 

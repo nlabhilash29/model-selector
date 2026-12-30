@@ -210,6 +210,8 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         ]
         if (task.get("evidence") or {}).get("not_tested"):
             lines.append("- **Pick:** Not tested")
+        elif not pick.get("model") and _answers_varied(task):
+            lines.append("- **Pick:** Not picked: answers varied")
         elif task.get("message") == "No model meets the target yet" or not pick.get("model"):
             closest = task.get("closest") or (task.get("evidence") or {}).get("closest") or {}
             best = closest.get("quality")
@@ -526,6 +528,10 @@ def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _answers_varied(task: dict[str, Any]) -> bool:
+    return "between repeats" in str(task.get("why") or "")
+
+
 def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
     lines = [
         "| Step | Models suggested and tested | Primary model | Reason | Secondary model | Reason |",
@@ -552,6 +558,13 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
             reason = "There are no test cases for this step."
             secondary = "None"
             secondary_reason = "Add test cases, then run again."
+        elif not pick.get("model") and _answers_varied(task):
+            best = (evidence.get("closest") or task.get("closest") or {}).get("quality")
+            primary = "Not picked: answers varied"
+            score = f"Best score {best}" if best is not None else "A model scored well"
+            reason = f"{score}, but its answers changed between repeats."
+            secondary = "None"
+            secondary_reason = "Check the answers in answers.json before choosing."
         elif not pick.get("model"):
             closest = evidence.get("closest") or task.get("closest") or {}
             closest_name = plain_model_name(closest.get("model") or closest.get("candidate_id"))
@@ -713,6 +726,8 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
   <p class="pick">{(
       "Not tested"
       if (task.get("evidence") or {}).get("not_tested")
+      else "Not picked: answers varied"
+      if _answers_varied(task) and not pick.get("model")
       else "No model meets the target yet"
       if task.get("needs_human") and not pick.get("model")
       else f"Pick <code>{html.escape(str(pick.get('model')))}</code> <span class='tier'>{html.escape(str(pick.get('tier')))}</span>"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,8 @@ _ROUTE = re.compile(r"""['"](/[A-Za-z0-9_./{}-]+)['"]""")
 _QUEUE = re.compile(r"""(?:queue|topic|routing_key)\s*[=:]\s*['"]([^'"]+)['"]""", re.I)
 _CALL = re.compile(r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(""")
 
+
+_RETRY_REPLY_TOKENS = 12000
 
 def reasoned_flow_enabled(cfg: dict[str, Any], repo_count: int, flag: bool | None = None) -> bool:
     """On by default. Off means the developer will supply explicit YAML steps."""
@@ -489,6 +492,8 @@ def _live_draft(
         if parsed is not None:
             return parsed
         last = "The reasoning model returned output that could not be parsed."
+        # Models that think before answering can use up the limit and cut the reply off.
+        candidate = replace(candidate, max_tokens=_RETRY_REPLY_TOKENS)
     _stop_unparsed_flow(last, raw_reply, cfg, out_dir)
 
 
@@ -555,6 +560,8 @@ def _live_design_draft(
         if parsed is not None:
             return parsed
         last = "The reasoning model returned output that could not be parsed."
+        # Models that think before answering can use up the limit and cut the reply off.
+        candidate = replace(candidate, max_tokens=_RETRY_REPLY_TOKENS)
     _stop_unparsed_flow(last, raw_reply, cfg, out_dir)
 
 

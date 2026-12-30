@@ -324,10 +324,45 @@ def _person_names(value: Any) -> list[str]:
 _FAKE_NAMES = ("Alex Rivera", "Jordan Hale", "Casey Nguyen", "Riley Chen", "Morgan Patel", "Quinn Adler")
 
 
+_PERSON = r"([A-Z][a-z]{1,20}[ \t]+[A-Z][a-z]{1,20})(?![-A-Za-z0-9])"
+# A written case is invented text full of product names ("Active Directory", "Google Analytics"),
+# so a name is replaced only where the wording shows it is a person.
+_PERSON_CUES = (
+    re.compile(r"(?:\bI'm|\bI am|\b[Mm]y name is|\b[Tt]his is|\b[Uu]ser:|\b[Rr]equester:|\b[Ee]mployee:)[ \t]+" + _PERSON),
+    re.compile(
+        _PERSON + r",[ \t]+(?:an?[ \t]+|the[ \t]+)?(?:[A-Z][a-z]+[ \t]+){0,3}"
+        r"(?:Manager|Engineer|Lead|Analyst|Director|Designer|Developer|Intern|Contractor|Specialist|Coordinator)\b"
+    ),
+    re.compile(_PERSON + r"[ \t]+(?:needs|wants|requests|requested|asks|asked|reports|reported|is requesting|has requested|holds)\b"),
+)
+_NOT_A_PERSON = {"Directory", "Analytics", "Workspace", "Cloud", "Drive", "Studio", "Teams", "Center", "Desktop", "Portal", "Server", "Password", "Account"}
+
+
+def _written_person_names(value: Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(value, str):
+        for cue in _PERSON_CUES:
+            for match in cue.finditer(value):
+                name = match.group(1)
+                if name.split()[-1] not in _NOT_A_PERSON and scrub_text(name) != name:
+                    found.append(name)
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_written_person_names(item))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if str(key).lower() in _NAME_FIELDS and isinstance(item, str) and item.strip():
+                if scrub(item) != item:
+                    found.append(item.strip())
+            else:
+                found.extend(_written_person_names(item))
+    return found
+
+
 def fakify_written_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
     """Replace person names in a written case with fake names. Do not use [NAME]."""
     mapping: dict[str, str] = {}
-    for name in _person_names(case_input) + _person_names(expected):
+    for name in _written_person_names(case_input) + _written_person_names(expected):
         key = " ".join(name.split()).lower()
         if key not in mapping:
             mapping[key] = _FAKE_NAMES[len(mapping) % len(_FAKE_NAMES)]

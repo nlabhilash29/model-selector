@@ -1398,8 +1398,11 @@ def _approve_run_plan(
                 answer = ask_yes_no(CHOICE_PROMPT)
             if answer in {"y", "yes"} or (answer == "f" and over_cap):
                 if over_cap:
-                    fit_n, _fit_cost = _cases_that_fit(cfg, tasks, test_plan or {}, cases_by_task or {})
+                    fit_n, _fit_cost, fit_models = _fit_plan(cfg, tasks, test_plan or {}, cases_by_task or {})
                     if fit_n:
+                        if fit_models:
+                            for row in (test_plan or {}).get("tasks") or []:
+                                row["suggestions"] = fit_models[row.get("task_id")]
                         _apply_case_count(cfg, tasks, cases_by_task or {}, fit_n)
                         _refresh_cases_from_file(cfg, tasks, cases_by_task)
                         _apply_live_model_filter(test_plan, offline=offline)
@@ -1567,10 +1570,12 @@ def _plan_screen_actions(
     over = budget is not None and total > float(budget) + 1e-12
     actions: list[tuple[str, str]] = []
     if over:
-        fit_n, fit_cost = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+        fit_n, fit_cost, fit_models = _fit_plan(cfg, tasks, test_plan, cases_by_task)
         if fit_n:
             fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
-            actions.append(("y", f"run with {fit_n} test cases per step ({fit_text}), fits your budget"))
+            models = ", 2 cheapest models per step" if fit_models else ""
+            cases_word = "test case" if fit_n == 1 else "test cases"
+            actions.append(("y", f"run with {fit_n} {cases_word} per step{models} ({fit_text}), fits your budget"))
     else:
         actions.append(("y", "run the test"))
     if over:
@@ -2422,6 +2427,24 @@ def _cases_that_fit(cfg, tasks, test_plan, cases_by_task) -> tuple[int, float]:
     return 0, 0.0
 
 
+_PREFERRED_CASES = 3
+
+
+def _fit_plan(cfg, tasks, test_plan, cases_by_task) -> tuple[int, float, dict[str, list] | None]:
+    """The largest run that fits the budget: (cases per step, cost, trimmed model lists or None)."""
+    count, total = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+    most = max((len(cases_by_task.get(task.id) or []) for task in tasks), default=0)
+    if count >= min(_PREFERRED_CASES, most):
+        return count, total, None
+    cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task)
+    if cheaper:
+        trimmed = {**test_plan, "tasks": [{**row, "suggestions": cheaper[0][row.get("task_id")]} for row in test_plan.get("tasks") or []]}
+        fewer_count, fewer_total = _cases_that_fit(cfg, tasks, trimmed, cases_by_task)
+        if fewer_count > count:
+            return fewer_count, fewer_total, cheaper[0]
+    return count, total, None
+
+
 def _apply_case_count(cfg, tasks, cases_by_task, target: int) -> None:
     from model_selector.cases_file import write_test_cases
 
@@ -2616,6 +2639,17 @@ def _check_label_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cf
     return cases_by_task
 
 
+def _warn_unchecked_cases(task: TaskSpec, why: str) -> None:
+    over = "budget" in why.lower() or "more than the" in why.lower()
+    reason = "the budget does not cover the check" if over else "the check failed"
+    print(
+        f"Note: the test cases written for {task.name or task.id} were not checked, because {reason}. "
+        "Read them before trusting the scores (type 'v' at the next screen).",
+        file=__import__("sys").stderr,
+        flush=True,
+    )
+
+
 def _reasoner_label_check(task: TaskSpec, cases: list, cfg: dict[str, Any], labels: list[str]) -> list:
     from model_selector.reasoner import get_reasoner
 
@@ -2631,10 +2665,12 @@ def _reasoner_label_check(task: TaskSpec, cases: list, cfg: dict[str, Any], labe
     )
     try:
         parsed = reasoner._complete_json(prompt, purpose="case check")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — the cases are still usable, but the person must know
+        _warn_unchecked_cases(task, str(exc))
         return cases
     flags = parsed.get("keep") if isinstance(parsed, dict) else None
     if not isinstance(flags, list) or len(flags) != len(written):
+        _warn_unchecked_cases(task, "the reply did not cover every case")
         return cases
     drop = {id(case) for case, keep in zip(written, flags) if keep is not True}
     return [case for case in cases if id(case) not in drop]

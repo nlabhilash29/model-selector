@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from model_selector.pii import fakify_written_case
+from model_selector.report.render import _results_table
+
+
+def test_product_names_in_written_cases_are_left_alone():
+    text = (
+        "Our Salesforce CRM is down. Set up Google Analytics 4. "
+        "How do I reset my Active Directory password? Active Directory reports an error."
+    )
+    case, expected = fakify_written_case(text, {"app": "Google Analytics 4"})
+    assert case == text
+    assert expected == {"app": "Google Analytics 4"}
+
+
+def test_people_in_written_cases_still_get_fake_names():
+    for text in (
+        "Hi, I'm Sarah Connor from Marketing.",
+        "Sarah Connor, Senior Product Manager, requesting Figma admin access.",
+        "Sarah Connor needs access to Figma.",
+    ):
+        case, _ = fakify_written_case(text, "yes")
+        assert "Sarah Connor" not in case
+    case, expected = fakify_written_case("Access for Sarah Connor", {"person": "Sarah Connor"})
+    assert "Sarah Connor" not in case and expected["person"] != "Sarah Connor"
+
+
+def test_varying_answers_are_not_reported_as_a_missed_target():
+    row = {
+        "task_id": "rank",
+        "pick": {},
+        "why": "Best score 0.98, but answers changed between repeats, so it wasn't picked.",
+        "evidence": {"candidates": [], "closest": {"model": "m", "quality": 0.98}},
+    }
+    table = "\n".join(_results_table([row]))
+    assert "answers varied" in table
+    assert "No model met the target" not in table
+
+
+@dataclass
+class _Reply:
+    text: str
+    cost_usd: float = 0.0
+    error: str | None = None
+    parsed: object = None
+
+
+def test_cut_off_reply_is_retried_with_more_room(monkeypatch):
+    from model_selector import reasoner as module
+
+    limits: list[int] = []
+
+    class _Provider:
+        def complete(self, candidate, task, prompt, text):
+            limits.append(candidate.max_tokens)
+            return _Reply('{"keep": [tr' if len(limits) == 1 else '{"keep": [true]}')
+
+    monkeypatch.setattr(module, "get_provider", lambda *a, **k: _Provider())
+    reasoner = module.ProviderReasoner.__new__(module.ProviderReasoner)
+    reasoner.provider_name, reasoner.model, reasoner.cfg = "openrouter", "m", {}
+    assert reasoner._complete_json("p", purpose="case check") == {"keep": [True]}
+    assert limits[1] > limits[0]
+
+
+def test_over_budget_offers_a_plan_with_fewer_models(monkeypatch):
+    from types import SimpleNamespace
+
+    from model_selector import modes
+
+    tasks = [SimpleNamespace(id="a")]
+    plan = {"tasks": [{"task_id": "a", "suggestions": ["x", "y", "z"]}]}
+    cases = {"a": list(range(10))}
+
+    def fits(cfg, tasks, test_plan, cases_by_task):
+        return (1, 0.02) if len(test_plan["tasks"][0]["suggestions"]) == 3 else (4, 0.04)
+
+    monkeypatch.setattr(modes, "_cases_that_fit", fits)
+    monkeypatch.setattr(modes, "_cheaper_plan", lambda *a: ({"a": ["x", "y"]}, 0.1))
+    assert modes._fit_plan({"budget_usd": 0.05}, tasks, plan, cases) == (4, 0.04, {"a": ["x", "y"]})
