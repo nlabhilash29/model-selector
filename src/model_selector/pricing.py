@@ -65,6 +65,8 @@ def _claude_price(model: str) -> tuple[float, float] | None:
         return (1.0, 5.0)
     if "sonnet" in name:
         return (3.0, 15.0)
+    if "opus" in name:
+        return (5.0, 25.0)
     return None
 
 

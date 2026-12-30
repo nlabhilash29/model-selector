@@ -545,6 +545,7 @@ def few_cases_warning(decisions: list[dict[str, Any]]) -> str | None:
     counts = [
         int(row.get("n_cases") or 0)
         for task in decisions
+        if not (task.get("evidence") or {}).get("too_few_cases")
         for row in (task.get("evidence") or {}).get("candidates") or []
         if row.get("n_cases")
     ]

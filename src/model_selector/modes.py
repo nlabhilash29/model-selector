@@ -1452,9 +1452,9 @@ def _approve_run_plan(
                 try:
                     cfg["budget_usd"] = float(raw)
                     budget = cfg["budget_usd"]
-                    from model_selector.callguard import set_spend_cap
+                    from model_selector.callguard import choose_cap
 
-                    set_spend_cap(float(budget))
+                    choose_cap(float(budget))
                 except ValueError:
                     print("Type a number, like 1 or 0.50.", file=__import__("sys").stderr)
                     continue
@@ -1724,6 +1724,8 @@ def _run_plan_screen(
         from model_selector.report.render import plain_model_name
 
         lines.extend(_wrap_plan_line(f"Written answers are marked by {plain_model_name(judge)}.", 80))
+        if str(cfg.get("provider") or "") == "anthropic":
+            lines.extend(_wrap_plan_line("With only an Anthropic key, Claude models are marked by another Claude model.", 80))
     if skipped_models:
         noun = "model" if len(skipped_models) == 1 else "models"
         lines.append(f"{len(skipped_models)} {noun} skipped.")
@@ -2275,7 +2277,7 @@ def _fakify_written_cases(cases_by_task: dict[str, list]) -> None:
         for case in cases:
             if str(getattr(case, "source", "") or "") not in written:
                 continue
-            case.input, case.expected = fakify_written_case(case.input, case.expected)
+            case.input, case.expected = fakify_written_case(case.input, case.expected, invented=str(case.source or "") in {"synthetic", "reasoning-model"})
 
 
 def _case_count_line(cases: list) -> str:
@@ -2439,7 +2441,8 @@ def _change_case_count(
         if len(current) > target:
             preview[task.id] = _drop_to_count(current, target)
         elif len(current) < target:
-            preview[task.id] = current + _extra_cases(task, current, target, cfg)
+            # Priced before anything is written: writing the cases costs money too.
+            preview[task.id] = (current * target)[:target]
     if raising:
         _costs, total = _checked_plan_costs(cfg, tasks, test_plan, preview)
         cost_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
@@ -2448,6 +2451,18 @@ def _change_case_count(
         if answer not in {"y", "yes"}:
             print("The test cases were not changed.", flush=True)
             return
+    for task in chosen:
+        current = list(cases_by_task.get(task.id) or [])
+        if len(current) >= target:
+            continue
+        while len(current) < target:
+            extra = _extra_cases(task, current, target, cfg)
+            if not extra:
+                break
+            current += extra
+        preview[task.id] = current
+        if len(current) < target:
+            print(f"{task.name or task.id} has {len(current)} test cases. No more different ones could be written.", flush=True)
     for task in chosen:
         cases_by_task[task.id] = preview[task.id]
     cfg["cases_per_step"] = target
@@ -2538,6 +2553,11 @@ def _may_pad(cfg: dict[str, Any]) -> bool:
     return bool(cfg.get("offline")) or str(cfg.get("provider") or "") == "mock" or not cfg.get("reasoning_model")
 
 
+def _written_inputs(cases: list) -> list[str]:
+    """Inputs the model may be told not to repeat. The person's own cases are not sent for this."""
+    return [str(case.input) for case in cases if not _user_case(case) and str(case.source or "") != "log"]
+
+
 def _extra_cases(task, current: list, target: int, cfg: dict[str, Any]) -> list:
     """More cases for a step that is short: written by the planning model in a real run."""
     if _may_pad(cfg):
@@ -2549,7 +2569,7 @@ def _extra_cases(task, current: list, target: int, cfg: dict[str, Any]) -> list:
     from model_selector.case_format import case_fits, step_format
 
     try:
-        written = _more_cases_from_model(task, cfg)
+        written = _more_cases_from_model(task, {**cfg, "_have_inputs": _written_inputs(current)})
     except Exception:  # noqa: BLE001 — the cases already written are still usable
         return []
     fmt = step_format(task)
@@ -2601,6 +2621,8 @@ def _fill_to_cases_per_step(tasks, cases_by_task, cfg):
                 if len(kept) >= target:
                     break
         filled[task.id] = kept[:target]
+    if not _may_pad(cfg):
+        _fakify_written_cases(filled)
     return filled
 
 
@@ -2777,9 +2799,12 @@ def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list]
         built = [
             case
             for case in (cases_by_task.get(task.id) or [])
-            if str(case.source or "") in {"imported", "file", "real", "edited"}
+            if str(case.source or "") in {"imported", "file", "real", "edited", "design", "example"}
         ]
+        have = {str(case.input).strip().lower() for case in built}
         for index, row in enumerate(rows, start=1):
+            if str(row.get("input")).strip().lower() in have:
+                continue
             built.append(
                 EvalCase(
                     id=f"{task.id}-case-{index}",
@@ -2846,6 +2871,7 @@ def _save_more_cases(cfg: dict[str, Any], key: str, rows: list) -> None:
 
 
 def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
+    """Four more cases. A reply already paid for is reused, unless the person asked for fresh ones."""
     from model_selector.models import EvalCase
     from model_selector.reasoner import get_reasoner
 
@@ -2862,9 +2888,12 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
         f"Labels: {fmt.get('labels') or []}. JSON keys: {fmt.get('keys') or []}. "
         "The expected output must use those labels, those JSON keys, or free text."
     )
+    have = cfg.get("_have_inputs") or []
+    if have:
+        prompt += f" Do not repeat these inputs: {json.dumps([scrub(text) for text in have])}"
     saved = _saved_more_cases(cfg)
-    key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-    if key in saved:
+    key = hashlib.sha256(f"{cfg.get('reasoning_model')}\n{prompt}".encode("utf-8")).hexdigest()
+    if key in saved and not cfg.get("_fresh_cases"):
         rows = saved[key]
     else:
         progress("Writing more test cases…")
@@ -2882,7 +2911,7 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
         if isinstance(row, dict) and row.get("input") is not None and row.get("expected") is not None and row.get("expected") != "":
             built.append(
                 EvalCase(
-                    id=f"{task.id}-more-{index}",
+                    id=f"{task.id}-more-{key[:6]}-{index}",
                     task_id=task.id,
                     input=row.get("input"),
                     expected=row.get("expected"),
@@ -2963,7 +2992,10 @@ def _repair_short_cases(task: TaskSpec, real: list, cfg: dict[str, Any]):
                 count = len(real)
             continue
         if answer in {"r", "retry"}:
-            real.extend(_more_cases_from_model(task, cfg or {}))
+            try:
+                real.extend(_more_cases_from_model(task, {**(cfg or {}), "_have_inputs": _written_inputs(real), "_fresh_cases": True}))
+            except RuntimeError as exc:
+                print(f"No test cases were written. {exc}", flush=True)
             real = _fitting_cases(task, real)
             count = len(real)
             continue
@@ -3492,6 +3524,11 @@ def _task_repeat_inconsistent(task: dict[str, Any]) -> bool:
     return "between repeats" in str(task.get("why") or "")
 
 
+def _can_retry(task: dict[str, Any]) -> bool:
+    evidence = task.get("evidence") or {}
+    return not (evidence.get("too_few_cases") or evidence.get("not_tested"))
+
+
 def _print_run_outcome_summary(run: dict[str, Any]) -> None:
     inconsistent: list[dict[str, Any]] = []
     missed: list[dict[str, Any]] = []
@@ -3538,6 +3575,12 @@ def _offer_next_round(
     from model_selector.screens import print_next_steps
 
     if not stdin_is_interactive():
+        return ""
+    for task in missed:
+        if not _can_retry(task):
+            print(f"{task.get('group_name') or task.get('task_id')} needs more test cases, not other models.", flush=True)
+    missed = [task for task in missed if _can_retry(task)]
+    if not missed:
         return ""
     retry_targets = [task for task in missed if not _task_repeat_inconsistent(task)]
     if not retry_targets:
@@ -3730,7 +3773,7 @@ def _pull_request_body(run: dict[str, Any], report_path: Path) -> str:
         evidence = task.get("evidence") or {}
         if not pick:
             why = str(task.get("why") or "")
-            if "between repeats" in why:
+            if "between repeats" in why or not _can_retry(task):
                 lines.append(f"- {name}: {why}")
             else:
                 lines.append(f"- {name}: no model met the targets, so this step was left unchanged.")

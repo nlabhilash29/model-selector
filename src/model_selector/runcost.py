@@ -116,6 +116,8 @@ def _cheaper_combination(decisions, results_by_task, tasks, cases_by_task, limit
     picks = []
     for decision in decisions:
         task_id = str(decision.get("task_id") or "")
+        if (decision.get("evidence") or {}).get("too_few_cases"):
+            continue
         rows = [row for row in results_by_task.get(task_id) or [] if row.get("meets_target") or row.get("clears_bar")]
         if not rows:
             pick = decision.get("pick") or {}
@@ -144,7 +146,7 @@ def _apply_picks(decisions: list[dict[str, Any]], picks: list[dict[str, Any]]) -
     by_task = {row.get("task_id"): row for row in picks}
     for decision in decisions:
         chosen = by_task.get(decision.get("task_id"))
-        if not chosen:
+        if not chosen or (decision.get("evidence") or {}).get("too_few_cases"):
             continue
         pick = dict(decision.get("pick") or {})
         pick["candidate_id"] = chosen.get("candidate_id")

@@ -439,6 +439,8 @@ class ProviderReasoner:
             )
             if output.error:
                 last_error = output.error
+                if "took longer than" in last_error:
+                    break  # Sending it again could pay twice.
                 continue
             _save_reasoning_reply(self.cfg, purpose, output.text)
             parsed = parse_reasoning_json(output.text)

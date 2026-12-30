@@ -488,6 +488,8 @@ def _live_draft(
         )
         if getattr(output, "error", None):
             last = str(output.error)
+            if "took longer than" in last:
+                break  # Sending it again could pay twice.
             continue
         raw_reply = str(getattr(output, "text", "") or "")
         parsed = _flow_from_reply(output)
@@ -558,6 +560,8 @@ def _live_design_draft(
         )
         if getattr(output, "error", None):
             last = str(output.error)
+            if "took longer than" in last:
+                break  # Sending it again could pay twice.
             continue
         raw_reply = str(getattr(output, "text", "") or "")
         parsed = _flow_from_reply(output)

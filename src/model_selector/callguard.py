@@ -68,6 +68,13 @@ def set_spend_cap(cap: float | None) -> None:
         _CAP = max(_CAP, _RAISED)
 
 
+def choose_cap(cap: float) -> None:
+    """The budget the person just typed replaces any earlier raise."""
+    global _RAISED
+    _RAISED = None
+    set_spend_cap(cap)
+
+
 def raised_cap() -> float | None:
     return _RAISED
 

@@ -139,7 +139,7 @@ class RouterProvider(Provider):
             provider=candidate.provider,
             purpose=current_purpose() or "benchmark",
             approval_id=approval_id,
-            cost_usd=float(output.cost_usd or 0.0),
+            cost_usd=_charge(candidate, output, estimate),
         )
         return output
 
@@ -178,9 +178,27 @@ class RouterProvider(Provider):
             provider=candidate.provider,
             purpose=current_purpose() or "benchmark",
             approval_id=approval_id,
-            cost_usd=float(output.cost_usd or 0.0),
+            cost_usd=_charge(candidate, output, estimate),
         )
         return output
+
+
+def _charge(candidate: Candidate, output: ModelOutput, estimate: float) -> float:
+    """What a call counts against the budget. Direct providers report tokens, not a price."""
+    from model_selector.pricing import billed_cost
+
+    if output.error and "took longer than" in output.error:
+        return estimate  # It may still be answered and billed.
+    return billed_cost(
+        candidate,
+        output.cost_usd,
+        output.input_tokens,
+        output.output_tokens,
+        offline=False,
+        cost_reported=bool(output.cost_reported),
+        reached_provider=bool(output.reached_provider),
+        error=output.error,
+    )
 
 
 def _plugin_for(candidate: Candidate):
