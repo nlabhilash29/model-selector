@@ -114,3 +114,11 @@ def test_a_windows_console_gets_plain_characters_that_it_can_print(monkeypatch):
     from model_selector.screens import tick
 
     tick().encode("cp1252")
+
+
+def test_answer_yes_or_no_is_read_as_the_two_labels():
+    from model_selector.case_format import step_format
+    from model_selector.models import TaskSpec
+
+    task = TaskSpec(id="r", name="Refund", task_type="yes_no", question="Is a refund allowed? Answer Yes or No.")
+    assert step_format(task)["labels"] == ["Yes", "No"]

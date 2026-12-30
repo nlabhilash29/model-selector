@@ -111,7 +111,7 @@ def _summary(decisions: list[dict[str, Any]], untestable: set[str] = frozenset()
     for number, task in enumerate(decisions, start=1):
         v = verdict(task)
         fallback = (task.get("fallback") or {}).get("model")
-        backup = f"<br><small>Backup: {_e(_model(fallback))}</small>" if (task.get("pick") or {}).get("model") and fallback else ""
+        backup = f"<br><small>Backup: {_e(_model(fallback))}</small>" if (task.get("pick") or {}).get("model") and fallback and _model(fallback) != _model((task.get("pick") or {}).get("model")) else ""
         files = f"<br><small>{_e(_files(task))}</small>" if _files(task) else ""
         missing = "<br><small>not offered on your connections, so not tested</small>" if str(task.get("task_id")) in untestable else ""
         now = f"<td>{_e(_model(current_model(task)))}{missing}</td>" if with_current else ""

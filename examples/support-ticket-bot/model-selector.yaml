@@ -3,7 +3,7 @@ budget_usd: 2.0
 targets:
   default:
     accuracy: 0.80
-    latency_ms: 2000
+    latency_ms: 200
 weights:
   quality: 0.55
   cost: 0.25

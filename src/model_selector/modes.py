@@ -1737,7 +1737,7 @@ def _run_plan_screen(
             shown += " (" + ", ".join(agents) + ")"
         lines += _wrap_plan_line(f"{number}. {shown}", 80, cont="   ")
         lines += _field("Approx. max cost", _money(float(plan_costs.get(task.id) or 0.0)))
-        lines += _field("Models selected", ", ".join(models) or "no model")
+        lines += _field("Models selected", ", ".join(dict.fromkeys(models)) or "no model")
         note = "the order of the options" if task.task_type == "rank" else judge_note(step_format(task))
         for start, short in (
             ("Answers are judged against these labels: ", "the labels "),
