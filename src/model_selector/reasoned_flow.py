@@ -29,6 +29,16 @@ _CALL = re.compile(r"""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(""")
 
 _RETRY_REPLY_TOKENS = 12000
 
+def _planning_max_usd(model: str, provider: str, code: str, n_files: int) -> float:
+    """Everything this approval leads to: reading the code (and one retry), suggesting models, writing test cases."""
+    from model_selector.callguard import estimate_call_usd
+
+    reading = 2 * estimate_call_usd(model, provider, code, 4000)
+    suggesting = estimate_call_usd(model, provider, "x" * 12000, 8000)
+    cases = max(1, n_files) * estimate_call_usd(model, provider, "x" * 2000, 1500)
+    return round(reading + suggesting + cases, 4)
+
+
 def reasoned_flow_enabled(cfg: dict[str, Any], repo_count: int, flag: bool | None = None) -> bool:
     """On by default. Off means the developer will supply explicit YAML steps."""
     del repo_count
@@ -433,6 +443,7 @@ def _send_summary(manifest: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
         "path": path or "this project",
         "repos": repos,
         "estimated_cost_usd": cost,
+        "max_cost_usd": _planning_max_usd(resolved["model"], resolved["provider"], prompt_guess, len(files or [])),
     }
 
 

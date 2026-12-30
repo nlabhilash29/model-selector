@@ -21,7 +21,7 @@ from model_selector.interactive import progress_work, stdin_is_interactive
 from model_selector.models import Candidate, EvalCase, TaskSpec
 from model_selector.pii import scrub
 from model_selector.report.render import write_report
-from model_selector.screens import chosen, print_section
+from model_selector.screens import chosen, print_next_steps, print_section
 from model_selector.scanners.scan import scan_repo
 from model_selector.config import estimate_safety_margin, synthetic_count
 from model_selector.mapping import attach_call_sites, attach_sites_to_tasks, load_mapping
@@ -1474,6 +1474,7 @@ def _approve_run_plan(
                 print(screen, file=__import__("sys").stderr)
                 continue
             if answer in {"e", "v", "o", "c"}:
+                shown_before = screen
                 if answer in {"e", "v"}:
                     _show_cases(tasks, cases_by_task or {}, examples_only=answer == "e")
                 elif answer == "o":
@@ -1482,7 +1483,11 @@ def _approve_run_plan(
                     _change_case_count(cfg, tasks, test_plan or {}, cases_by_task or {})
                 _refresh_cases_from_file(cfg, tasks, cases_by_task)
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
-                print(screen, file=__import__("sys").stderr)
+                if screen == shown_before:
+                    # Nothing changed, so the whole plan is not repeated.
+                    print(_short_menu(cfg, tasks, test_plan or {}, cases_by_task or {}, total), file=__import__("sys").stderr)
+                else:
+                    print(screen, file=__import__("sys").stderr)
                 continue
             if over_cap and answer not in {"", "n", "no"}:
                 # A mistyped key must not end the run and lose the work so far.
@@ -1629,6 +1634,27 @@ def _default_judge(cfg: dict[str, Any]) -> str:
     return str(cfg.get("reasoning_model") or "")
 
 
+def _money(cost: float) -> str:
+    return f"${cost:.2f}" if cost >= 0.01 else "less than $0.01"
+
+
+def _field(label: str, text: str) -> list[str]:
+    return _wrap_plan_line(f"   {label:<17}: {text}", 80, cont=" " * 22)
+
+
+def _skipped_models(tasks: list[TaskSpec], test_plan: dict[str, Any]) -> list[str]:
+    from model_selector.report.render import plain_model_name
+
+    found: dict[str, str] = {}
+    for row in test_plan.get("tasks") or []:
+        for dropped in row.get("dropped") or []:
+            model = str(dropped.get("model") or dropped.get("id") or "") if isinstance(dropped, dict) else str(dropped)
+            reason = str(dropped.get("reason") or "") if isinstance(dropped, dict) else ""
+            if model or reason:
+                found.setdefault(plain_model_name(model) if model else "A model", reason or "not available")
+    return [f"{name}: {reason}" for name, reason in found.items()]
+
+
 def _run_plan_screen(
     cfg: dict[str, Any],
     tasks: list[TaskSpec],
@@ -1636,115 +1662,95 @@ def _run_plan_screen(
     cases_by_task: dict[str, list],
 ) -> tuple[str, float]:
     _apply_live_model_filter(test_plan, offline=bool(cfg.get("offline")))
-    from model_selector.screens import bullet
+    from model_selector.case_format import judge_note, step_format
+    from model_selector.report.render import plain_model_name
+    from model_selector.screens import bullet, section_lines
 
     mark = bullet()
-    lines = [
-        "Question 8 of 8: Run the test?",
-        "",
-        "For every step, I've picked the models I'll test:",
-        "",
-    ]
-    total = 0.0
-    skipped_models = set()
+    steps_word = "step" if len(tasks) == 1 else "steps"
+    lines = section_lines("Question 8 of 8: Run the test?")
+    lines += ["", f"I found {len(tasks)} {steps_word}. Each one now has models to test and test cases.", ""]
     by_id = {row.get("task_id"): row for row in test_plan.get("tasks") or []}
-    repeats = int(cfg.get("repeats") or 1)
-    plan_costs, plan_total = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task)
-    for task in tasks:
+    plan_costs, total = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task)
+    for number, task in enumerate(tasks, start=1):
         row = by_id.get(task.id) or {}
         cases = cases_by_task.get(task.id) or task.examples or []
-        suggestions = row.get("suggestions") or []
-        names = []
-        model_providers: list[tuple[str, str, str | None]] = []
-        for suggestion in suggestions:
+        models = []
+        for suggestion in row.get("suggestions") or []:
             cand = suggestion.get("candidate") or {}
             model = str(cand.get("model") or suggestion.get("model") or "")
             provider = str(cand.get("provider") or suggestion.get("provider") or "")
             tier = cand.get("tier") or cand.get("class")
-            model_providers.append((model, provider, str(tier) if tier is not None else None))
-            names.append(model)
-        step_cost = float(plan_costs.get(task.id) or 0.0)
-        for dropped in row.get("dropped") or []:
-            if isinstance(dropped, dict):
-                skipped_models.add(str(dropped.get("model") or dropped.get("id") or ""))
-            else:
-                skipped_models.add(str(dropped))
-        cost_text = f"about ${step_cost:.2f}" if step_cost >= 0.01 else "less than $0.01"
+            models.append(plain_model_name(model, str(tier) if tier is not None else None, provider))
         agents = []
         for site in task.call_sites or []:
             agent = str(site.get("agent") or "")
             if agent and agent not in agents:
                 agents.append(agent)
         shown = task.name if task.name and task.name != task.id else _plain_step_name(task.id)
-        step_line = f"  {mark} {shown}"
         if len(agents) > 1:
-            step_line += " (" + ", ".join(agents) + ")"
-        cost_bit = f", {cost_text}"
-        if len(step_line) + len(cost_bit) <= 80:
-            lines.append(step_line + cost_bit)
-        else:
-            lines.extend(_wrap_plan_line(step_line, 80))
-            lines.append(f"      {cost_text}")
-        from model_selector.report.render import plain_model_name
-
-        if not model_providers:
-            model_providers = [("no model", "", None)]
-        for model, provider, tier in model_providers:
-            if model == "no model":
-                shown_model = "no model"
-            else:
-                shown_model = plain_model_name(model, tier, provider)
-            lines.extend(_wrap_plan_line(f"      {mark} {shown_model}", 80, cont="        "))
-        from model_selector.case_format import judge_note, step_format
-
+            shown += " (" + ", ".join(agents) + ")"
+        lines += _wrap_plan_line(f"{number}. {shown}", 80, cont="   ")
+        lines += _field("Approx. max cost", _money(float(plan_costs.get(task.id) or 0.0)))
+        lines += _field("Models selected", ", ".join(models) or "no model")
         note = judge_note(step_format(task))
+        for start, short in (
+            ("Answers are judged against these labels: ", "the labels "),
+            ("Answers are judged on the JSON fields ", "the fields "),
+            ("Free-text answers are judged on whether they say ", "whether answers say "),
+            ("Answers are judged as ", ""),
+        ):
+            if note.startswith(start):
+                note = short + note[len(start):]
         if note:
-            lines.extend(_wrap_plan_line(f"      {note}", 80, cont="      "))
-        lines.append(f"      {_case_count_line(cases)}")
-        total += step_cost
+            lines += _field("Judged on", note.rstrip("."))
+        lines += _field("Test cases", _case_count_line(cases))
+        lines.append("")
     budget = cfg.get("budget_usd")
-    total = plan_total
-    total_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
-    lines.append("")
-    from model_selector.config import estimate_safety_margin
-
-    margin = estimate_safety_margin(cfg)
-    lines.append(
-        f"Approx. max cost: {total_text.removeprefix('about ')} (budget ${float(budget or 0):.2f}, includes {margin:.2f}× safety margin)"
-    )
-    likely = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task, typical=True)[1]
-    if total >= 0.01 and likely < total * 0.8:
-        likely_text = f"about ${likely:.2f}" if likely >= 0.01 else "less than $0.01"
-        lines.append(f"Likely actual cost: {likely_text} (the figure above allows for long answers).")
     over = budget is not None and total > float(budget) + 1e-12
+    lines += section_lines()
+    lines.append(f"Approx. max cost: {_money(total)} in total   (your budget: ${float(budget or 0):.2f})")
     if over:
-        lines.append(
-            f"This test costs about ${total:.2f}. Your budget is ${float(budget):.2f}."
-        )
+        lines.append(f"This test could cost up to {_money(total)}. Your budget is ${float(budget):.2f}.")
+    notes = ["You will usually pay less than the maximum."]
     judge = str(cfg.get("judge_model") or "")
     if judge and not cfg.get("offline") and any(task.grader == "llm_judge" or task.task_type == "extraction" for task in tasks):
-        from model_selector.report.render import plain_model_name
-
-        lines.extend(_wrap_plan_line(f"Written answers are marked by {plain_model_name(judge)}.", 80))
+        notes.append(f"Written answers are marked by {plain_model_name(judge)}.")
         if str(cfg.get("provider") or "") == "anthropic":
-            lines.extend(_wrap_plan_line("With only an Anthropic key, Claude models are marked by another Claude model.", 80))
-    if skipped_models:
-        noun = "model" if len(skipped_models) == 1 else "models"
-        lines.append(f"{len(skipped_models)} {noun} skipped.")
+            notes.append("With only an Anthropic key, Claude models are marked by another Claude model.")
     for note in test_plan.get("filter_notes") or []:
         if "availability not checked" in str(note):
-            lines.extend(_wrap_plan_line(f"  Note: {note}", 80))
+            notes.append(str(note))
             break
-    lines.append("")
+    lines += ["", "Notes"]
+    for note in notes:
+        lines += _wrap_plan_line(f"  {mark} {note}", 80, cont="    ")
+    skipped = _skipped_models(tasks, test_plan)
+    if skipped:
+        noun = "model" if len(skipped) == 1 else "models"
+        lines.append(f"  {mark} {len(skipped)} {noun} skipped:")
+        for line in skipped:
+            lines += _wrap_plan_line(f"      - {line}", 80, cont="        ")
+    lines += section_lines("The estimate is over the budget, so the test cannot start yet." if over else "Do you want me to run this test?")
+    lines.extend(_menu_lines(cfg, tasks, test_plan, cases_by_task, total))
+    return "\n".join(lines), total
+
+
+def _menu_lines(cfg, tasks, test_plan, cases_by_task, total: float) -> list[str]:
     from model_selector.screens import next_step_lines
 
-    if over:
-        lines.append("The estimate is over the budget, so the test cannot start yet.")
-    else:
-        lines.append("Do you want me to run this test?")
-    actions = _plan_screen_actions(cfg, tasks, test_plan, cases_by_task, total)
-    lines.extend(next_step_lines(actions))
-    return "\n".join(lines), total
+    return next_step_lines(_plan_screen_actions(cfg, tasks, test_plan, cases_by_task, total))
+
+
+def _short_menu(cfg, tasks, test_plan, cases_by_task, total: float) -> str:
+    """Only the choices again, after something was viewed."""
+    from model_selector.screens import section_lines
+
+    budget = float(cfg.get("budget_usd") or 0.0)
+    lines = section_lines("Question 8 of 8: Run the test?  What next?")
+    lines.append(f"(approx. max cost {_money(total)} · your budget ${budget:.2f})")
+    lines.extend(_menu_lines(cfg, tasks, test_plan, cases_by_task, total))
+    return "\n".join(lines)
 
 
 def _checked_plan_costs(
@@ -2300,16 +2306,59 @@ def _case_count_line(cases: list) -> str:
     return f"{total} {noun} written for you"
 
 
+def _block(label: str, text: str) -> list[str]:
+    """A labelled value, wrapped under its own column and keeping its line breaks."""
+    out: list[str] = []
+    for index, part in enumerate(str(text).splitlines() or [""]):
+        head = f"    {label:<9}: " if index == 0 else " " * 15
+        out += _wrap_plan_line(head + part, 80, cont=" " * 15)
+    return out
+
+
+def _expected_lines(task: TaskSpec, expected: Any) -> list[str]:
+    from model_selector.case_format import step_format
+
+    fmt = step_format(task)
+    value = expected
+    if isinstance(value, str) and value.strip().startswith(("{", "[")):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    if task.task_type == "rank":
+        order = value if isinstance(value, list) else [part.strip() for part in str(value).split(">") if part.strip()]
+        return _block("Expected", "The model should rank them in this order:\n" + "\n".join(f"  {i}. {item}" for i, item in enumerate(order, 1)))
+    if isinstance(value, dict):
+        rows = "\n".join(f"  {key}: {item}" for key, item in value.items())
+        return _block("Expected", "The model should pull out these details:\n" + rows)
+    if str(value).strip().lower() in {"yes", "no"}:
+        return _block("Expected", f'The model should answer "{value}"')
+    if fmt.get("kind") == "label":
+        return _block("Expected", f'The model should classify this as "{value}"')
+    return _block("Expected", "The model's answer should say the same thing as:\n" + str(value))
+
+
 def _show_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], *, examples_only: bool) -> None:
-    for task in tasks:
+    from model_selector.screens import print_section
+
+    print_section("Example test cases, 2 per step" if examples_only else "All test cases")
+    print("Input    = what the model is sent", flush=True)
+    print("Expected = the answer it should give", flush=True)
+    for number, task in enumerate(tasks, start=1):
         cases = list(cases_by_task.get(task.id) or [])
-        print(task.name or task.id, flush=True)
+        print_section(f"Step {number} of {len(tasks)} · {task.name or task.id}")
         chosen = cases[:2] if examples_only else cases
         if examples_only and len(cases) > 1:
             chosen = [cases[0], cases[-1]]
-        for case in chosen:
-            print(f"  Input: {case.input}", flush=True)
-            print(f"  Expected: {case.expected}", flush=True)
+        for position, case in enumerate(chosen, start=1):
+            kind = ""
+            if examples_only and len(chosen) > 1:
+                kind = " (typical)" if position == 1 else " (tricky)"
+            given = case.input if isinstance(case.input, str) else json.dumps(case.input, ensure_ascii=False, indent=2)
+            print("", flush=True)
+            print(f"  Test case {position}{kind}", flush=True)
+            for line in _block("Input", given) + _expected_lines(task, case.expected):
+                print(line, flush=True)
 
 
 def _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir):
@@ -2319,11 +2368,14 @@ def _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir):
 
     path = Path(evals_dir) if evals_dir else None
     if stdin_is_interactive() and path is None:
-        print("Question 7 of 8: Do you have test cases with expected answers for these steps?", flush=True)
-        print("Pick one of these as your next step:", flush=True)
-        print("  • Type 'f' to point to a file (JSONL, DeepEval, Promptfoo, or Braintrust)", flush=True)
-        print("  • Type 'w' for no, write them for me", flush=True)
-        print("  • Type 'n' to stop", flush=True)
+        print_section("Question 7 of 8: Do you have test cases with expected answers for these steps?")
+        print_next_steps(
+            [
+                ("f", "point to a file (JSONL, DeepEval, Promptfoo, or Braintrust)"),
+                ("w", "say no, and have them written for you"),
+                ("n", "stop"),
+            ]
+        )
         answer = ask("Test cases: ", optional=True).strip().lower()
         if answer in {"n", "no"}:
             raise RuntimeError("Stopped. No models were tested.")
@@ -3639,9 +3691,8 @@ def _offer_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decis
     if not picks:
         print("No step has a model that met every must-meet target, so there is no pull request to prepare.", flush=True)
         return
-    print("Pick one of these as your next step:", flush=True)
-    print("  • Type 'p' to prepare a pull request with these model changes", flush=True)
-    print("  • Type 'n' to stop", flush=True)
+    print_section("What next?")
+    print_next_steps([("p", "prepare a pull request with these model changes"), ("n", "stop")])
     answer = ask("Next choice: ", optional=True).strip().lower()
     if answer not in {"p", "pr"}:
         print("Stopped. The report is saved. No pull request was opened.", flush=True)
@@ -3872,9 +3923,7 @@ def _start_another_round(
         row["suggestions"] = kept
     _costs, total = _checked_plan_costs(cfg, round_tasks, plan, cases_by_task)
     print(f"Approx. max cost for this round: ${total:.2f}", flush=True)
-    print("Pick one of these as your next step:", flush=True)
-    print("  • Type 'y' to test these models", flush=True)
-    print("  • Type 'n' to stop", flush=True)
+    print_next_steps([("y", "test these models"), ("n", "stop")])
     answer = ask("Your choice: ", optional=True).strip().lower()
     if answer not in {"y", "yes"}:
         print("Stopped. The report is saved.", flush=True)

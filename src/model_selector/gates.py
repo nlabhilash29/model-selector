@@ -71,6 +71,7 @@ class ApprovalState:
 
 _STATE = ApprovalState()
 
+from model_selector.screens import print_section
 
 def configure(
     *,
@@ -190,7 +191,7 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         files = summary.get("files") or []
         skipped = summary.get("skipped") or []
         path = summary.get("path") or "this project"
-        print("Question 5 of 8: Send your code for review?", flush=True)
+        print_section("Question 5 of 8: Send your code for review?")
         print(
             f"To work out your agent's steps, model-selector will send your code to {summary.get('model')} through {summary.get('host')}.",
             flush=True,
@@ -209,7 +210,9 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         else:
             print("Left out: none", flush=True)
         cost = summary.get("estimated_cost_usd")
-        print(f"Estimated cost: about ${float(cost or 0):.4f}", flush=True)
+        print(f"Approx. max cost: ${float(summary.get('max_cost_usd') or cost or 0):.2f}", flush=True)
+        if summary.get("max_cost_usd"):
+            print("  Covers reading your code, suggesting models and writing test cases.", flush=True)
         print("Nothing is sent until you type y.", flush=True)
         return
     if gate == "flow":
@@ -230,7 +233,7 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         print("Question 8 of 8: Run the test?", flush=True)
         return
     if gate == "pr":
-        print("One last step: create a pull request?", flush=True)
+        print_section("One last step: create a pull request?")
         return
     print("Please confirm this step.", flush=True)
 

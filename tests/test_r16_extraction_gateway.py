@@ -157,7 +157,8 @@ def test_q8_hides_model_missing_from_gateway_list():
     finally:
         modes._drop_unlisted_models = original
 
-    assert "mercury" not in screen.lower()
+    # A skipped model is named in the notes, never among the models selected.
+    assert "mercury" not in screen.lower().split("\nnotes", 1)[0]
     assert "Clef" in screen or "clef" in screen.lower()
 
 

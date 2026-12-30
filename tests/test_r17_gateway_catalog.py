@@ -85,7 +85,8 @@ def test_q8_drops_mercury_and_shows_plain_name(mock_models_payload):
                 {"group_3": cases},
             )
 
-    assert "mercury" not in screen.lower()
+    # A skipped model is named in the notes, never among the models selected.
+    assert "mercury" not in screen.lower().split("\nnotes", 1)[0]
     assert "Clef Flash" in screen
     assert screen.count("availability not checked") <= 1
 
