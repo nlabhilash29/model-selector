@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -3298,6 +3299,9 @@ def _maybe_reason_plan(
         if "design-send" in str(exc) or "flow" in str(exc):
             raise RuntimeError("Sending the design doc or approving the flow was declined. No plan was written.") from exc
         raise
+    if _declares_steps(text) and tasks and not structured:
+        # The document spells out its steps. A rewrite would lose the question, the allowed answers and the fields.
+        return tasks
     if structured:
         # Keep YAML task ids, types, choices, and examples exactly. Flow order can still change.
         ordered = tasks_from_flow(flow, tasks)
@@ -3332,6 +3336,11 @@ def _maybe_reason_plan(
     if not built:
         raise RuntimeError("The reasoning model returned no steps. No plan was written.")
     return built
+
+
+def _declares_steps(text: str) -> bool:
+    """True for a design file written as explicit steps, each with its task type."""
+    return bool(re.search(r"^\s*-\s*task_type\s*:", text or "", re.M))
 
 
 def _yaml_tasks(text: str) -> list[TaskSpec]:
