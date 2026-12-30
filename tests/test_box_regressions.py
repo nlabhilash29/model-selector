@@ -248,7 +248,7 @@ def test_run_plan_estimate_matches_the_budget_check():
     _costs, total = _checked_plan_costs({"budget_usd": 5.0, "repeats": 1}, [task], plan, {"group_1": cases})
     screen, shown = _run_plan_screen({"budget_usd": 5.0, "repeats": 1}, [task], plan, {"group_1": cases})
     assert shown == total
-    assert "Estimated cost:" in screen
+    assert "Approx. max cost:" in screen
 
 
 def test_run_plan_lists_each_model_under_its_step():
