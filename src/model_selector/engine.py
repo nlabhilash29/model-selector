@@ -862,8 +862,10 @@ def _score_case(
         from model_selector.reasoner import planning_effort
 
         judge_cfg = dict(cfg)
-        if judge_family and judge_family != str(cfg.get("judge_model") or "").split("/")[0]:
-            judge_cfg["judge_model"] = "openai/gpt-4o-mini" if judge_family == "openai" else "anthropic/claude-sonnet-5.6"
+        # Swap judges only when the chosen one shares the tested model's family.
+        chosen_family = str(cfg.get("judge_family") or "") or str(cfg.get("judge_model") or "").split("/")[0]
+        if judge_family and judge_family != chosen_family:
+            judge_cfg["judge_model"] = "openai/gpt-4o-mini" if judge_family == "openai" else "anthropic/claude-haiku-4.5"
             judge_cfg["provider"] = cfg.get("provider") or "openrouter"
         host, native = _judge_host_and_model(judge_cfg)
         if str(cfg.get("provider") or "") in {"openrouter", "router"}:
@@ -1274,10 +1276,13 @@ _MAX_FAILED_EMPTY_RETRIES = 2
 def _with_more_room(cand: Candidate) -> Candidate:
     from dataclasses import replace
 
+    from model_selector.reasoner import planning_effort
+
+    # "Light" thinking is ignored by models that think at length, so it is turned off for them.
     return replace(
         cand,
         max_tokens=max(2 * int(cand.max_tokens or 0), 4096),
-        reasoning_effort=cand.reasoning_effort or "low",
+        reasoning_effort=planning_effort(cand.provider, cand.model) or cand.reasoning_effort or "low",
     )
 
 

@@ -175,7 +175,12 @@ class AnthropicPlugin(HostPlugin):
             body["temperature"] = candidate.temperature
         started = time.perf_counter()
         try:
-            data = post_json("https://api.anthropic.com/v1/messages", self._headers(), body)
+            from model_selector.providers.params import call_with_param_fallback
+
+            # Newer Claude models reject "temperature"; retry without what was rejected.
+            data = call_with_param_fallback(
+                lambda payload: post_json("https://api.anthropic.com/v1/messages", self._headers(), payload), body
+            )
         except Exception as exc:  # noqa: BLE001
             return ModelOutput(error=redact(str(exc), [env_key("ANTHROPIC_API_KEY")]), latency_ms=(time.perf_counter() - started) * 1000)
         text = ""

@@ -92,3 +92,80 @@ def test_people_are_still_removed():
 
     for name in ("Sarah Connor", "Priya Sharma", "Jordan Lee", "Grace Hopper", "Wei Zhang"):
         assert scrub_text(f"{name} asked for access") == "[NAME] asked for access", name
+
+
+def test_a_real_run_is_not_padded_with_copies(monkeypatch):
+    from model_selector import modes
+
+    task = TaskSpec(id="c", name="Classify", task_type="pick_one", choices=["a", "b"])
+    cases = [EvalCase(id=str(i), task_id="c", input=f"message {i}", expected="a", source="synthetic") for i in range(2)]
+    monkeypatch.setattr(modes, "_more_cases_from_model", lambda task, cfg: [EvalCase(id="x", task_id="c", input="another", expected="b", source="synthetic"), cases[0]])
+    cfg = {"provider": "openrouter", "reasoning_model": "v/m", "cases_per_step": 10}
+    out = modes._fill_to_cases_per_step([task], {"c": list(cases)}, cfg)
+    assert [case.input for case in out["c"]] == ["message 0", "message 1", "another"]
+
+
+def test_a_persons_own_cases_are_tested_as_they_are(monkeypatch):
+    from model_selector import modes
+
+    task = TaskSpec(id="c", name="Classify", task_type="pick_one", choices=["a", "b"])
+    cases = [EvalCase(id="1", task_id="c", input="mine", expected="a", source="file")]
+    monkeypatch.setattr(modes, "_more_cases_from_model", lambda *a: (_ for _ in ()).throw(AssertionError("not asked")))
+    cfg = {"provider": "openrouter", "reasoning_model": "v/m"}
+    assert len(modes._fill_to_cases_per_step([task], {"c": cases}, cfg)["c"]) == 1
+
+
+
+def test_anthropic_retries_without_a_rejected_setting(monkeypatch):
+    from model_selector.models import Candidate
+    from model_selector.providers import hosts
+
+    sent = []
+
+    def fake_post(url, headers, body):
+        sent.append(dict(body))
+        if "temperature" in body:
+            raise RuntimeError("HTTP 400 unsupported temperature")
+        return {"content": [{"type": "text", "text": "ok"}], "usage": {}}
+
+    monkeypatch.setattr(hosts, "post_json", fake_post)
+    plugin = hosts.AnthropicPlugin.__new__(hosts.AnthropicPlugin)
+    monkeypatch.setattr(plugin, "_headers", lambda: {}, raising=False)
+    monkeypatch.setattr(plugin, "_prompt", lambda text: text, raising=False)
+    cand = Candidate(id="c", tier="small", model="claude-x", provider="anthropic", temperature=0.0)
+    out = plugin.complete(cand, TaskSpec(id="t", name="t", task_type="writing"), "", "hi")
+    assert out.text == "ok" and "temperature" not in sent[-1] and sent[-1]["max_tokens"]
+
+
+def test_the_default_judge_is_small():
+    from model_selector.modes import _default_judge
+
+    assert _default_judge({"reasoning_provider": "openrouter", "reasoning_model": "anthropic/claude-sonnet-5.6"}).endswith("haiku-4.5")
+    assert _default_judge({"reasoning_provider": "anthropic"}) == "claude-haiku-4-5"
+    assert _default_judge({"reasoning_provider": "litellm", "reasoning_model": "my-model"}) == "my-model"
+
+
+def test_a_call_that_never_finishes_is_given_up(monkeypatch):
+    import time
+
+    from model_selector.providers import http_util
+
+    monkeypatch.setattr(http_util, "_send", lambda *a, **k: time.sleep(5))
+    started = time.monotonic()
+    try:
+        http_util._send_within(0.2, "POST", "u", {}, 0.1)
+    except http_util._TooSlow:
+        pass
+    else:
+        raise AssertionError("expected to give up")
+    assert time.monotonic() - started < 2
+
+
+def test_an_empty_answer_retry_turns_thinking_off_for_deepseek():
+    from model_selector.engine import _with_more_room
+    from model_selector.models import Candidate
+
+    deepseek = Candidate(id="d", tier="small", model="deepseek/deepseek-v4.1-flash", provider="openrouter", max_tokens=1024)
+    other = Candidate(id="o", tier="small", model="vendor/m", provider="openrouter", max_tokens=1024)
+    assert _with_more_room(deepseek).reasoning_effort == "none"
+    assert _with_more_room(other).reasoning_effort == "low"
