@@ -104,7 +104,7 @@ def verdict(task: dict[str, Any]) -> dict[str, str]:
     return {"use": "No pick", "why": why, "tag": "No change suggested", "kind": "none"}
 
 
-def _summary(decisions: list[dict[str, Any]]) -> str:
+def _summary(decisions: list[dict[str, Any]], untestable: set[str] = frozenset()) -> str:
     with_current = any(current_model(task) for task in decisions)
     head = "<th>Step</th>" + ("<th>You use now</th>" if with_current else "") + "<th>Recommended</th><th>Why</th><th>Speed</th><th>Action</th>"
     body = []
@@ -113,7 +113,8 @@ def _summary(decisions: list[dict[str, Any]]) -> str:
         fallback = (task.get("fallback") or {}).get("model")
         backup = f"<br><small>Backup: {_e(_model(fallback))}</small>" if (task.get("pick") or {}).get("model") and fallback else ""
         files = f"<br><small>{_e(_files(task))}</small>" if _files(task) else ""
-        now = f"<td>{_e(_model(current_model(task)))}</td>" if with_current else ""
+        missing = "<br><small>not offered on your connections, so not tested</small>" if str(task.get("task_id")) in untestable else ""
+        now = f"<td>{_e(_model(current_model(task)))}{missing}</td>" if with_current else ""
         evidence = task.get("evidence") or {}
         speed = _speed_cell(evidence.get("pick_latency_p50_ms"), evidence.get("latency_budget_ms")) if (task.get("pick") or {}).get("model") else "-"
         body.append(
@@ -297,7 +298,7 @@ summary {{ cursor: pointer; color: #1b5fc1; margin-top: 12px; }}
 {warning}
 {r._html_not_tested(run)}
 {r._html_check_cases(run)}
-{_summary(decisions)}
+{_summary(decisions, {str(row.get("task_id")) for row in (run.get("test_plan") or {}).get("tasks") or [] if row.get("current_unavailable")})}
 {_change_box(decisions)}
 <h2>Details per step</h2>
 {steps}

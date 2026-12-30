@@ -88,3 +88,18 @@ def test_a_current_model_that_is_no_longer_offered_is_named(monkeypatch):
     plan = {"tasks": [{"task_id": "s", "suggestions": [], "current_unavailable": "anthropic/claude-sonnet-4"}]}
     screen, _total = modes._run_plan_screen({"budget_usd": 1.0, "offline": True}, [task], plan, {"s": []})
     assert "not offered on your connections" in " ".join(screen.split())
+
+
+def test_a_step_whose_only_model_was_stopped_early_is_not_called_thin():
+    from model_selector.report.render import few_cases_warning
+
+    step = {"evidence": {"candidates": [{"n_cases": 2, "pruned": True}]}}
+    assert few_cases_warning([step]) is None
+
+
+def test_the_report_says_when_the_current_model_could_not_be_tested():
+    from model_selector.report.page import render_page
+
+    task = {"task_id": "s", "group_name": "Classify", "pick": {}, "evidence": {"call_sites": [{"model": "anthropic/claude-sonnet-4", "file": "a.py"}]}}
+    page = render_page({"decisions": [task], "test_plan": {"tasks": [{"task_id": "s", "current_unavailable": "anthropic/claude-sonnet-4"}]}}, title="t")
+    assert "not offered on your connections" in page and "None" not in page

@@ -547,7 +547,12 @@ def few_cases_warning(decisions: list[dict[str, Any]]) -> str | None:
         most
         for task in decisions
         if not (task.get("evidence") or {}).get("too_few_cases")
-        and (most := max((int(row.get("n_cases") or 0) for row in (task.get("evidence") or {}).get("candidates") or []), default=0))
+        and (
+            most := max(
+                (int(row.get("n_cases") or 0) for row in (task.get("evidence") or {}).get("candidates") or [] if not row.get("pruned")),
+                default=0,
+            )
+        )
     ]
     if not counts or min(counts) >= _FEW_CASES:
         return None
