@@ -3830,6 +3830,19 @@ def _safe_changes(
     return changes
 
 
+def _unused_review_branch(repo: Path) -> str:
+    """A branch name the remote does not have, so an earlier pull request is left alone."""
+    from model_selector.safesubprocess import run_git
+
+    base = "model-selector/apply-decisions"
+    listed = run_git(["ls-remote", "--heads", "origin", base + "*"], cwd=repo, check=False)
+    taken = {line.split("refs/heads/", 1)[1].strip() for line in (listed.stdout or "").splitlines() if "refs/heads/" in line}
+    name, number = base, 2
+    while name in taken:
+        name, number = f"{base}-{number}", number + 1
+    return name
+
+
 def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) -> Path | None:
     """Create model-selector/apply-decisions and commit the model changes there."""
     from model_selector.pathsafety import inside
@@ -3837,7 +3850,7 @@ def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) ->
 
     repo = Path(repo).resolve()
     out_dir = Path(out_dir).resolve()
-    branch = assert_safe_ref("model-selector/apply-decisions")
+    branch = assert_safe_ref(_unused_review_branch(repo))
     identity = run_git(["config", "user.name"], cwd=repo, check=False)
     email = run_git(["config", "user.email"], cwd=repo, check=False)
     if not ((identity.stdout or "").strip() and (email.stdout or "").strip()):
@@ -3888,10 +3901,18 @@ def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) ->
     return worktree
 
 
+def _branch_of(branch_dir: Path) -> str:
+    from model_selector.safesubprocess import assert_safe_ref, run_git
+
+    shown = run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=branch_dir, check=False)
+    return assert_safe_ref((shown.stdout or "").strip() or "model-selector/apply-decisions")
+
+
 def _push_review_branch(branch_dir: Path, body_file: Path, title: str) -> str:
     from model_selector.safesubprocess import UnsafeCommand, run_gh, run_git
 
-    pushed = run_git(["push", "-u", "origin", "model-selector/apply-decisions"], cwd=branch_dir, check=False)
+    branch = _branch_of(branch_dir)
+    pushed = run_git(["push", "-u", "origin", branch], cwd=branch_dir, check=False)
     if pushed.returncode != 0:
         detail = (pushed.stderr or pushed.stdout or "git push failed").strip()
         return f"The branch was not pushed. {detail}"
@@ -3971,12 +3992,13 @@ def _prepare_pull_request(
             print("The tests failed. No pull request was opened.", flush=True)
             return
     send = "y" if approved else ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()
+    branch = _branch_of(branch_dir)
     commands = (
-        "git push -u origin model-selector/apply-decisions\n"
+        f"git push -u origin {branch}\n"
         f"gh pr create --title {title!r} --body-file {pr_dir / 'pr-body.md'}"
     )
     if send not in {"y", "yes"}:
-        print("The branch model-selector/apply-decisions was created with the model changes committed. Nothing was pushed.", flush=True)
+        print(f"The branch {branch} was created with the model changes committed. Nothing was pushed.", flush=True)
         print(commands, flush=True)
         return
     opened = _push_review_branch(branch_dir, pr_dir / "pr-body.md", title)

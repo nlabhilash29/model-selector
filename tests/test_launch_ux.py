@@ -122,3 +122,22 @@ def test_answer_yes_or_no_is_read_as_the_two_labels():
 
     task = TaskSpec(id="r", name="Refund", task_type="yes_no", question="Is a refund allowed? Answer Yes or No.")
     assert step_format(task)["labels"] == ["Yes", "No"]
+
+
+def test_an_earlier_pull_request_branch_is_left_alone(tmp_path):
+    import subprocess
+
+    from model_selector import modes
+
+    def git(*args, cwd):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    git("init", "-q", "--bare", "origin.git", cwd=tmp_path)
+    repo = tmp_path / "repo"
+    git("clone", "-q", "origin.git", str(repo), cwd=tmp_path)
+    git("config", "user.name", "t", cwd=repo)
+    git("config", "user.email", "t@example.com", cwd=repo)
+    git("commit", "-q", "--allow-empty", "-m", "start", cwd=repo)
+    assert modes._unused_review_branch(repo) == "model-selector/apply-decisions"
+    git("push", "-q", "origin", "HEAD:model-selector/apply-decisions", cwd=repo)
+    assert modes._unused_review_branch(repo) == "model-selector/apply-decisions-2"
