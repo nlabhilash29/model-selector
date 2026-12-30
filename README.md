@@ -105,7 +105,7 @@ max_rounds: 2
 targets:
   default:
     accuracy: 0.80        # 80% of answers must be right
-    latency_ms: 2000      # preferred answer time
+    latency_ms: 200       # preferred answer time
 ranking:
   priority: accuracy      # or speed, or cost
   limits:

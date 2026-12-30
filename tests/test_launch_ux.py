@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from model_selector import firstrun
+from model_selector.interactive import meter_text, progress_work
+from model_selector.screens import next_step_lines, section_lines
+
+
+def test_default_speed_target_is_200_ms():
+    assert firstrun.SUGGESTED_LATENCY_MS == 200
+
+
+def test_every_option_says_type_and_has_no_filler_line():
+    lines = next_step_lines([("y", "continue"), ("n", "stop")])
+    assert "Pick one of these" not in "\n".join(lines)
+    assert any("Type 'y' to continue" in line for line in lines)
+
+
+def test_each_section_starts_with_a_gap_and_a_line():
+    lines = section_lines("Models")
+    assert lines[0] == lines[1] == "" and set(lines[2]) <= {"─", "-"} and lines[3] == "Models"
+
+
+def test_a_typed_ranking_order_is_read_or_refused():
+    assert firstrun._parse_order("speed, cost, accuracy") == ["speed", "cost", "accuracy"]
+    assert firstrun._parse_order("cost") == ["cost", "accuracy", "speed"]
+    assert firstrun._parse_order("fast") is None and firstrun._parse_order("speed speed") is None
+
+
+def test_ranking_asks_again_instead_of_guessing(monkeypatch):
+    answers = iter(["quick", "2"])
+    monkeypatch.setattr("model_selector.interactive.ask", lambda *a, **k: next(answers))
+    cfg: dict = {}
+    firstrun._ask_ranking(cfg)
+    assert cfg["ranking"]["priority"] == "speed"
+
+
+def test_all_connected_services_are_listed_and_more_can_be_added(monkeypatch, capsys, tmp_path):
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LITELLM_BASE_URL", "GROQ_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+    answers = iter(["1", "y"])
+    monkeypatch.setattr("model_selector.interactive.ask", lambda *a, **k: next(answers))
+    monkeypatch.setattr("model_selector.interactive.ask_secret", lambda *a, **k: "new-key")
+    firstrun._connections_screen([tmp_path])
+    shown = capsys.readouterr().out
+    assert "All connected services are used together" in shown
+    assert "Anthropic added" in shown
+    import os
+
+    assert os.environ["ANTHROPIC_API_KEY"] == "new-key"
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+
+def test_the_running_line_shows_how_far_it_is():
+    text = meter_text("  Model", 20, {"done": 10, "total": 15, "last": 100.0}, 101.0)
+    assert "10 of 15" in text and "left" in text
+    assert "waiting" in meter_text("  Model", 90, {"done": 1, "total": 15, "last": 0.0}, 90.0)
+
+
+def test_a_wait_inside_a_wait_does_not_start_a_second_line(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+    with progress_work("outer"):
+        with progress_work("inner"):
+            pass
+    assert "outer" in capsys.readouterr().out
