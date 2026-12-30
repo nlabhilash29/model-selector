@@ -3412,6 +3412,11 @@ def _print_run_outcome_summary(run: dict[str, Any]) -> None:
     if missed:
         names = ", ".join(str(task.get("group_name") or task.get("task_id")) for task in missed)
         print(f"No model met the target for: {names}.", flush=True)
+    from model_selector.report.render import few_cases_warning
+
+    warning = few_cases_warning(run.get("decisions") or [])
+    if warning:
+        print(warning, flush=True)
 
 
 def _offer_next_round(

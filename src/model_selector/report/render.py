@@ -159,6 +159,9 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         lines += [f"- {_suspect_text(note)}" for note in run["check_cases"]]
         lines.append("")
     lines += ["## Results", ""]
+    warning = few_cases_warning(run.get("decisions") or [])
+    if warning:
+        lines += [f"**{warning}**", ""]
     ranking = run.get("ranking") or {}
     if ranking:
         lines.append(f"Chosen priority: {ranking.get('priority')}.")
@@ -530,6 +533,24 @@ def _scenario_tables(tables: list[dict[str, Any]]) -> list[str]:
 
 def _answers_varied(task: dict[str, Any]) -> bool:
     return "between repeats" in str(task.get("why") or "")
+
+
+_FEW_CASES = 3
+
+
+def few_cases_warning(decisions: list[dict[str, Any]]) -> str | None:
+    """Say so when a pick rests on one or two examples."""
+    counts = [
+        int(row.get("n_cases") or 0)
+        for task in decisions
+        for row in (task.get("evidence") or {}).get("candidates") or []
+        if row.get("n_cases")
+    ]
+    if not counts or min(counts) >= _FEW_CASES:
+        return None
+    fewest = min(counts)
+    word = "test case" if fewest == 1 else "test cases"
+    return f"Early result: some steps were scored on only {fewest} {word}. Treat those picks as a first look and run again with more."
 
 
 def _results_table(decisions: list[dict[str, Any]]) -> list[str]:

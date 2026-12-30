@@ -136,3 +136,14 @@ def test_extraction_accepts_the_same_short_phrase_written_differently():
     assert not values_match("remove access", "request access")
     assert not values_match("10 2", "2 10")
     assert not values_match("Figma", "Jira")
+
+
+def test_a_result_from_very_few_cases_is_marked_as_early():
+    from model_selector.report.render import few_cases_warning
+
+    def run(n):
+        return [{"evidence": {"candidates": [{"n_cases": n}]}}]
+
+    assert "only 1 test case." in few_cases_warning(run(1))
+    assert few_cases_warning(run(10)) is None
+    assert few_cases_warning([{"evidence": {}}]) is None
