@@ -25,6 +25,7 @@ PHONE_RE = re.compile(
 # Two capitalised tokens. The second token must not continue into a hyphenated
 # product term such as Wi-Fi, so "Laptop Wi-Fi" is left intact.
 NAME_RE = re.compile(r"\b([A-Z][a-z]{1,20})\s+([A-Z][a-z]{1,20})(?![-A-Za-z0-9])")
+_NEXT_NAME_RE = re.compile(r"[ \t]+([A-Z][a-z]{1,20})(?![-A-Za-z0-9])")
 SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 AADHAAR_RE = re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")
 PAN_RE = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b")
@@ -84,6 +85,20 @@ _TECH_NOUNS = {
     "Network", "Wireless", "Driver", "Router", "Modem", "Firewall",
     "Email", "Inbox", "Calendar", "Password", "Account", "Ticket",
 }
+# Words from headings, instructions and product names. None is used as a person's name, and
+# removing them put "[NAME]" into answers and test inputs, which changed how they scored.
+_ORDINARY_WORDS = set(
+    """Access Account Action Actions Active Additional Adobe Analytics Answer Approval Assigned Background
+    Behavior Business Center Check Checkout Cloud Code Current Customer Data Database Date Deploy
+    Description Details Diagnosis Directory Drive Error Escalation Expected Factual Findings Fix Follow
+    Google Handover Hi Hire Human Impact Information Input Issue Items Latency Likely Manager
+    Microsoft Name New Next Note Notes Onboarding Output Overview Owner Payment Pending Photoshop Please
+    Portal Possible Priority Problem Recommendation Recommended Reset Resolution Response Result Review
+    Server Signals Slack Status Step Steps Studio Suggested Summary System Taken Technical Ticket
+    Time Timeline Token Update User Version Workspace""".split()
+)
+# Ordinary at the start of a heading ("Key Points", "Short Answer"), but also real surnames.
+_HEADING_STARTS = {"Key", "Short"}
 _NAME_ALLOWLIST = {
     "Wi-Fi", "WiFi", "Mac Wi-Fi", "Laptop Wi-Fi", "Office Wi-Fi",
     "Service Request", "Root Cause", "Open Router", "Model Selector",
@@ -258,6 +273,44 @@ def _protect_allowlisted(text: str, redact) -> str:
     return "".join(parts)
 
 
+def _name_spans(text: str) -> list[tuple[int, int]]:
+    """Where person names are: a capitalised pair, plus any surname right after it.
+
+    An ordinary word before a name ("Hi Priya Sharma") is stepped over, not paired with it.
+    """
+    spans = []
+    position = 0
+    while match := NAME_RE.search(text, position):
+        first, last = match.groups()
+        pair = f"{first} {last}"
+        if pair in _NAME_ALLOWLIST or pair in _CATALOG_TERMS or pair.lower() in _DOMAIN_VALUES:
+            position = match.end()
+        elif first in _SKIP_TOKEN or first in _ORDINARY_WORDS or first in _HEADING_STARTS:
+            position = match.start(2)
+        elif last in _HEADING_STARTS and "\n" in match.group(0):
+            position = match.start(2)  # The next heading, not a surname.
+        elif last in _SKIP_TOKEN or last in _ORDINARY_WORDS:
+            position = match.end()
+        else:
+            end = match.end()
+            while (extra := _NEXT_NAME_RE.match(text, end)) and not (
+                extra.group(1) in _SKIP_TOKEN or extra.group(1) in _ORDINARY_WORDS
+            ):
+                end = extra.end()
+            spans.append((match.start(), end))
+            position = end
+    return spans
+
+
+def _hide_names(text: str) -> str:
+    pieces = []
+    done = 0
+    for start, end in _name_spans(text):
+        pieces += [text[done:start], "[NAME]"]
+        done = end
+    return "".join([*pieces, text[done:]])
+
+
 def scrub_text(text: str) -> str:
     if not text:
         return text
@@ -276,23 +329,7 @@ def scrub_text(text: str) -> str:
     text = IP_RE.sub("[IP]", text)
     text = IPV6_RE.sub("[IP]", text)
 
-    def _name(match: re.Match[str]) -> str:
-        first, last = match.group(1), match.group(2)
-        pair = f"{first} {last}"
-        if (
-            pair in _NAME_ALLOWLIST
-            or pair in _CATALOG_TERMS
-            or first in _SKIP_TOKEN
-            or last in _SKIP_TOKEN
-            or pair.lower() in _DOMAIN_VALUES
-        ):
-            return match.group(0)
-        after = match.string[match.end() : match.end() + 1]
-        if after == "-":
-            return match.group(0)
-        return "[NAME]"
-
-    text = _protect_allowlisted(text, lambda chunk: NAME_RE.sub(_name, chunk))
+    text = _protect_allowlisted(text, _hide_names)
     if _EXTRA_DETECTOR is not None:
         try:
             text = _EXTRA_DETECTOR(text)
@@ -304,10 +341,10 @@ def scrub_text(text: str) -> str:
 def _person_names(value: Any) -> list[str]:
     found: list[str] = []
     if isinstance(value, str):
-        for match in NAME_RE.finditer(value):
-            pair = match.group(0)
-            if scrub_text(pair) != pair:
-                found.append(pair)
+        for start, end in _name_spans(value):
+            name = value[start:end]
+            if scrub_text(name) != name:
+                found.append(name)
     elif isinstance(value, list):
         for item in value:
             found.extend(_person_names(item))
@@ -359,10 +396,12 @@ def _written_person_names(value: Any) -> list[str]:
     return found
 
 
-def fakify_written_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
+def fakify_written_case(case_input: Any, expected: Any, *, invented: bool = False) -> tuple[Any, Any]:
     """Replace person names in a written case with fake names. Do not use [NAME]."""
     mapping: dict[str, str] = {}
-    for name in _written_person_names(case_input) + _written_person_names(expected):
+    # Only text a model made up is read narrowly. Your own text may hold real names.
+    find = _written_person_names if invented else _person_names
+    for name in find(case_input) + find(expected):
         key = " ".join(name.split()).lower()
         if key not in mapping:
             mapping[key] = _FAKE_NAMES[len(mapping) % len(_FAKE_NAMES)]
@@ -379,7 +418,20 @@ def fakify_written_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
             return {key: _walk(item) for key, item in value.items()}
         return value
 
-    return _walk(case_input), _walk(expected)
+    return _hide_contacts(_walk(case_input)), _hide_contacts(_walk(expected))
+
+
+def _hide_contacts(value: Any) -> Any:
+    """Emails and phone numbers never reach a model, so a written case must not expect them back."""
+    if isinstance(value, str):
+        return PHONE_RE.sub("[PHONE]", EMAIL_RE.sub("[EMAIL]", value))
+    if isinstance(value, list):
+        return [_hide_contacts(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _hide_contacts(item) for key, item in value.items()}
+    if type(value) is int and PHONE_RE.fullmatch(str(value)):
+        return "[PHONE]"
+    return value
 
 
 def redact_real_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
@@ -392,9 +444,11 @@ def redact_real_case(case_input: Any, expected: Any) -> tuple[Any, Any]:
 
     def _walk(value: Any) -> Any:
         if isinstance(value, str):
-            text = scrub_text(value)
+            # Placeholders first: once a name is "[NAME]", which person it was is lost.
+            text = value
             for name, placeholder in sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True):
                 text = re.sub(re.escape(name), placeholder, text, flags=re.I)
+            text = scrub_text(text)
             return text.replace("[NAME]", next(iter(mapping.values()), "Person_1") if len(mapping) == 1 else "[NAME]")
         if isinstance(value, list):
             return [_walk(item) for item in value]

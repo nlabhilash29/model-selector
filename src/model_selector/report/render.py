@@ -213,6 +213,8 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         ]
         if (task.get("evidence") or {}).get("not_tested"):
             lines.append("- **Pick:** Not tested")
+        elif (task.get("evidence") or {}).get("too_few_cases"):
+            lines.append("- **Pick:** Not enough test cases")
         elif not pick.get("model") and _answers_varied(task):
             lines.append("- **Pick:** Not picked: answers varied")
         elif task.get("message") == "No model meets the target yet" or not pick.get("model"):
@@ -540,11 +542,12 @@ _FEW_CASES = 3
 
 def few_cases_warning(decisions: list[dict[str, Any]]) -> str | None:
     """Say so when a pick rests on one or two examples."""
+    # Per step, the most any model was scored on: one that is clearly failing is stopped early.
     counts = [
-        int(row.get("n_cases") or 0)
+        most
         for task in decisions
-        for row in (task.get("evidence") or {}).get("candidates") or []
-        if row.get("n_cases")
+        if not (task.get("evidence") or {}).get("too_few_cases")
+        and (most := max((int(row.get("n_cases") or 0) for row in (task.get("evidence") or {}).get("candidates") or []), default=0))
     ]
     if not counts or min(counts) >= _FEW_CASES:
         return None
@@ -577,6 +580,11 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
         elif evidence.get("not_tested"):
             primary = "Not tested"
             reason = "There are no test cases for this step."
+            secondary = "None"
+            secondary_reason = "Add test cases, then run again."
+        elif evidence.get("too_few_cases"):
+            primary = "Not enough test cases"
+            reason = plain_report_text(task.get("why"))
             secondary = "None"
             secondary_reason = "Add test cases, then run again."
         elif not pick.get("model") and _answers_varied(task):
@@ -747,6 +755,8 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
   <p class="pick">{(
       "Not tested"
       if (task.get("evidence") or {}).get("not_tested")
+      else "Not enough test cases"
+      if (task.get("evidence") or {}).get("too_few_cases")
       else "Not picked: answers varied"
       if _answers_varied(task) and not pick.get("model")
       else "No model meets the target yet"

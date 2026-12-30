@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Planning from a design file with real models now tests the steps as you wrote them, not the planning model's rewrite.
+- Fixed before release, from a second review: a full name after an ordinary word ("Hi Priya Sharma") is removed again; saved scores are not reused when the test cases change; reordered phrases are not counted as equal; timed-out and direct Anthropic calls count against the budget.
+- Asking for more test cases shows the cost and waits for your yes before anything is written, then writes up to the number you asked for.
+- `loop` also needs at least 3 test cases to recommend a model. A step that is short of cases asks for cases, not for other models.
+- A model whose calls failed is tested again on the next run, instead of keeping the failed result.
+- Planning from a design file keeps your examples and allowed answers ("choices").
+- Written test cases no longer expect an email or phone number that is removed before the model sees it.
+- Answers are marked by a small model by default, and the suggested model for reading your code leaves nearly all of the budget for testing.
+- A tested DeepSeek model that returns an empty answer is retried with thinking switched off, and the report records that setting.
+- A provider call that trickles on is stopped after twice the timeout, instead of holding the run for many minutes.
+- Real runs are no longer padded with copies of the same test case. The planning model writes 5 different cases per step, and your own cases are tested as they are.
+- Direct Anthropic: models that reject "temperature" no longer fail, and your chosen judge is no longer swapped for another model.
+- The privacy filter no longer takes headings and product names ("Next Step", "Google Analytics") for people. The "[NAME]" it put in their place lowered scores and changed test inputs.
+- The judge is priced at its listed price, so estimates are far closer, and a likely cost is shown beside the maximum.
+- No model is recommended from fewer than 3 test cases. A plan that fits the budget drops models before going below 3.
+- Extracted text worded differently from the expected answer is checked for meaning by the judge. Names, ids and numbers must still match.
 - Written test cases no longer have product names such as "Active Directory" replaced with made-up people's names.
 - Planning replies are no longer cut off by a model's hidden thinking: it is turned off for DeepSeek, including when it judges answers, and on any retry. A judge failure is no longer reported as the tested model's error.
 - A step with a high score but changing answers is shown as "answers varied", not "No model met the target".

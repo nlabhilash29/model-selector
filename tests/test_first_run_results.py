@@ -11,7 +11,7 @@ def test_product_names_in_written_cases_are_left_alone():
         "Our Salesforce CRM is down. Set up Google Analytics 4. "
         "How do I reset my Active Directory password? Active Directory reports an error."
     )
-    case, expected = fakify_written_case(text, {"app": "Google Analytics 4"})
+    case, expected = fakify_written_case(text, {"app": "Google Analytics 4"}, invented=True)
     assert case == text
     assert expected == {"app": "Google Analytics 4"}
 
@@ -131,7 +131,9 @@ def test_a_judge_failure_is_not_blamed_on_the_tested_model():
 def test_extraction_accepts_the_same_short_phrase_written_differently():
     from model_selector.graders.extraction_match import values_match
 
-    assert values_match("request_access", "access request")
+    assert values_match("request_access", "request access")
+    assert not values_match("request_access", "access request")  # order is for the judge to weigh
+    assert not values_match("London to Paris", "Paris to London")
     assert values_match("Manage team's projects", "manage team projects")
     assert not values_match("remove access", "request access")
     assert not values_match("10 2", "2 10")

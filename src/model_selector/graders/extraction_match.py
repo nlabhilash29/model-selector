@@ -114,7 +114,7 @@ def values_match(predicted: Any, expected: Any) -> bool:
 
 
 def _same_short_phrase(predicted: Any, expected: Any) -> bool:
-    """"request_access" and "access request" say the same thing; so do "team's projects" and "team projects".
+    """"team's projects" and "team projects" say the same thing; so do "request_access" and "request access".
 
     Only short phrases of words. Numbers, dates and identifiers must still match exactly.
     """
@@ -129,7 +129,7 @@ def _phrase_words(value: str) -> list[str] | None:
     words = text.strip().rstrip(".").split()
     if not 2 <= len(words) <= 6 or not all(word.isalpha() for word in words):
         return None
-    return sorted(words)
+    return words
 
 
 def field_f1_matched(projected: dict[str, Any], expected: dict[str, Any]) -> dict[str, float]:

@@ -406,7 +406,7 @@ class ProviderReasoner:
             provider=self.provider_name,
             family="reasoner",
             temperature=0.0,
-            max_tokens=4000 if purpose == "candidate suggestion" else 1200,
+            max_tokens=8000 if purpose == "candidate suggestion" else 1200,
             output_mode="json",
             reasoning_effort=planning_effort(self.provider_name, self.model),
         )
@@ -439,6 +439,8 @@ class ProviderReasoner:
             )
             if output.error:
                 last_error = output.error
+                if "took longer than" in last_error:
+                    break  # Sending it again could pay twice.
                 continue
             _save_reasoning_reply(self.cfg, purpose, output.text)
             parsed = parse_reasoning_json(output.text)
@@ -488,7 +490,7 @@ def _suggest_all_prompt(
         "You do not pick the winner. Test results make the final call.\n"
         "Reply with JSON only: "
         '{"steps":[{"id":"...","candidates":[{"model":"...","provider":"...","why":"..."}],"cases":[{"input":"...","expected":"..."}]}]}\n'
-        "For each step, write at least 2 distinct test cases with a plausible input and the expected output. Do not repeat a case. Do not use placeholder answers.\n"
+        "For each step, write 5 distinct test cases, each a different situation, with a plausible input and the expected output. Do not repeat a case. Do not use placeholder answers.\n"
         "The expected output must match the step: use the same labels, the same JSON keys, or free text when the step writes free text. Do not turn a free-text step into multiple choice.\n"
         "Give real reasons tied to each step. Do not use a fixed one-line slogan.\n"
         f"Steps: {json.dumps(steps, sort_keys=True)}\n"

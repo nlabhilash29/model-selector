@@ -40,6 +40,38 @@ def request_timeout() -> float:
     return 60.0
 
 
+class _TooSlow(Exception):
+    pass
+
+
+def _send_within(limit: float, *args, **kwargs):
+    """Give up on a call after `limit` seconds in all.
+
+    The read timeout only counts silence, so a gateway that trickles keep-alive
+    bytes can hold a call for many minutes.
+    """
+    import contextvars
+    import threading
+
+    box: dict[str, Any] = {}
+    context = contextvars.copy_context()
+
+    def run() -> None:
+        try:
+            box["response"] = context.run(_send, *args, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 — handed back to the caller
+            box["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(limit)
+    if worker.is_alive():
+        raise _TooSlow()
+    if "error" in box:
+        raise box["error"]
+    return box["response"]
+
+
 def timeout_failure_message(timeout: float | None = None) -> str:
     limit = request_timeout() if timeout is None else timeout
     if limit == int(limit):
@@ -141,7 +173,7 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
     for attempt in range(attempts):
         _pace(url)
         try:
-            response = _send(method, url, headers, timeout, json_body=json_body, params=params)
+            response = _send_within(timeout * 2, method, url, headers, timeout, json_body=json_body, params=params)
             _mark(url)
             if response.status_code == 429 and _daily_quota_exhausted(response):
                 raise _NoRetry("provider returned HTTP 429 (daily quota exhausted)")
@@ -157,6 +189,8 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
             return response.json()
         except _NoRetry as exc:
             raise RuntimeError(str(exc))
+        except _TooSlow:
+            raise RuntimeError(timeout_failure_message(timeout * 2))
         except UnsafeURL:
             raise RuntimeError("provider URL was refused by the network guard")
         except Exception as exc:

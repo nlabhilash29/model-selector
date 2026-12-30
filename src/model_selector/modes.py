@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -671,7 +673,7 @@ def audit(
         elif keyed:
             cfg["provider"] = "router"
     if not offline and not cfg.get("judge_model") and cfg.get("reasoning_model"):
-        cfg["judge_model"] = cfg.get("reasoning_model")
+        cfg["judge_model"] = _default_judge(cfg)
         cfg["judge_provider"] = cfg.get("reasoning_provider") or cfg.get("provider")
     cases_by_task = _ask_for_golden_cases(tasks, cases_by_task, cfg, out_dir, evals_dir)
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
@@ -1451,9 +1453,9 @@ def _approve_run_plan(
                 try:
                     cfg["budget_usd"] = float(raw)
                     budget = cfg["budget_usd"]
-                    from model_selector.callguard import set_spend_cap
+                    from model_selector.callguard import choose_cap
 
-                    set_spend_cap(float(budget))
+                    choose_cap(float(budget))
                 except ValueError:
                     print("Type a number, like 1 or 0.50.", file=__import__("sys").stderr)
                     continue
@@ -1539,14 +1541,14 @@ def _apply_live_model_filter(test_plan: dict[str, Any] | None, *, offline: bool)
 
 
 def _cheaper_plan(
-    cfg: dict[str, Any], tasks: list[TaskSpec], test_plan: dict[str, Any], cases_by_task: dict[str, list]
+    cfg: dict[str, Any], tasks: list[TaskSpec], test_plan: dict[str, Any], cases_by_task: dict[str, list], keep: int = 2
 ) -> tuple[dict[str, list], float] | None:
-    """Each step's two cheapest models, if that lowers the estimate."""
+    """Each step's cheapest models, if that lowers the estimate."""
     kept: dict[str, list] = {}
     changed = False
     for row in test_plan.get("tasks") or []:
         suggestions = list(row.get("suggestions") or [])
-        if len(suggestions) <= 2:
+        if len(suggestions) <= keep:
             kept[row.get("task_id")] = suggestions
             continue
         task = [item for item in tasks if item.id == row.get("task_id")]
@@ -1554,7 +1556,7 @@ def _cheaper_plan(
             suggestions,
             key=lambda item: _checked_plan_costs(cfg, task, {"tasks": [{**row, "suggestions": [item]}]}, cases_by_task)[1],
         )
-        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:2]]
+        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:keep]]
         changed = True
     if not changed:
         return None
@@ -1567,15 +1569,15 @@ def _cheaper_plan(
 def _raise_budget_label(cfg, tasks, test_plan, cases_by_task, total: float) -> str:
     """Say what the smallest useful run costs, when nothing fits the budget."""
     budget = cfg.get("budget_usd")
-    if budget is None or total <= float(budget) + 1e-12 or _fit_plan(cfg, tasks, test_plan, cases_by_task)[0]:
+    if budget is None or total <= float(budget) + 1e-12 or _fit_plan(cfg, tasks, test_plan, cases_by_task)[0] >= _PREFERRED_CASES:
         return "raise the budget"
-    cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task)
+    cheapest = _cheaper_plan(cfg, tasks, test_plan, cases_by_task, 1)
     trimmed = test_plan
-    if cheaper:
-        trimmed = {**test_plan, "tasks": [{**row, "suggestions": cheaper[0][row.get("task_id")]} for row in test_plan.get("tasks") or []]}
+    if cheapest:
+        trimmed = {**test_plan, "tasks": [{**row, "suggestions": cheapest[0][row.get("task_id")]} for row in test_plan.get("tasks") or []]}
     few = {task.id: list(cases_by_task.get(task.id) or [])[:_PREFERRED_CASES] for task in tasks}
     smallest = _checked_plan_costs(cfg, tasks, trimmed, few)[1]
-    models = " with the 2 cheapest models" if cheaper else ""
+    models = " with the cheapest model per step" if cheapest else ""
     return f"raise the budget (about ${math.ceil(smallest * 100) / 100:.2f} covers {_PREFERRED_CASES} test cases per step{models})"
 
 
@@ -1593,9 +1595,10 @@ def _plan_screen_actions(
         fit_n, fit_cost, fit_models = _fit_plan(cfg, tasks, test_plan, cases_by_task)
         if fit_n:
             fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
-            models = ", 2 cheapest models per step" if fit_models else ""
+            kept = max((len(rows) for rows in (fit_models or {}).values()), default=0)
+            models = "" if not fit_models else (", cheapest model per step" if kept == 1 else f", {kept} cheapest models per step")
             cases_word = "test case" if fit_n == 1 else "test cases"
-            actions.append(("y", f"run with {fit_n} {cases_word} per step{models} ({fit_text}), fits your budget"))
+            actions.append(("y", f"run with {fit_n} {cases_word} per step{models} ({fit_text}), fits your budget" + ("; too few to recommend a model" if fit_n < _PREFERRED_CASES else "")))
     else:
         actions.append(("y", "run the test"))
     if over:
@@ -1613,6 +1616,16 @@ def _plan_screen_actions(
         ]
     )
     return actions
+
+
+def _default_judge(cfg: dict[str, Any]) -> str:
+    """A small model marks answers reliably and costs a fraction of the model that reads the code."""
+    provider = str(cfg.get("reasoning_provider") or cfg.get("provider") or "")
+    if provider in {"openrouter", "router"}:
+        return "anthropic/claude-haiku-4.5"
+    if provider == "anthropic":
+        return "claude-haiku-4-5"
+    return str(cfg.get("reasoning_model") or "")
 
 
 def _run_plan_screen(
@@ -1698,11 +1711,22 @@ def _run_plan_screen(
     lines.append(
         f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f}, includes {margin:.2f}× safety margin)"
     )
+    likely = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task, typical=True)[1]
+    if total >= 0.01 and likely < total * 0.8:
+        likely_text = f"about ${likely:.2f}" if likely >= 0.01 else "less than $0.01"
+        lines.append(f"Likely actual cost: {likely_text} (the figure above allows for long answers).")
     over = budget is not None and total > float(budget) + 1e-12
     if over:
         lines.append(
             f"This test costs about ${total:.2f}. Your budget is ${float(budget):.2f}."
         )
+    judge = str(cfg.get("judge_model") or "")
+    if judge and not cfg.get("offline") and any(task.grader == "llm_judge" or task.task_type == "extraction" for task in tasks):
+        from model_selector.report.render import plain_model_name
+
+        lines.extend(_wrap_plan_line(f"Written answers are marked by {plain_model_name(judge)}.", 80))
+        if str(cfg.get("provider") or "") == "anthropic":
+            lines.extend(_wrap_plan_line("With only an Anthropic key, Claude models are marked by another Claude model.", 80))
     if skipped_models:
         noun = "model" if len(skipped_models) == 1 else "models"
         lines.append(f"{len(skipped_models)} {noun} skipped.")
@@ -1727,6 +1751,8 @@ def _checked_plan_costs(
     tasks: list[TaskSpec],
     test_plan: dict[str, Any],
     cases_by_task: dict[str, list],
+    *,
+    typical: bool = False,
 ) -> tuple[dict[str, float], float]:
     """Use the same estimate the budget check uses after the user says yes."""
     from model_selector.budget import estimate_run
@@ -1758,6 +1784,7 @@ def _checked_plan_costs(
         int(cfg.get("repeats") or 1),
         cap,
         judge_calls=bool(cfg.get("judge_model")),
+        typical=typical,
         judge_model=str(cfg.get("judge_model") or "") or None,
         safety_margin=estimate_safety_margin(cfg),
         candidates_by_task=by_task,
@@ -2251,7 +2278,7 @@ def _fakify_written_cases(cases_by_task: dict[str, list]) -> None:
         for case in cases:
             if str(getattr(case, "source", "") or "") not in written:
                 continue
-            case.input, case.expected = fakify_written_case(case.input, case.expected)
+            case.input, case.expected = fakify_written_case(case.input, case.expected, invented=str(case.source or "") in {"synthetic", "reasoning-model"})
 
 
 def _case_count_line(cases: list) -> str:
@@ -2415,9 +2442,8 @@ def _change_case_count(
         if len(current) > target:
             preview[task.id] = _drop_to_count(current, target)
         elif len(current) < target:
-            from model_selector.synth import fill_cases
-
-            preview[task.id] = current + fill_cases(task, current, target)
+            # Priced before anything is written: writing the cases costs money too.
+            preview[task.id] = (current * target)[:target]
     if raising:
         _costs, total = _checked_plan_costs(cfg, tasks, test_plan, preview)
         cost_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
@@ -2426,6 +2452,18 @@ def _change_case_count(
         if answer not in {"y", "yes"}:
             print("The test cases were not changed.", flush=True)
             return
+    for task in chosen:
+        current = list(cases_by_task.get(task.id) or [])
+        if len(current) >= target:
+            continue
+        while len(current) < target:
+            extra = _extra_cases(task, current, target, cfg)
+            if not extra:
+                break
+            current += extra
+        preview[task.id] = current
+        if len(current) < target:
+            print(f"{task.name or task.id} has {len(current)} test cases. No more different ones could be written.", flush=True)
     for task in chosen:
         cases_by_task[task.id] = preview[task.id]
     cfg["cases_per_step"] = target
@@ -2451,18 +2489,28 @@ _PREFERRED_CASES = 3
 
 
 def _fit_plan(cfg, tasks, test_plan, cases_by_task) -> tuple[int, float, dict[str, list] | None]:
-    """The largest run that fits the budget: (cases per step, cost, trimmed model lists or None)."""
-    count, total = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+    """The best run that fits the budget: (cases per step, cost, trimmed models).
+
+    Fewer models come before fewer than 3 cases. Below 3 it is still offered, as a
+    first look that recommends nothing. Zero cases means nothing fits.
+    """
     most = max((len(cases_by_task.get(task.id) or []) for task in tasks), default=0)
-    if count >= min(_PREFERRED_CASES, most):
+    floor = min(_PREFERRED_CASES, most)
+    count, total = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+    if count and count >= floor:
         return count, total, None
-    cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task)
-    if cheaper:
+    best: tuple[int, float, dict[str, list] | None] = (count, total, None)
+    for keep in (2, 1):
+        cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task, keep)
+        if not cheaper:
+            continue
         trimmed = {**test_plan, "tasks": [{**row, "suggestions": cheaper[0][row.get("task_id")]} for row in test_plan.get("tasks") or []]}
-        fewer_count, fewer_total = _cases_that_fit(cfg, tasks, trimmed, cases_by_task)
-        if fewer_count > count:
-            return fewer_count, fewer_total, cheaper[0]
-    return count, total, None
+        count, total = _cases_that_fit(cfg, tasks, trimmed, cases_by_task)
+        if count and count >= floor:
+            return count, total, cheaper[0]
+        if count > best[0]:
+            best = (count, total, cheaper[0])
+    return best
 
 
 def _apply_case_count(cfg, tasks, cases_by_task, target: int) -> None:
@@ -2497,10 +2545,51 @@ def _prefer_varied_expected(cases: list, target: int) -> list:
     return chosen
 
 
+# How many different cases a real run asks the planning model for, per step.
+_DISTINCT_CASES = 5
+
+
+def _may_pad(cfg: dict[str, Any]) -> bool:
+    """Template copies only for practice runs. A real run pays for each case, and a copy tells it nothing."""
+    return bool(cfg.get("offline")) or str(cfg.get("provider") or "") == "mock" or not cfg.get("reasoning_model")
+
+
+def _written_inputs(cases: list) -> list[str]:
+    """Inputs the model may be told not to repeat. The person's own cases are not sent for this."""
+    return [str(case.input) for case in cases if not _user_case(case) and str(case.source or "") != "log"]
+
+
+def _extra_cases(task, current: list, target: int, cfg: dict[str, Any]) -> list:
+    """More cases for a step that is short: written by the planning model in a real run."""
+    if _may_pad(cfg):
+        from model_selector.synth import fill_cases
+
+        return fill_cases(task, current, target)
+    if not current or all(str(case.source or "") in {"real", "imported", "file", "edited", "log"} for case in current):
+        return []  # The person's own cases are tested as they are.
+    from model_selector.case_format import case_fits, step_format
+
+    try:
+        written = _more_cases_from_model(task, {**cfg, "_have_inputs": _written_inputs(current)})
+    except Exception:  # noqa: BLE001 — the cases already written are still usable
+        return []
+    fmt = step_format(task)
+    seen = {str(case.input).strip().lower() for case in current}
+    extra = []
+    for case in written:
+        key = str(case.input).strip().lower()
+        if key in seen or _is_placeholder(case) or case.expected in (None, ""):
+            continue
+        if fmt.get("kind") in {"label", "json"} and not case_fits(case.expected, fmt):
+            continue
+        seen.add(key)
+        extra.append(case)
+    return extra[: max(0, target - len(current))]
+
+
 def _fill_to_cases_per_step(tasks, cases_by_task, cfg):
     from model_selector.case_format import case_fits, step_format
     from model_selector.config import cases_per_step
-    from model_selector.synth import fill_cases
 
     target = cases_per_step(cfg)
     filled = {}
@@ -2521,8 +2610,9 @@ def _fill_to_cases_per_step(tasks, cases_by_task, cfg):
         user = [case for case in cases if str(case.source or "") in {"imported", "file", "real", "edited"}]
         written = [case for case in cases if case not in user]
         kept = _prefer_varied_expected(user + written, target)
-        if len(kept) < target:
-            extra = fill_cases(task, kept, target)
+        wanted = target if _may_pad(cfg) else min(target, _DISTINCT_CASES)
+        if len(kept) < wanted:
+            extra = _extra_cases(task, kept, target, cfg)
             for case in extra:
                 key = str(case.input)
                 if key in seen or _is_placeholder(case):
@@ -2532,6 +2622,8 @@ def _fill_to_cases_per_step(tasks, cases_by_task, cfg):
                 if len(kept) >= target:
                     break
         filled[task.id] = kept[:target]
+    if not _may_pad(cfg):
+        _fakify_written_cases(filled)
     return filled
 
 
@@ -2558,7 +2650,8 @@ def _ensure_case_counts(tasks: list[TaskSpec], cases_by_task: dict[str, list], c
         cases = [case for case in cases if not _is_placeholder(case)]
         from model_selector.config import cases_per_step as _cases_per_step
 
-        cases.extend(fill_cases(task, cases, _cases_per_step(cfg)))
+        if _may_pad(cfg):
+            cases.extend(fill_cases(task, cases, _cases_per_step(cfg)))
         cases = [case for case in cases if not _is_placeholder(case)]
         filled[task.id] = cases
     return filled
@@ -2649,7 +2742,7 @@ def _check_label_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cf
             if others and expected.lower() not in text:
                 continue
             kept.append(case)
-        if len(kept) < len(cases_by_task.get(task.id) or []):
+        if len(kept) < len(cases_by_task.get(task.id) or []) and _may_pad(cfg):
             from model_selector.synth import fill_cases
 
             kept.extend(fill_cases(task, kept, max(len(cases_by_task.get(task.id) or []), 2)))
@@ -2707,9 +2800,12 @@ def _apply_suggested_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list]
         built = [
             case
             for case in (cases_by_task.get(task.id) or [])
-            if str(case.source or "") in {"imported", "file", "real", "edited"}
+            if str(case.source or "") in {"imported", "file", "real", "edited", "design", "example"}
         ]
+        have = {str(case.input).strip().lower() for case in built}
         for index, row in enumerate(rows, start=1):
+            if str(row.get("input")).strip().lower() in have:
+                continue
             built.append(
                 EvalCase(
                     id=f"{task.id}-case-{index}",
@@ -2753,14 +2849,35 @@ def _require_real_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], c
     return cases_by_task
 
 
+def _saved_more_cases(cfg: dict[str, Any]) -> dict[str, list]:
+    folder = cfg.get("_out_dir")
+    if not folder:
+        return {}
+    try:
+        data = json.loads((Path(folder) / "more-cases.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_more_cases(cfg: dict[str, Any], key: str, rows: list) -> None:
+    folder = cfg.get("_out_dir")
+    if not folder:
+        return
+    from model_selector.privacy import restrict_file, safe_write_text
+
+    path = Path(folder) / "more-cases.json"
+    safe_write_text(path, json.dumps({**_saved_more_cases(cfg), key: rows}, default=str), scrubbed=False)
+    restrict_file(path)
+
+
 def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
+    """Four more cases. A reply already paid for is reused, unless the person asked for fresh ones."""
     from model_selector.models import EvalCase
     from model_selector.reasoner import get_reasoner
 
     from model_selector.interactive import progress
 
-    progress("Writing more test cases…")
-    reasoner = get_reasoner(cfg, offline=False)
     from model_selector.case_format import step_format
 
     fmt = step_format(task)
@@ -2772,16 +2889,30 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
         f"Labels: {fmt.get('labels') or []}. JSON keys: {fmt.get('keys') or []}. "
         "The expected output must use those labels, those JSON keys, or free text."
     )
-    parsed = reasoner._complete_json(prompt, purpose="test cases")
-    rows = []
-    if isinstance(parsed, dict):
-        rows = parsed.get("cases") or []
+    have = cfg.get("_have_inputs") or []
+    if have:
+        prompt += f" Do not repeat these inputs: {json.dumps([scrub(text) for text in have])}"
+    saved = _saved_more_cases(cfg)
+    key = hashlib.sha256(f"{cfg.get('reasoning_model')}\n{prompt}".encode("utf-8")).hexdigest()
+    if key in saved and not cfg.get("_fresh_cases"):
+        rows = saved[key]
+    else:
+        progress("Writing more test cases…")
+        try:
+            parsed = get_reasoner(cfg, offline=False)._complete_json(prompt, purpose="test cases")
+        except RuntimeError as exc:
+            # A reply that was paid for but unreadable is not bought again on the next run.
+            if "could not be parsed" in str(exc):
+                _save_more_cases(cfg, key, [])
+            raise
+        rows = (parsed.get("cases") or []) if isinstance(parsed, dict) else []
+        _save_more_cases(cfg, key, rows)
     built = []
     for index, row in enumerate(rows, start=1):
         if isinstance(row, dict) and row.get("input") is not None and row.get("expected") is not None and row.get("expected") != "":
             built.append(
                 EvalCase(
-                    id=f"{task.id}-more-{index}",
+                    id=f"{task.id}-more-{key[:6]}-{index}",
                     task_id=task.id,
                     input=row.get("input"),
                     expected=row.get("expected"),
@@ -2862,7 +2993,10 @@ def _repair_short_cases(task: TaskSpec, real: list, cfg: dict[str, Any]):
                 count = len(real)
             continue
         if answer in {"r", "retry"}:
-            real.extend(_more_cases_from_model(task, cfg or {}))
+            try:
+                real.extend(_more_cases_from_model(task, {**(cfg or {}), "_have_inputs": _written_inputs(real), "_fresh_cases": True}))
+            except RuntimeError as exc:
+                print(f"No test cases were written. {exc}", flush=True)
             real = _fitting_cases(task, real)
             count = len(real)
             continue
@@ -3165,6 +3299,9 @@ def _maybe_reason_plan(
         if "design-send" in str(exc) or "flow" in str(exc):
             raise RuntimeError("Sending the design doc or approving the flow was declined. No plan was written.") from exc
         raise
+    if _declares_steps(text) and tasks and not structured:
+        # The document spells out its steps. A rewrite would lose the question, the allowed answers and the fields.
+        return tasks
     if structured:
         # Keep YAML task ids, types, choices, and examples exactly. Flow order can still change.
         ordered = tasks_from_flow(flow, tasks)
@@ -3199,6 +3336,11 @@ def _maybe_reason_plan(
     if not built:
         raise RuntimeError("The reasoning model returned no steps. No plan was written.")
     return built
+
+
+def _declares_steps(text: str) -> bool:
+    """True for a design file written as explicit steps, each with its task type."""
+    return bool(re.search(r"^\s*-\s*task_type\s*:", text or "", re.M))
 
 
 def _yaml_tasks(text: str) -> list[TaskSpec]:
@@ -3391,11 +3533,17 @@ def _task_repeat_inconsistent(task: dict[str, Any]) -> bool:
     return "between repeats" in str(task.get("why") or "")
 
 
+def _can_retry(task: dict[str, Any]) -> bool:
+    evidence = task.get("evidence") or {}
+    return not (evidence.get("too_few_cases") or evidence.get("not_tested"))
+
+
 def _print_run_outcome_summary(run: dict[str, Any]) -> None:
     inconsistent: list[dict[str, Any]] = []
     missed: list[dict[str, Any]] = []
     for task in run.get("decisions") or []:
-        if (task.get("pick") or {}).get("model") or (task.get("evidence") or {}).get("not_tested"):
+        evidence = task.get("evidence") or {}
+        if (task.get("pick") or {}).get("model") or evidence.get("not_tested") or evidence.get("too_few_cases"):
             continue
         if _task_repeat_inconsistent(task):
             inconsistent.append(task)
@@ -3436,6 +3584,12 @@ def _offer_next_round(
     from model_selector.screens import print_next_steps
 
     if not stdin_is_interactive():
+        return ""
+    for task in missed:
+        if not _can_retry(task):
+            print(f"{task.get('group_name') or task.get('task_id')} needs more test cases, not other models.", flush=True)
+    missed = [task for task in missed if _can_retry(task)]
+    if not missed:
         return ""
     retry_targets = [task for task in missed if not _task_repeat_inconsistent(task)]
     if not retry_targets:
@@ -3628,7 +3782,7 @@ def _pull_request_body(run: dict[str, Any], report_path: Path) -> str:
         evidence = task.get("evidence") or {}
         if not pick:
             why = str(task.get("why") or "")
-            if "between repeats" in why:
+            if "between repeats" in why or not _can_retry(task):
                 lines.append(f"- {name}: {why}")
             else:
                 lines.append(f"- {name}: no model met the targets, so this step was left unchanged.")

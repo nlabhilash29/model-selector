@@ -25,6 +25,10 @@ def step_format(task: Any) -> dict[str, Any]:
         labels = [part.strip(" .") for part in re.split(r",| or ", match.group(1)) if part.strip(" .")]
     elif re.search(r"yes\s*/\s*no", blob, re.I):
         labels = ["Yes", "No"]
+    guessed = (getattr(task, "custom", None) or {}).get("choices_from_cases")
+    if not labels and not guessed and getattr(task, "task_type", "") in {"pick_one", "classification", "yes_no"}:
+        # A design file lists the allowed answers as "choices". Answers only seen in a few cases are not a full list.
+        labels = [str(choice) for choice in getattr(task, "choices", None) or []]
     keys = []
     extracted = re.search(r"Extract ([A-Za-z0-9_, ]+?) as JSON", blob, re.I)
     if extracted:

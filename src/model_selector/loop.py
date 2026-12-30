@@ -10,7 +10,7 @@ from typing import Any
 from model_selector.budget import estimate_run
 from model_selector.config import dump_yaml, estimate_safety_margin, load_config, load_yaml, synthetic_count
 from model_selector.design import parse_design_file
-from model_selector.engine import run_eval, save_run
+from model_selector.engine import MIN_CASES_TO_RECOMMEND, run_eval, save_run
 from model_selector.importers.base import import_evals
 from model_selector.interactive import stdin_is_interactive
 from model_selector.live_catalog import build_live_catalog
@@ -444,6 +444,8 @@ def decide_against_targets(
     step: dict[str, Any],
     results: list[dict[str, Any]],
     candidates: list[Candidate],
+    *,
+    min_cases: int = 0,
 ) -> dict[str, Any]:
     """Rank models with the user's chosen priority and hard or soft limits."""
     from model_selector.ranking import eligible, flag_text, limit_misses, require_ranking, sort_key
@@ -479,6 +481,19 @@ def decide_against_targets(
                 -r["quality"],
             ),
         )[0]
+    n_cases = int((winners[0] if winners else {}).get("n_cases") or 0)
+    if 0 < n_cases < min_cases:
+        word = "test case" if n_cases == 1 else "test cases"
+        return {
+            "status": "missed",
+            "needs_human": True,
+            "too_few_cases": True,
+            "message": f"Not enough test cases to recommend a model: {n_cases} {word}, and at least {min_cases} are needed",
+            "pick": {"candidate_id": None, "model": None, "tier": None, "provider": None},
+            "closest": _closest_view(winners[0], by_id),
+            "accuracy_target": target,
+            "results": scored,
+        }
     if winners:
         pick = winners[0]
         cand = by_id.get(pick.get("candidate_id"))
@@ -669,6 +684,7 @@ def _run_round(
             {**step, "ranking": step.get("ranking") or plan.get("ranking")},
             results_by_task.get(task_id) or [],
             by_task.get(task_id) or [],
+            min_cases=0 if offline else MIN_CASES_TO_RECOMMEND,
         )
         decision = {
             "task_id": task_id,
@@ -683,7 +699,7 @@ def _run_round(
             "why": judged["message"]
             if judged["status"] == "met"
             else (
-                f"{NO_MODEL_MESSAGE}. Closest option: "
+                f"{judged['message']}. Closest option: "
                 f"{(judged.get('closest') or {}).get('model') or 'none'}."
             ),
             "evidence": _decision_evidence(judged),
@@ -878,7 +894,16 @@ def _write_review(
             "accuracy_target": step.get("accuracy_target"),
             "max_latency_ms": step.get("max_latency_ms"),
         }
-        analysis = reasoner.analyse_failures(task, failed, results, catalog, limits)
+        if (decision.get("evidence") or {}).get("too_few_cases"):
+            # More cases are needed, not other models, so no paid analysis: keep the same models.
+            analysis = {
+                "likely_cause": "too few test cases",
+                "explanation": "Add test cases, then run the same models again.",
+                "source": "rule",
+                "next_candidates": list(step.get("candidates") or []),
+            }
+        else:
+            analysis = reasoner.analyse_failures(task, failed, results, catalog, limits)
         review_steps.append(
             {
                 "task_id": task.id,
@@ -1240,6 +1265,7 @@ def _decision_evidence(judged: dict[str, Any]) -> dict[str, Any]:
         "quality_bar": judged["accuracy_target"],
         "candidates": judged["results"],
         "below_bar": judged["status"] != "met",
+        **({"too_few_cases": True} if judged.get("too_few_cases") else {}),
         "pick_quality": chosen.get("quality"),
         "pick_cost_usd": chosen.get("cost_usd"),
         "pick_latency_p50_ms": chosen.get("latency_p50_ms"),
@@ -1257,7 +1283,7 @@ def _report_decision(decision: dict[str, Any]) -> dict[str, Any]:
         "pick": pick,
         "fallback": {
             "tier": (closest.get("tier") if closest else None) or "small",
-            "model": closest.get("model") if closest else None,
+            "model": closest.get("model") if closest and not evidence.get("too_few_cases") else None,
             "when": {"on_miss": True},
         },
         "handover_to_human": bool(decision.get("needs_human")),
