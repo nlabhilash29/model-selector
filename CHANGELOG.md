@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The privacy filter no longer takes headings and product names ("Next Step", "Google Analytics") for people. The "[NAME]" it put in their place lowered scores and changed test inputs.
+- The judge is priced at its listed price, so estimates are far closer, and a likely cost is shown beside the maximum.
+- No model is recommended from fewer than 3 test cases. A plan that fits the budget drops models before going below 3.
+- Extracted text worded differently from the expected answer is checked for meaning by the judge. Names, ids and numbers must still match.
 - Written test cases no longer have product names such as "Active Directory" replaced with made-up people's names.
 - Planning replies are no longer cut off by a model's hidden thinking: it is turned off for DeepSeek, including when it judges answers, and on any retry. A judge failure is no longer reported as the tested model's error.
 - A step with a high score but changing answers is shown as "answers varied", not "No model met the target".

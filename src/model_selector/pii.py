@@ -84,6 +84,18 @@ _TECH_NOUNS = {
     "Network", "Wireless", "Driver", "Router", "Modem", "Firewall",
     "Email", "Inbox", "Calendar", "Password", "Account", "Ticket",
 }
+# Words from headings, instructions and product names. None is used as a person's name, and
+# removing them put "[NAME]" into answers and test inputs, which changed how they scored.
+_ORDINARY_WORDS = set(
+    """Access Account Action Actions Active Additional Adobe Analytics Answer Approval Assigned Background
+    Behavior Business Center Check Checkout Cloud Code Current Customer Data Database Date Deploy
+    Description Details Diagnosis Directory Drive Error Escalation Expected Factual Findings Fix Follow
+    Google Handover Hi Hire Human Impact Information Input Issue Items Key Latency Likely Manager
+    Microsoft Name New Next Note Notes Onboarding Output Overview Owner Payment Pending Photoshop Please
+    Portal Possible Priority Problem Recommendation Recommended Reset Resolution Response Result Review
+    Server Short Signals Slack Status Step Steps Studio Suggested Summary System Taken Technical Ticket
+    Time Timeline Token Update User Version Workspace""".split()
+)
 _NAME_ALLOWLIST = {
     "Wi-Fi", "WiFi", "Mac Wi-Fi", "Laptop Wi-Fi", "Office Wi-Fi",
     "Service Request", "Root Cause", "Open Router", "Model Selector",
@@ -284,6 +296,8 @@ def scrub_text(text: str) -> str:
             or pair in _CATALOG_TERMS
             or first in _SKIP_TOKEN
             or last in _SKIP_TOKEN
+            or first in _ORDINARY_WORDS
+            or last in _ORDINARY_WORDS
             or pair.lower() in _DOMAIN_VALUES
         ):
             return match.group(0)

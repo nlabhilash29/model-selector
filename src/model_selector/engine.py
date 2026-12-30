@@ -293,6 +293,8 @@ def run_eval(
             )
             break
         decision = decide_task(task, task_results, cfg, candidates=task_candidates)
+        if not offline:
+            _require_enough_cases(decision, len(cases))
         if not cases:
             decision.why = "Not tested: there are no test cases for this step."
             decision.evidence["not_tested"] = True
@@ -911,7 +913,48 @@ def _score_case(
             parsed.passed = False
             parsed.score = 0.0
         return parsed
-    return grade(task, case, output)
+    score = grade(task, case, output)
+    if offline or task.task_type != "extraction" or output.error:
+        return score
+    return _check_field_wording(task, case, output, score, provider, cfg, tracker=tracker, candidate_model=candidate_model)
+
+
+def _check_field_wording(task, case, output, score, provider, cfg, *, tracker, candidate_model):
+    """Ask the judge about text fields that are only worded differently. If it cannot, the exact score stands."""
+    from model_selector.callguard import call_purpose, guard_model_call
+    from model_selector.graders.registry import field_check_prompt, rescore_extraction, reworded_fields
+    from model_selector.reasoner import planning_effort
+
+    fields = reworded_fields(score)
+    judge_model = str(cfg.get("judge_model") or "")
+    if not fields or not judge_model:
+        return score
+    family = str(cfg.get("judge_family") or "") or judge_model.split("/")[0]
+    if family == str(cfg.get("generator_family") or "") or family == str(candidate_model or "").split("/")[0]:
+        family = "openai" if family != "openai" else "anthropic"
+        judge_model = "openai/gpt-4o-mini" if family == "openai" else "anthropic/claude-haiku-4.5"
+    host, native = _judge_host_and_model({**cfg, "judge_model": judge_model})
+    if str(cfg.get("provider") or "") in {"openrouter", "router"}:
+        host, native = "openrouter", judge_model
+    judge = Candidate(
+        id="judge", tier="small", model=native, family=family, provider=host, temperature=0.0,
+        reasoning_effort=planning_effort(host, native),
+    )
+    try:
+        with call_purpose("judge"):
+            guard_model_call(judge, purpose="judge")
+            judged = provider.complete(judge, task, "", field_check_prompt(fields))
+    except BudgetExceeded:
+        raise
+    except Exception:  # noqa: BLE001 — the exact-match score still stands
+        return score
+    tracker.add(
+        billed_cost(
+            judge, judged.cost_usd, judged.input_tokens, judged.output_tokens, offline=False,
+            cost_reported=bool(judged.cost_reported), reached_provider=bool(judged.reached_provider), error=judged.error,
+        )
+    )
+    return score if judged.error else rescore_extraction(score, fields, judged.text)
 
 
 def _pass_hat_k(per_case_pass: dict[str, list[bool]]) -> float:
@@ -968,6 +1011,30 @@ def _with_model(result: CandidateResult, cand_by_id: dict[str, Candidate]) -> di
         row.setdefault("model", cand.model)
         row.setdefault("provider", cand.provider)
     return row
+
+
+MIN_CASES_TO_RECOMMEND = 3
+
+
+def _require_enough_cases(decision: TaskDecision, n_cases: int) -> None:
+    """Take back a pick that rests on one or two examples."""
+    model = (decision.pick or {}).get("model")
+    if not model or not 0 < n_cases < MIN_CASES_TO_RECOMMEND or decision.code_recommended:
+        return
+    best = next(
+        (row for row in decision.evidence.get("candidates") or [] if row.get("candidate_id") == decision.pick.get("candidate_id")),
+        {},
+    )
+    score = best.get("quality")
+    word = "test case" if n_cases == 1 else "test cases"
+    decision.why = (
+        f"Not enough test cases to recommend a model: {n_cases} {word}, and at least {MIN_CASES_TO_RECOMMEND} are needed. "
+        f"Best so far: {model}" + (f" with a score of {float(score):.2f}." if score is not None else ".")
+    )
+    decision.evidence["too_few_cases"] = True
+    decision.pick = {key: None for key in decision.pick}
+    decision.fallback = {key: None for key in (decision.fallback or {})}
+    decision.config_snippet = ""
 
 
 def decide_task(

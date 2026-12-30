@@ -1539,14 +1539,14 @@ def _apply_live_model_filter(test_plan: dict[str, Any] | None, *, offline: bool)
 
 
 def _cheaper_plan(
-    cfg: dict[str, Any], tasks: list[TaskSpec], test_plan: dict[str, Any], cases_by_task: dict[str, list]
+    cfg: dict[str, Any], tasks: list[TaskSpec], test_plan: dict[str, Any], cases_by_task: dict[str, list], keep: int = 2
 ) -> tuple[dict[str, list], float] | None:
-    """Each step's two cheapest models, if that lowers the estimate."""
+    """Each step's cheapest models, if that lowers the estimate."""
     kept: dict[str, list] = {}
     changed = False
     for row in test_plan.get("tasks") or []:
         suggestions = list(row.get("suggestions") or [])
-        if len(suggestions) <= 2:
+        if len(suggestions) <= keep:
             kept[row.get("task_id")] = suggestions
             continue
         task = [item for item in tasks if item.id == row.get("task_id")]
@@ -1554,7 +1554,7 @@ def _cheaper_plan(
             suggestions,
             key=lambda item: _checked_plan_costs(cfg, task, {"tasks": [{**row, "suggestions": [item]}]}, cases_by_task)[1],
         )
-        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:2]]
+        kept[row.get("task_id")] = [item for item in suggestions if item in priced[:keep]]
         changed = True
     if not changed:
         return None
@@ -1567,15 +1567,15 @@ def _cheaper_plan(
 def _raise_budget_label(cfg, tasks, test_plan, cases_by_task, total: float) -> str:
     """Say what the smallest useful run costs, when nothing fits the budget."""
     budget = cfg.get("budget_usd")
-    if budget is None or total <= float(budget) + 1e-12 or _fit_plan(cfg, tasks, test_plan, cases_by_task)[0]:
+    if budget is None or total <= float(budget) + 1e-12 or _fit_plan(cfg, tasks, test_plan, cases_by_task)[0] >= _PREFERRED_CASES:
         return "raise the budget"
-    cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task)
+    cheapest = _cheaper_plan(cfg, tasks, test_plan, cases_by_task, 1)
     trimmed = test_plan
-    if cheaper:
-        trimmed = {**test_plan, "tasks": [{**row, "suggestions": cheaper[0][row.get("task_id")]} for row in test_plan.get("tasks") or []]}
+    if cheapest:
+        trimmed = {**test_plan, "tasks": [{**row, "suggestions": cheapest[0][row.get("task_id")]} for row in test_plan.get("tasks") or []]}
     few = {task.id: list(cases_by_task.get(task.id) or [])[:_PREFERRED_CASES] for task in tasks}
     smallest = _checked_plan_costs(cfg, tasks, trimmed, few)[1]
-    models = " with the 2 cheapest models" if cheaper else ""
+    models = " with the cheapest model per step" if cheapest else ""
     return f"raise the budget (about ${math.ceil(smallest * 100) / 100:.2f} covers {_PREFERRED_CASES} test cases per step{models})"
 
 
@@ -1593,9 +1593,10 @@ def _plan_screen_actions(
         fit_n, fit_cost, fit_models = _fit_plan(cfg, tasks, test_plan, cases_by_task)
         if fit_n:
             fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
-            models = ", 2 cheapest models per step" if fit_models else ""
+            kept = max((len(rows) for rows in (fit_models or {}).values()), default=0)
+            models = "" if not fit_models else (", cheapest model per step" if kept == 1 else f", {kept} cheapest models per step")
             cases_word = "test case" if fit_n == 1 else "test cases"
-            actions.append(("y", f"run with {fit_n} {cases_word} per step{models} ({fit_text}), fits your budget"))
+            actions.append(("y", f"run with {fit_n} {cases_word} per step{models} ({fit_text}), fits your budget" + ("; too few to recommend a model" if fit_n < _PREFERRED_CASES else "")))
     else:
         actions.append(("y", "run the test"))
     if over:
@@ -1698,6 +1699,10 @@ def _run_plan_screen(
     lines.append(
         f"Estimated cost: {total_text} (budget ${float(budget or 0):.2f}, includes {margin:.2f}× safety margin)"
     )
+    likely = _checked_plan_costs(cfg, tasks, test_plan, cases_by_task, typical=True)[1]
+    if total >= 0.01 and likely < total * 0.8:
+        likely_text = f"about ${likely:.2f}" if likely >= 0.01 else "less than $0.01"
+        lines.append(f"Likely actual cost: {likely_text} (the figure above allows for long answers).")
     over = budget is not None and total > float(budget) + 1e-12
     if over:
         lines.append(
@@ -1727,6 +1732,8 @@ def _checked_plan_costs(
     tasks: list[TaskSpec],
     test_plan: dict[str, Any],
     cases_by_task: dict[str, list],
+    *,
+    typical: bool = False,
 ) -> tuple[dict[str, float], float]:
     """Use the same estimate the budget check uses after the user says yes."""
     from model_selector.budget import estimate_run
@@ -1758,6 +1765,7 @@ def _checked_plan_costs(
         int(cfg.get("repeats") or 1),
         cap,
         judge_calls=bool(cfg.get("judge_model")),
+        typical=typical,
         judge_model=str(cfg.get("judge_model") or "") or None,
         safety_margin=estimate_safety_margin(cfg),
         candidates_by_task=by_task,
@@ -2451,18 +2459,28 @@ _PREFERRED_CASES = 3
 
 
 def _fit_plan(cfg, tasks, test_plan, cases_by_task) -> tuple[int, float, dict[str, list] | None]:
-    """The largest run that fits the budget: (cases per step, cost, trimmed model lists or None)."""
-    count, total = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+    """The best run that fits the budget: (cases per step, cost, trimmed models).
+
+    Fewer models come before fewer than 3 cases. Below 3 it is still offered, as a
+    first look that recommends nothing. Zero cases means nothing fits.
+    """
     most = max((len(cases_by_task.get(task.id) or []) for task in tasks), default=0)
-    if count >= min(_PREFERRED_CASES, most):
+    floor = min(_PREFERRED_CASES, most)
+    count, total = _cases_that_fit(cfg, tasks, test_plan, cases_by_task)
+    if count and count >= floor:
         return count, total, None
-    cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task)
-    if cheaper:
+    best: tuple[int, float, dict[str, list] | None] = (count, total, None)
+    for keep in (2, 1):
+        cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task, keep)
+        if not cheaper:
+            continue
         trimmed = {**test_plan, "tasks": [{**row, "suggestions": cheaper[0][row.get("task_id")]} for row in test_plan.get("tasks") or []]}
-        fewer_count, fewer_total = _cases_that_fit(cfg, tasks, trimmed, cases_by_task)
-        if fewer_count > count:
-            return fewer_count, fewer_total, cheaper[0]
-    return count, total, None
+        count, total = _cases_that_fit(cfg, tasks, trimmed, cases_by_task)
+        if count and count >= floor:
+            return count, total, cheaper[0]
+        if count > best[0]:
+            best = (count, total, cheaper[0])
+    return best
 
 
 def _apply_case_count(cfg, tasks, cases_by_task, target: int) -> None:
@@ -3395,7 +3413,8 @@ def _print_run_outcome_summary(run: dict[str, Any]) -> None:
     inconsistent: list[dict[str, Any]] = []
     missed: list[dict[str, Any]] = []
     for task in run.get("decisions") or []:
-        if (task.get("pick") or {}).get("model") or (task.get("evidence") or {}).get("not_tested"):
+        evidence = task.get("evidence") or {}
+        if (task.get("pick") or {}).get("model") or evidence.get("not_tested") or evidence.get("too_few_cases"):
             continue
         if _task_repeat_inconsistent(task):
             inconsistent.append(task)

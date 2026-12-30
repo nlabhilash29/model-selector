@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from model_selector.engine import _require_enough_cases
+from model_selector.graders.registry import grade, rescore_extraction, reworded_fields
+from model_selector.models import EvalCase, ModelOutput, TaskDecision, TaskSpec
+
+
+def _decision():
+    return TaskDecision(
+        task_id="t",
+        task_type="classification",
+        pick={"candidate_id": "c", "model": "vendor/m", "tier": "small"},
+        fallback={"model": "vendor/n"},
+        why="met the target",
+        evidence={"candidates": [{"candidate_id": "c", "quality": 1.0}]},
+    )
+
+
+def test_no_model_is_recommended_from_two_cases():
+    decision = _decision()
+    _require_enough_cases(decision, 2)
+    assert decision.pick["model"] is None and decision.fallback["model"] is None
+    assert decision.evidence["too_few_cases"] and "vendor/m" in decision.why
+
+
+def test_three_cases_are_enough():
+    decision = _decision()
+    _require_enough_cases(decision, 3)
+    assert decision.pick["model"] == "vendor/m"
+
+
+def _extraction(expected, answered):
+    task = TaskSpec(id="e", name="Extract", task_type="extraction")
+    case = EvalCase(id="1", task_id="e", input="x", expected=expected, source="synthetic")
+    import json
+
+    return grade(task, case, ModelOutput(text=json.dumps(answered)))
+
+
+def test_only_reworded_text_fields_go_to_the_judge():
+    score = _extraction(
+        {"person": "Maya", "goal": "manage the design library", "app": "Figma", "when": "09:00 today"},
+        {"person": "Mia", "goal": "look after the design system", "app": "Figma", "when": "9am today"},
+    )
+    assert list(reworded_fields(score)) == ["goal"]
+
+
+def test_judge_agreement_raises_the_score_and_a_bad_reply_changes_nothing():
+    score = _extraction({"app": "Figma", "goal": "manage the design library"}, {"app": "Figma", "goal": "run the design library"})
+    fields = reworded_fields(score)
+    assert rescore_extraction(score, fields, '{"same":[true]}').passed
+    assert rescore_extraction(score, fields, '{"same":[false]}').score == score.score
+    assert rescore_extraction(score, fields, "nonsense").score == score.score
+
+
+def test_the_judge_is_priced_at_its_listed_price(monkeypatch):
+    from model_selector import budget
+
+    monkeypatch.setattr(budget, "_listed_price", lambda model: (0.1, 0.4))
+    judge = budget._judge_candidate("vendor/cheap")
+    assert (judge.input_cost_per_mtok, judge.output_cost_per_mtok) == (0.1, 0.4)
+
+
+def test_fit_keeps_three_cases_by_dropping_models(monkeypatch):
+    from model_selector import modes
+
+    tasks = [SimpleNamespace(id="a")]
+    plan = {"tasks": [{"task_id": "a", "suggestions": ["x", "y", "z"]}]}
+    cases = {"a": list(range(10))}
+    monkeypatch.setattr(modes, "_cheaper_plan", lambda cfg, t, p, c, keep=2: ({"a": ["x", "y"][:keep]}, 0.1))
+    sizes = {3: (1, 0.05), 2: (2, 0.05), 1: (5, 0.05)}
+    monkeypatch.setattr(modes, "_cases_that_fit", lambda cfg, t, p, c: sizes[len(p["tasks"][0]["suggestions"])])
+    assert modes._fit_plan({"budget_usd": 0.05}, tasks, plan, cases) == (5, 0.05, {"a": ["x"]})
+    sizes[1] = (2, 0.05)
+    assert modes._fit_plan({"budget_usd": 0.05}, tasks, plan, cases)[0] == 2
+
+
+def test_headings_and_product_names_are_not_taken_for_people():
+    from model_selector.pii import scrub_text
+
+    for text in (
+        "New Hire", "Next Step", "Actions Taken", "Current Status", "Key Findings",
+        "Recommended Fix", "Please Reset", "Google Analytics", "Active Directory", "Adobe Photoshop",
+    ):
+        assert scrub_text(text) == text, text
+
+
+def test_people_are_still_removed():
+    from model_selector.pii import scrub_text
+
+    for name in ("Sarah Connor", "Priya Sharma", "Jordan Lee", "Grace Hopper", "Wei Zhang"):
+        assert scrub_text(f"{name} asked for access") == "[NAME] asked for access", name

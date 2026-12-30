@@ -25,6 +25,10 @@ _FREE_TEXT = {"summarization", "diagnosis", "writing"}
 # Long answers in real runs reach about 1,100 tokens. Pricing the whole reply limit
 # (4,096 for some models) overstated a run several times over.
 _FREE_TEXT_REPLY = 1500
+# What a long answer usually comes to, for the "likely" figure.
+_TYPICAL_FREE_TEXT_REPLY = 500
+# Extraction: one short judge call when a text field is worded differently.
+_FIELD_CHECK_TOKENS = (300, 60)
 
 
 class BudgetExceeded(RuntimeError):
@@ -46,12 +50,12 @@ class BudgetPlan:
         return self.estimated_usd <= self.cap_usd + 1e-12
 
 
-def _tokens_for(task: TaskSpec, cand: Candidate) -> tuple[int, int]:
+def _tokens_for(task: TaskSpec, cand: Candidate, *, typical: bool = False) -> tuple[int, int]:
     inn, out = _TASK_TOKENS.get(task.task_type, (400, 80))
     effort = str(cand.reasoning_effort or "")
     # Free-text answers run long, so price a long reply, within the limit.
     if task.task_type in _FREE_TEXT and cand.max_tokens:
-        out = max(out, min(int(cand.max_tokens), _FREE_TEXT_REPLY))
+        out = max(out, min(int(cand.max_tokens), _TYPICAL_FREE_TEXT_REPLY if typical else _FREE_TEXT_REPLY))
     out += _REASONING_OUTPUT.get(effort, 0)
     if cand.max_tokens:
         out = min(out, int(cand.max_tokens) + _REASONING_OUTPUT.get(effort, 0))
@@ -59,19 +63,38 @@ def _tokens_for(task: TaskSpec, cand: Candidate) -> tuple[int, int]:
     return inn, out
 
 
+def _listed_price(model: str) -> tuple[float, float] | None:
+    """The gateway's price per million tokens for a "vendor/model" id, if it is listed."""
+    if "/" not in model:
+        return None
+    try:
+        from model_selector.catalog.load import openrouter_price
+
+        row = openrouter_price(model)
+        if row and row.get("prompt") is not None and row.get("completion") is not None:
+            return float(row["prompt"]) * 1_000_000, float(row["completion"]) * 1_000_000
+    except Exception:  # noqa: BLE001 — no price list means the careful default
+        return None
+    return None
+
+
 def _judge_candidate(judge_model: str | None) -> Candidate:
     if not judge_model:
         raise RuntimeError("judge_model is required. There is no default.")
     model = judge_model
     family = "anthropic" if "claude" in model or model.startswith("anthropic/") else "openai"
+    input_price, output_price = (1.00, 5.00) if "haiku" in model else (3.0, 15.0)
+    listed = _listed_price(model)
+    if listed:
+        input_price, output_price = listed
     return Candidate(
         id="judge",
         tier="small" if "haiku" in model or "mini" in model else "frontier",
         model=model,
         family=family,
         provider="router",
-        input_cost_per_mtok=1.00 if "haiku" in model else 3.0,
-        output_cost_per_mtok=5.00 if "haiku" in model else 15.0,
+        input_cost_per_mtok=input_price,
+        output_cost_per_mtok=output_price,
     )
 
 
@@ -88,13 +111,15 @@ def estimate_run(
     candidates_by_task: dict[str, list[Candidate]] | None = None,
     max_cases_per_task: int | None = None,
     offline: bool = False,
+    typical: bool = False,
 ) -> BudgetPlan:
     breakdown = []
     raw_total = 0.0
     n_calls = 0
-    needs_judge = judge_calls and any(task.grader == "llm_judge" for task in tasks)
+    needs_judge = judge_calls and any(task.grader == "llm_judge" or task.task_type == "extraction" for task in tasks)
     judge_cand = _judge_candidate(judge_model) if needs_judge else None
-    margin = max(1.0, float(safety_margin or 1.0))
+    margin = 1.0 if typical else max(1.0, float(safety_margin or 1.0))
+    retry = 1.0 if typical else _RETRY_FACTOR
     for task in tasks:
         cases = cases_by_task.get(task.id) or []
         if max_cases_per_task:
@@ -111,15 +136,18 @@ def estimate_run(
                 task_cands = candidates
         for cand in task_cands:
             calls = len(cases) * max(1, repeats)
-            inn, out = _tokens_for(task, cand)
+            inn, out = _tokens_for(task, cand, typical=typical)
             unit = 0.0 if offline else conservative_estimate(cand, inn, out)
-            cost = calls * unit * _RETRY_FACTOR
+            cost = calls * unit * retry
             billed_calls = calls
             if not offline and judge_calls and task.grader == "llm_judge" and cand.provider not in {"mock", "code"}:
                 # The grader reads the whole answer it is grading.
                 extra = out if task.task_type in _FREE_TEXT else 0
                 judge_unit = conservative_estimate(judge_cand, _JUDGE_TOKENS[0] + extra, _JUDGE_TOKENS[1] + (120 if extra else 0))
-                cost += calls * judge_unit * _RETRY_FACTOR
+                cost += calls * judge_unit * retry
+                billed_calls += calls
+            elif not offline and judge_calls and judge_cand and task.task_type == "extraction" and cand.provider not in {"mock", "code"}:
+                cost += calls * conservative_estimate(judge_cand, *_FIELD_CHECK_TOKENS) * retry
                 billed_calls += calls
             raw_total += cost
             n_calls += billed_calls
@@ -131,7 +159,7 @@ def estimate_run(
                     "unit_usd": round(unit, 8),
                     "input_tokens": inn,
                     "output_tokens": out,
-                    "retry_factor": _RETRY_FACTOR,
+                    "retry_factor": retry,
                     "estimated_usd": round(cost, 6),
                 }
             )

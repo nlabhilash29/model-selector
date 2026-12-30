@@ -213,6 +213,8 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         ]
         if (task.get("evidence") or {}).get("not_tested"):
             lines.append("- **Pick:** Not tested")
+        elif (task.get("evidence") or {}).get("too_few_cases"):
+            lines.append("- **Pick:** Not enough test cases")
         elif not pick.get("model") and _answers_varied(task):
             lines.append("- **Pick:** Not picked: answers varied")
         elif task.get("message") == "No model meets the target yet" or not pick.get("model"):
@@ -579,6 +581,11 @@ def _results_table(decisions: list[dict[str, Any]]) -> list[str]:
             reason = "There are no test cases for this step."
             secondary = "None"
             secondary_reason = "Add test cases, then run again."
+        elif evidence.get("too_few_cases"):
+            primary = "Not enough test cases"
+            reason = plain_report_text(task.get("why"))
+            secondary = "None"
+            secondary_reason = "Add test cases, then run again."
         elif not pick.get("model") and _answers_varied(task):
             best = (evidence.get("closest") or task.get("closest") or {}).get("quality")
             primary = "Not picked: answers varied"
@@ -747,6 +754,8 @@ def render_html(run: dict[str, Any], *, title: str) -> str:
   <p class="pick">{(
       "Not tested"
       if (task.get("evidence") or {}).get("not_tested")
+      else "Not enough test cases"
+      if (task.get("evidence") or {}).get("too_few_cases")
       else "Not picked: answers varied"
       if _answers_varied(task) and not pick.get("model")
       else "No model meets the target yet"
