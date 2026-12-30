@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -19,6 +20,7 @@ class TestCaseFileError(RuntimeError):
 
 
 def write_test_cases(path: Path, tasks: list[TaskSpec], cases_by_task: dict[str, list]) -> None:
+    written: list[str] = []
     lines = [
         "# Test cases",
         "",
@@ -37,8 +39,32 @@ def write_test_cases(path: Path, tasks: list[TaskSpec], cases_by_task: dict[str,
             lines.append("Expected:")
             lines.append(_block(case.expected))
             lines.append("")
+            written.append(_fingerprint(task.id, _block(case.input), _block(case.expected)))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8")
+    from model_selector.privacy import restrict_file
+
+    record = _record_path(path)
+    record.write_text(json.dumps(sorted(set(written))), encoding="utf-8")
+    restrict_file(record)
+
+
+def _record_path(path: Path) -> Path:
+    """Fingerprints of the cases as the tool wrote them, so a case changed by hand can be told apart."""
+    return path.with_name(f".{path.stem}.written.json")
+
+
+def _fingerprint(step_id: str, case_input: str, expected: str) -> str:
+    # The file is read back line by line with the ends trimmed, so compare it the same way.
+    parts = ["\n".join(str(text).splitlines()).strip() for text in (case_input, expected)]
+    return hashlib.sha256(json.dumps([step_id, *parts]).encode("utf-8")).hexdigest()
+
+
+def _written_fingerprints(path: Path) -> set[str] | None:
+    try:
+        return set(json.loads(_record_path(path).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def read_test_cases(path: Path, tasks: list[TaskSpec]) -> dict[str, list[EvalCase]]:
@@ -46,6 +72,7 @@ def read_test_cases(path: Path, tasks: list[TaskSpec]) -> dict[str, list[EvalCas
         return {}
     by_name = {task.name: task.id for task in tasks}
     by_name.update({task.id: task.id for task in tasks})
+    written = _written_fingerprints(path)
     found: dict[str, list[EvalCase]] = {task.id: [] for task in tasks}
     current_step = ""
     current: dict[str, str] = {}
@@ -87,13 +114,17 @@ def read_test_cases(path: Path, tasks: list[TaskSpec]) -> dict[str, list[EvalCas
             except json.JSONDecodeError:
                 pass
         step_id = by_name.get(current_step, current_step)
+        source = _source_from_label(current.get("From") or "")
+        if source == "synthetic" and written is not None:
+            if _fingerprint(step_id, current.get("Input") or "", current.get("Expected") or "") not in written:
+                source = "edited"  # Typed by a person, so it may hold real details.
         found.setdefault(step_id, []).append(
             EvalCase(
                 id=f"{step_id}-edited-{len(found.get(step_id) or []) + 1}",
                 task_id=step_id,
                 input=incoming,
                 expected=expected,
-                source=_source_from_label(current.get("From") or ""),
+                source=source,
             )
         )
 
@@ -171,8 +202,8 @@ def _source_label(case: EvalCase) -> str:
 def _source_from_label(label: str) -> str:
     if label == "your file":
         return "imported"
-    if label == "edited":
-        return "edited"
+    if label in {"edited", ""}:
+        return "edited"  # A case added by hand has no label.
     return "synthetic"
 
 

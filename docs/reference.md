@@ -83,7 +83,7 @@ Nothing paid runs without approval. The ordered flow is `model-selector flow`.
 3. **Run plan.** You review the steps, candidates, targets, ranking, and budget.
 4. **Spend cap.** The estimate is checked before any paid call.
 5. **Between-rounds pick.** If a step misses, the loop pauses and you choose the next round.
-6. **PR output.** A pull request can be opened for review. It is never merged by the tool.
+6. **PR output.** A pull request can be opened for review. It is never merged by the tool. It changes the model and where the request is sent, for the OpenAI and Anthropic libraries, litellm, LangChain and plain web requests to OpenRouter. Each change is tried once, for under a cent, and a step that fails or cannot be changed safely is left out with a reason.
 
 ## Privacy
 

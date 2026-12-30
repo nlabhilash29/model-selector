@@ -231,6 +231,14 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
         return
     if gate == "pr":
         print("One last step: create a pull request?", flush=True)
+        requests = int(summary.get("test_requests") or 0)
+        if requests:
+            noun = "request" if requests == 1 else "requests"
+            print(
+                f"First, {requests} small test {noun} will be sent to check the changes "
+                f"(under ${float(summary.get('estimated_cost_usd') or 0):.2f} in all).",
+                flush=True,
+            )
         return
     print("Please confirm this step.", flush=True)
 

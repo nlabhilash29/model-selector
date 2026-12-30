@@ -17,7 +17,7 @@ def write_eval_files(eval_dir: Path, tasks: list[TaskSpec], cases_by_task: dict[
 
     restrict_dir(eval_dir)
     manifest = {"version": 1, "tasks": []}
-    from model_selector.pii import fakify_written_case, scrub, scrub_secrets
+    from model_selector.pii import case_for_sending, fakify_written_case, scrub, scrub_for_sending
 
     written_sources = {"synthetic", "example", "design", "reasoning-model", "edited"}
     for task in tasks:
@@ -26,7 +26,7 @@ def write_eval_files(eval_dir: Path, tasks: list[TaskSpec], cases_by_task: dict[
         if any(str(c.source or "") in written_sources for c in cases):
             sample = cases[0]
             task_row, _ = fakify_written_case(task_row, sample.expected)
-            manifest["tasks"].append(scrub_secrets(task_row))
+            manifest["tasks"].append(scrub_for_sending(task_row))
         else:
             manifest["tasks"].append(scrub(task_row))
         path = eval_dir / f"{task.id}.jsonl"
@@ -35,7 +35,9 @@ def write_eval_files(eval_dir: Path, tasks: list[TaskSpec], cases_by_task: dict[
                 row = case.to_dict()
                 if str(case.source or "") in {"real", "log"}:
                     row = scrub(row)
-                elif str(case.source or "") in {"synthetic", "example", "design", "reasoning-model", "edited"}:
+                elif str(case.source or "") == "edited":
+                    row["input"], row["expected"] = case_for_sending(case)
+                elif str(case.source or "") in {"synthetic", "example", "design", "reasoning-model"}:
                     safe_in, safe_out = fakify_written_case(case.input, case.expected, invented=str(case.source or "") in {"synthetic", "reasoning-model"})
                     row["input"] = safe_in
                     row["expected"] = safe_out

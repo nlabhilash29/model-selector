@@ -134,7 +134,8 @@ Before anything is sent to a model, the tool removes emails, phone numbers and s
 - The "approx. max cost" is an estimate, usually above the real bill. Your budget still caps the spend.
 - Azure OpenAI and Gemini have not been tried with real accounts.
 - To run without a terminal, put a budget and targets in a settings file.
-- Removing personal details can miss things. Single first names get through, and with some models and gateways, names and phone numbers in test cases you edit by hand are sent as typed. Do not put real people's details in test cases.
+- In your own test cases, including ones you edit by hand, full names, emails and phone numbers are removed before anything is sent, whichever service is used. This can miss things: single first names, names in lower case and names with accents get through, and a product name can be taken for a person. Do not put real people's details in test cases.
+- A pull request changes the model and where the request is sent. Each change is tried once with a small paid request first, and a step that cannot be changed safely is left out with the reason.
 - Behind a company proxy, the tool cannot check where a provider's web address leads. It still only contacts approved providers over a secure connection.
 
 See [open issues](https://github.com/nlabhilash29/model-selector/issues) for what is being worked on.

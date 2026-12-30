@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A pull request now changes where each request is sent as well as the model name, and tries each change with one small request first. A step that fails or cannot be changed safely is left out with the reason.
+- Full names and phone numbers in test cases you edit by hand are removed before they are sent, on every service.
+- Written test cases no longer mix invented names with "[NAME]".
 - Planning from a design file with real models now tests the steps as you wrote them, not the planning model's rewrite.
 - Fixed before release, from a second review: a full name after an ordinary word ("Hi Priya Sharma") is removed again; saved scores are not reused when the test cases change; reordered phrases are not counted as equal; timed-out and direct Anthropic calls count against the budget.
 - Asking for more test cases shows the cost and waits for your yes before anything is written, then writes up to the number you asked for.
