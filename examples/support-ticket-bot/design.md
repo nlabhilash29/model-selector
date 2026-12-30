@@ -11,9 +11,9 @@ A three-step support bot. No catalog graph is required.
 - question: Classify the ticket as billing, bug, or how-to
 
 Examples:
-- input: I was charged twice on my invoice
+- input: I have a billing question, I was charged twice on my invoice
   expected: billing
-- input: The export button crashes the page
+- input: I found a bug, the export button crashes the page
   expected: bug
 
 ### draft-reply

@@ -279,6 +279,8 @@ def plan(
     _approve_run_plan(cfg, offline=offline, tasks=tasks, test_plan=test_plan, cases_by_task=cases_by_task)
     by_task, why = _candidates_and_why(test_plan)
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
+    _attach_tested_with(run, tasks, cases_by_task)
+    run["practice"] = offline
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
     run["skipped_tasks"] = skipped_tasks
     for decision, task in zip(run["decision_objects"], tasks):
@@ -705,6 +707,7 @@ def audit(
     run = run_eval(tasks, cases_by_task, cfg, offline=offline, candidates_by_task=by_task, suggestion_why=why, confirm_yes=confirm_yes)
     _attach_agent_overrides(run, tasks, cases_by_task)
     _attach_tested_with(run, tasks, cases_by_task)
+    run["practice"] = offline
     run["test_plan"] = {k: v for k, v in test_plan.items() if k != "_paths"}
     run["skipped_tasks"] = skipped_tasks
     # Attach call sites onto decisions for the code-edit adapter.
@@ -2271,7 +2274,16 @@ def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_tas
             for result in by_task.get(task.id) or []:
                 match = next((item for item in result.get("outputs") or [] if item.get("case_id") == case.id), None)
                 if match:
-                    answers.append({"model": result.get("model") or result.get("candidate_id"), "answer": match.get("answer")})
+                    tries = [item for item in result.get("outputs") or [] if item.get("case_id") == case.id]
+                    passes = {bool(item.get("passed")) for item in tries}
+                    answers.append(
+                        {
+                            "model": result.get("model") or result.get("candidate_id"),
+                            "answer": match.get("answer"),
+                            "passed": "sometimes" if len(passes) > 1 else passes.pop(),
+                            "error": match.get("error"),
+                        }
+                    )
             rows.append(
                 {
                     "input": case.input,
