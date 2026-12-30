@@ -106,3 +106,23 @@ def test_long_answers_are_not_priced_at_the_whole_reply_limit():
     cand = SimpleNamespace(reasoning_effort=None, max_tokens=4096)
     _, out = _tokens_for(SimpleNamespace(task_type="diagnosis"), cand)
     assert 340 < out < 4096
+
+
+def test_planning_calls_turn_off_thinking_that_cuts_replies_off():
+    from model_selector.models import Candidate
+    from model_selector.providers.openrouter import _openrouter_reasoning
+    from model_selector.reasoner import planning_effort
+
+    assert planning_effort("openrouter", "deepseek/deepseek-v4.1-flash") == "none"
+    assert planning_effort("openrouter", "anthropic/claude-haiku-4.5") is None
+    assert planning_effort("openrouter", "anthropic/claude-haiku-4.5", retry=True) == "none"
+    assert planning_effort("anthropic", "claude-haiku-4-5", retry=True) is None
+    cand = Candidate(id="r", tier="frontier", model="deepseek/x", provider="openrouter", reasoning_effort="none")
+    assert _openrouter_reasoning(cand) == {"enabled": False}
+
+
+def test_a_judge_failure_is_not_blamed_on_the_tested_model():
+    from model_selector import engine
+
+    name = next(n for n, f in vars(engine).items() if getattr(f, "__doc__", "") and "secret-free reason" in f.__doc__)
+    assert getattr(engine, name)("judge failed: http 500") == "the judge could not score the answer"

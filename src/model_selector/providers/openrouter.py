@@ -100,10 +100,12 @@ def _model_uses_reasoning_channel(model: str) -> bool:
     return any(marker in slug for marker in markers)
 
 
-def _openrouter_reasoning(candidate: Candidate) -> dict[str, str] | None:
+def _openrouter_reasoning(candidate: Candidate) -> dict[str, Any] | None:
     if not (candidate.reasoning_effort or _model_uses_reasoning_channel(candidate.model)):
         return None
     effort = str(candidate.reasoning_effort or "low")
+    if effort == "none":
+        return {"enabled": False}
     return {"effort": effort, "exclude": True}
 
 

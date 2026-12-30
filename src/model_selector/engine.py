@@ -857,6 +857,8 @@ def _score_case(
                     "error": "judge family matches generator family; refusing a same-family judge",
                 },
             )
+        from model_selector.reasoner import planning_effort
+
         judge_cfg = dict(cfg)
         if judge_family and judge_family != str(cfg.get("judge_model") or "").split("/")[0]:
             judge_cfg["judge_model"] = "openai/gpt-4o-mini" if judge_family == "openai" else "anthropic/claude-sonnet-5.6"
@@ -872,6 +874,8 @@ def _score_case(
             family=judge_family,
             provider=host,
             temperature=0.0,
+            # A judge that thinks can use the whole reply limit and return no score.
+            reasoning_effort=planning_effort(host, native),
         )
         prompt = judge_prompt(task, case, output)
         from model_selector.callguard import call_purpose, guard_model_call
@@ -897,7 +901,7 @@ def _score_case(
                 case_id=case.id,
                 passed=False,
                 score=0.0,
-                detail={"judge": "failed", "judge_failed": True, "error": judged.error, "judge_model": native, "judge_provider": host},
+                detail={"judge": "failed", "judge_failed": True, "error": f"judge failed: {judged.error}", "judge_model": native, "judge_provider": host},
             )
         parsed = parse_judge_output(case, judged.text)
         judge_detail = parsed.detail.get("judge")
@@ -1384,6 +1388,8 @@ def _model_unavailable_on_gateway(error: Any) -> bool:
 def _error_reason(error: Any) -> str:
     """Short, secret-free reason for a failed call, so errors are not read as scores."""
     text = str(error or "").lower()
+    if text.startswith("judge failed"):
+        return "the judge could not score the answer"
     if "returned empty answers" in text or "empty answer" in text:
         return "returned empty answers"
     if "daily quota" in text:

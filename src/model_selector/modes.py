@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -1480,6 +1481,10 @@ def _approve_run_plan(
                 screen, total = _run_plan_screen(cfg, tasks, test_plan or {}, cases_by_task or {})
                 print(screen, file=__import__("sys").stderr)
                 continue
+            if over_cap and answer not in {"", "n", "no"}:
+                # A mistyped key must not end the run and lose the work so far.
+                print("That is not one of the choices. Type 'n' to stop.", file=__import__("sys").stderr)
+                continue
             from model_selector.callguard import spent_usd
 
             spent = spent_usd()
@@ -1559,6 +1564,21 @@ def _cheaper_plan(
     return (kept, after) if after < before else None
 
 
+def _raise_budget_label(cfg, tasks, test_plan, cases_by_task, total: float) -> str:
+    """Say what the smallest useful run costs, when nothing fits the budget."""
+    budget = cfg.get("budget_usd")
+    if budget is None or total <= float(budget) + 1e-12 or _fit_plan(cfg, tasks, test_plan, cases_by_task)[0]:
+        return "raise the budget"
+    cheaper = _cheaper_plan(cfg, tasks, test_plan, cases_by_task)
+    trimmed = test_plan
+    if cheaper:
+        trimmed = {**test_plan, "tasks": [{**row, "suggestions": cheaper[0][row.get("task_id")]} for row in test_plan.get("tasks") or []]}
+    few = {task.id: list(cases_by_task.get(task.id) or [])[:_PREFERRED_CASES] for task in tasks}
+    smallest = _checked_plan_costs(cfg, tasks, trimmed, few)[1]
+    models = " with the 2 cheapest models" if cheaper else ""
+    return f"raise the budget (about ${math.ceil(smallest * 100) / 100:.2f} covers {_PREFERRED_CASES} test cases per step{models})"
+
+
 def _plan_screen_actions(
     cfg: dict[str, Any],
     tasks: list[TaskSpec],
@@ -1588,7 +1608,7 @@ def _plan_screen_actions(
             ("v", "view all test cases"),
             ("o", "open the test cases in your editor"),
             ("c", "change how many test cases each step uses"),
-            ("b", "raise the budget"),
+            ("b", _raise_budget_label(cfg, tasks, test_plan, cases_by_task, total)),
             ("n", "stop here (nothing more is spent)"),
         ]
     )
