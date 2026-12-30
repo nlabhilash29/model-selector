@@ -141,3 +141,18 @@ def test_an_earlier_pull_request_branch_is_left_alone(tmp_path):
     assert modes._unused_review_branch(repo) == "model-selector/apply-decisions"
     git("push", "-q", "origin", "HEAD:model-selector/apply-decisions", cwd=repo)
     assert modes._unused_review_branch(repo) == "model-selector/apply-decisions-2"
+
+
+def test_rules_defined_elsewhere_are_part_of_the_prompt(tmp_path):
+    from model_selector.scanners.scan import scan_repo
+
+    (tmp_path / "rules.py").write_text('LIMIT = "Refunds within 30 days only."\n', encoding="utf-8")
+    (tmp_path / "app.py").write_text(
+        "from openai import OpenAI\nfrom rules import LIMIT\n\nclient = OpenAI()\nTONE = 'Be kind.'\n\n\n"
+        "def refund(case):\n    return client.chat.completions.create(model='gpt-4o', messages=["
+        "{'role': 'system', 'content': TONE}, {'role': 'user', 'content': f'Rules: {LIMIT}\\nCase: {case}'}])\n\n\n"
+        "def other(TONE):\n    return client.chat.completions.create(model='gpt-4o', messages=[{'role': 'user', 'content': f'Tone: {TONE}'}])\n",
+        encoding="utf-8",
+    )
+    prompts = [site.prompt for site in scan_repo(tmp_path)]
+    assert prompts == ["Be kind.\nRules: Refunds within 30 days only.\nCase: {...}", "Tone: {...}"]

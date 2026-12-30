@@ -49,6 +49,7 @@ class CallSite:
 def scan_repo(root: Path) -> list[CallSite]:
     root = root.resolve()
     sites: list[CallSite] = []
+    modules = _fixed_text_by_module(root)
     for path in _iter_files(root):
         rel = path.relative_to(root).as_posix()
         try:
@@ -58,7 +59,7 @@ def scan_repo(root: Path) -> list[CallSite]:
         except (OSError, UnicodeDecodeError, ValueError, RuntimeError):
             continue
         if path.suffix in PY_SUFFIXES:
-            sites.extend(scan_python(source, rel))
+            sites.extend(scan_python(source, rel, modules))
         elif path.suffix in JS_SUFFIXES:
             sites.extend(scan_js(source, rel))
     from model_selector.scanners.wrappers import scan_wrappers
@@ -69,6 +70,25 @@ def scan_repo(root: Path) -> list[CallSite]:
     for site in sites:
         site.repo = label
     return sites
+
+
+def _fixed_text_by_module(root: Path) -> dict[str, dict[str, str]]:
+    """Fixed module-level text of every Python file, keyed by import name."""
+    from model_selector.limits import MAX_SOURCE_BYTES, read_text_limited
+
+    modules: dict[str, dict[str, str]] = {}
+    for path in _iter_files(root):
+        if path.suffix not in PY_SUFFIXES:
+            continue
+        try:
+            tree = ast.parse(read_text_limited(path, MAX_SOURCE_BYTES))
+        except (OSError, UnicodeDecodeError, ValueError, RuntimeError, SyntaxError):
+            continue
+        found = _fixed_strings(tree)
+        if found:
+            parts = path.relative_to(root).with_suffix("").parts if root.is_dir() else (path.stem,)
+            modules[".".join(part for part in parts if part != "__init__")] = found
+    return modules
 
 
 def scan_repos(roots: list[Path]) -> list[CallSite]:
@@ -97,7 +117,64 @@ def _iter_files(root: Path) -> Iterable[Path]:
                 yield path
 
 
-def scan_python(source: str, filename: str = "<stdin>") -> list[CallSite]:
+_MAX_FIXED_TEXT = 4000
+
+
+def _fixed_strings(tree: ast.Module) -> dict[str, str]:
+    """Module-level text that is set once, such as the rules a prompt is built from."""
+    found: dict[str, str] = {}
+    assigned: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            assigned[node.id] = assigned.get(node.id, 0) + 1
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        text = _const_str(value, found)
+        if not text or "{...}" in text or len(text) > _MAX_FIXED_TEXT:
+            continue
+        for target in targets:
+            # Only names set once, anywhere in the file, are safe to treat as fixed.
+            if isinstance(target, ast.Name) and assigned.get(target.id) == 1:
+                found[target.id] = text
+    return found
+
+
+def _imported_strings(tree: ast.Module, filename: str, modules: dict[str, dict[str, str]]) -> dict[str, str]:
+    """Fixed text this file imports from another file of the same repository."""
+    found: dict[str, str] = {}
+    package = filename.rsplit(".", 1)[0].split("/")[:-1]
+
+    def lookup(name: str) -> dict[str, str]:
+        if name in modules:
+            return modules[name]
+        matches = [key for key in modules if key.endswith("." + name)]
+        return modules[matches[0]] if len(matches) == 1 else {}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else []
+            source = ".".join([*base, *([node.module] if node.module else [])])
+            for alias in node.names:
+                local = alias.asname or alias.name
+                value = lookup(source).get(alias.name)
+                if value:
+                    found[local] = value
+                    continue
+                for key, text in lookup(f"{source}.{alias.name}" if source else alias.name).items():
+                    found[f"{local}.{key}"] = text
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                for key, text in lookup(alias.name).items():
+                    found[f"{alias.asname or alias.name}.{key}"] = text
+    return found
+
+
+def scan_python(source: str, filename: str = "<stdin>", modules: dict[str, dict[str, str]] | None = None) -> list[CallSite]:
     from model_selector.limits import MAX_SOURCE_BYTES
 
     if source is None:
@@ -110,6 +187,7 @@ def scan_python(source: str, filename: str = "<stdin>") -> list[CallSite]:
         # Python 3.10 raises ValueError for null bytes; later versions use SyntaxError.
         return _scan_python_regex(source, filename)
     visitor = _PyVisitor(source, filename)
+    visitor.fixed = {**_imported_strings(tree, filename, modules or {}), **_fixed_strings(tree)}
     visitor.visit(tree)
     return visitor.sites
 
@@ -125,16 +203,28 @@ class _PyVisitor(ast.NodeVisitor):
         self.strings: dict[str, str] = {}
         self.models: dict[str, str] = {}
         self._enclosing: list[str] = []
+        self.fixed: dict[str, str] = {}
+        self._local: list[set[str]] = []
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        self._enclosing.append(node.name)
-        self.generic_visit(node)
-        self._enclosing.pop()
+        self._enter(node)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._enter(node)
+
+    def _enter(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        # A parameter or local name hides the module's fixed text of the same name.
+        names = {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)}
+        names |= {item.id for item in ast.walk(node) if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)}
         self._enclosing.append(node.name)
+        self._local.append(names)
         self.generic_visit(node)
+        self._local.pop()
         self._enclosing.pop()
+
+    def _visible_text(self) -> dict[str, str]:
+        hidden = set().union(*self._local) if self._local else set()
+        return {name: text for name, text in self.fixed.items() if name.split(".")[0] not in hidden}
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -208,7 +298,7 @@ class _PyVisitor(ast.NodeVisitor):
         sdk, func = self._classify(node)
         if sdk:
             model = self._call_model(node) or self._receiver_model(node)
-            prompt = _extract_prompt(node)
+            prompt = _extract_prompt(node, self._visible_text())
             snippet = self.lines[node.lineno - 1].strip() if 0 < node.lineno <= len(self.lines) else ""
             self.sites.append(
                 CallSite(
@@ -319,10 +409,10 @@ def _expr_origin(node: ast.AST, aliases: dict[str, str]) -> str | None:
     return None
 
 
-def _kw_or_arg(node: ast.Call, key: str) -> str | None:
+def _kw_or_arg(node: ast.Call, key: str, fixed: dict[str, str] | None = None) -> str | None:
     for kw in node.keywords:
         if kw.arg == key:
-            return _const_str(kw.value)
+            return _const_str(kw.value, fixed)
     return None
 
 
@@ -332,59 +422,65 @@ def _first_str_arg(node: ast.Call) -> str | None:
     return None
 
 
-def _const_str(node: ast.AST) -> str | None:
+def _const_str(node: ast.AST, fixed: dict[str, str] | None = None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if fixed and isinstance(node, ast.Name):
+        return fixed.get(node.id)
+    if fixed and isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return fixed.get(f"{node.value.id}.{node.attr}")
     if isinstance(node, ast.JoinedStr):
         parts = []
         for v in node.values:
             if isinstance(v, ast.Constant) and isinstance(v.value, str):
                 parts.append(v.value)
+            elif isinstance(v, ast.FormattedValue):
+                parts.append((_const_str(v.value, fixed) if fixed else None) or "{...}")
             else:
                 parts.append("{...}")
         return "".join(parts)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left = _const_str(node.left) or ""
-        right = _const_str(node.right) or ""
+        left = _const_str(node.left, fixed) or ""
+        right = _const_str(node.right, fixed) or ""
         text = (left + right).strip()
         return text or None
     return None
 
 
-def _extract_prompt(node: ast.Call) -> str | None:
+def _extract_prompt(node: ast.Call, fixed: dict[str, str] | None = None) -> str | None:
     for key in ("prompt", "input", "content"):
-        value = _kw_or_arg(node, key)
+        value = _kw_or_arg(node, key, fixed)
         if value:
             return value
     for kw in node.keywords:
         if kw.arg == "messages":
-            text = _messages_text(kw.value)
+            text = _messages_text(kw.value, fixed)
             if text:
                 return text
     if node.args:
         # langchain invoke("...") or completion(model, messages)
-        first = _const_str(node.args[0])
+        first = _const_str(node.args[0], fixed)
         if first and len(node.args) == 1:
             return first
         if len(node.args) >= 2:
-            text = _messages_text(node.args[1])
+            text = _messages_text(node.args[1], fixed)
             if text:
                 return text
     return None
 
 
-def _messages_text(node: ast.AST) -> str | None:
+def _messages_text(node: ast.AST, fixed: dict[str, str] | None = None) -> str | None:
     if isinstance(node, ast.List):
         chunks = []
         for elt in node.elts:
             if isinstance(elt, ast.Dict):
                 for k, v in zip(elt.keys, elt.values):
                     if isinstance(k, ast.Constant) and k.value == "content":
-                        s = _const_str(v)
+                        s = _const_str(v, fixed)
                         if s:
                             chunks.append(s)
         return "\n".join(chunks) if chunks else None
-    return _const_str(node)
+    return _const_str(node, fixed)
 
 
 _PY_REGEXES = [

@@ -2915,8 +2915,9 @@ def _reasoner_label_check(task: TaskSpec, cases: list, cfg: dict[str, Any], labe
     reasoner = get_reasoner(cfg, offline=False)
     payload = [{"input": case.input, "expected": case.expected} for case in written]
     prompt = (
-        "For each case, say whether the text fits the expected label. "
+        "For each case, say whether the expected label is right for the text under the step's prompt and any rules in it. "
         "Reply with JSON only: {\"keep\":[true,false]}. "
+        f"Step prompt: {scrub(str(task.prompt or task.question or ''))}. "
         f"Labels: {labels}. Cases: {json.dumps(payload, ensure_ascii=False)}"
     )
     try:
@@ -3031,7 +3032,8 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
         f"Prompt: {fmt.get('prompt') or ''}. Output: {fmt.get('kind')}. "
         f"Labels: {fmt.get('labels') or []}. JSON keys: {fmt.get('keys') or []}. "
         "The expected output must use those labels, those JSON keys, or free text. "
-        "Give people made-up full names, never a placeholder such as [NAME]."
+        "Give people made-up full names, never a placeholder such as [NAME]. "
+        "The step's prompt is sent to the model exactly as written, followed by your input. Rules or policy already in the prompt are fixed: do not repeat them, change them or add other rules in the input. Write the input as only what fills the {...} gaps, and make each expected answer follow those rules exactly."
     )
     have = cfg.get("_have_inputs") or []
     if have:
