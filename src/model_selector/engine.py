@@ -862,7 +862,9 @@ def _score_case(
         from model_selector.reasoner import planning_effort
 
         judge_cfg = dict(cfg)
-        if judge_family and judge_family != str(cfg.get("judge_model") or "").split("/")[0]:
+        # Swap judges only when the chosen one shares the tested model's family.
+        chosen_family = str(cfg.get("judge_family") or "") or str(cfg.get("judge_model") or "").split("/")[0]
+        if judge_family and judge_family != chosen_family:
             judge_cfg["judge_model"] = "openai/gpt-4o-mini" if judge_family == "openai" else "anthropic/claude-sonnet-5.6"
             judge_cfg["provider"] = cfg.get("provider") or "openrouter"
         host, native = _judge_host_and_model(judge_cfg)

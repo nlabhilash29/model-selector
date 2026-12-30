@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -2423,9 +2424,7 @@ def _change_case_count(
         if len(current) > target:
             preview[task.id] = _drop_to_count(current, target)
         elif len(current) < target:
-            from model_selector.synth import fill_cases
-
-            preview[task.id] = current + fill_cases(task, current, target)
+            preview[task.id] = current + _extra_cases(task, current, target, cfg)
     if raising:
         _costs, total = _checked_plan_costs(cfg, tasks, test_plan, preview)
         cost_text = f"about ${total:.2f}" if total >= 0.01 else "less than $0.01"
@@ -2515,10 +2514,46 @@ def _prefer_varied_expected(cases: list, target: int) -> list:
     return chosen
 
 
+# How many different cases a real run asks the planning model for, per step.
+_DISTINCT_CASES = 5
+
+
+def _may_pad(cfg: dict[str, Any]) -> bool:
+    """Template copies only for practice runs. A real run pays for each case, and a copy tells it nothing."""
+    return bool(cfg.get("offline")) or str(cfg.get("provider") or "") == "mock" or not cfg.get("reasoning_model")
+
+
+def _extra_cases(task, current: list, target: int, cfg: dict[str, Any]) -> list:
+    """More cases for a step that is short: written by the planning model in a real run."""
+    if _may_pad(cfg):
+        from model_selector.synth import fill_cases
+
+        return fill_cases(task, current, target)
+    if not current or all(str(case.source or "") in {"real", "imported", "file", "edited", "log"} for case in current):
+        return []  # The person's own cases are tested as they are.
+    from model_selector.case_format import case_fits, step_format
+
+    try:
+        written = _more_cases_from_model(task, cfg)
+    except Exception:  # noqa: BLE001 — the cases already written are still usable
+        return []
+    fmt = step_format(task)
+    seen = {str(case.input).strip().lower() for case in current}
+    extra = []
+    for case in written:
+        key = str(case.input).strip().lower()
+        if key in seen or _is_placeholder(case) or case.expected in (None, ""):
+            continue
+        if fmt.get("kind") in {"label", "json"} and not case_fits(case.expected, fmt):
+            continue
+        seen.add(key)
+        extra.append(case)
+    return extra[: max(0, target - len(current))]
+
+
 def _fill_to_cases_per_step(tasks, cases_by_task, cfg):
     from model_selector.case_format import case_fits, step_format
     from model_selector.config import cases_per_step
-    from model_selector.synth import fill_cases
 
     target = cases_per_step(cfg)
     filled = {}
@@ -2539,8 +2574,9 @@ def _fill_to_cases_per_step(tasks, cases_by_task, cfg):
         user = [case for case in cases if str(case.source or "") in {"imported", "file", "real", "edited"}]
         written = [case for case in cases if case not in user]
         kept = _prefer_varied_expected(user + written, target)
-        if len(kept) < target:
-            extra = fill_cases(task, kept, target)
+        wanted = target if _may_pad(cfg) else min(target, _DISTINCT_CASES)
+        if len(kept) < wanted:
+            extra = _extra_cases(task, kept, target, cfg)
             for case in extra:
                 key = str(case.input)
                 if key in seen or _is_placeholder(case):
@@ -2576,7 +2612,8 @@ def _ensure_case_counts(tasks: list[TaskSpec], cases_by_task: dict[str, list], c
         cases = [case for case in cases if not _is_placeholder(case)]
         from model_selector.config import cases_per_step as _cases_per_step
 
-        cases.extend(fill_cases(task, cases, _cases_per_step(cfg)))
+        if _may_pad(cfg):
+            cases.extend(fill_cases(task, cases, _cases_per_step(cfg)))
         cases = [case for case in cases if not _is_placeholder(case)]
         filled[task.id] = cases
     return filled
@@ -2667,7 +2704,7 @@ def _check_label_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cf
             if others and expected.lower() not in text:
                 continue
             kept.append(case)
-        if len(kept) < len(cases_by_task.get(task.id) or []):
+        if len(kept) < len(cases_by_task.get(task.id) or []) and _may_pad(cfg):
             from model_selector.synth import fill_cases
 
             kept.extend(fill_cases(task, kept, max(len(cases_by_task.get(task.id) or []), 2)))
@@ -2771,14 +2808,34 @@ def _require_real_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], c
     return cases_by_task
 
 
+def _saved_more_cases(cfg: dict[str, Any]) -> dict[str, list]:
+    folder = cfg.get("_out_dir")
+    if not folder:
+        return {}
+    try:
+        data = json.loads((Path(folder) / "more-cases.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_more_cases(cfg: dict[str, Any], key: str, rows: list) -> None:
+    folder = cfg.get("_out_dir")
+    if not folder:
+        return
+    from model_selector.privacy import restrict_file, safe_write_text
+
+    path = Path(folder) / "more-cases.json"
+    safe_write_text(path, json.dumps({**_saved_more_cases(cfg), key: rows}, default=str), scrubbed=False)
+    restrict_file(path)
+
+
 def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
     from model_selector.models import EvalCase
     from model_selector.reasoner import get_reasoner
 
     from model_selector.interactive import progress
 
-    progress("Writing more test cases…")
-    reasoner = get_reasoner(cfg, offline=False)
     from model_selector.case_format import step_format
 
     fmt = step_format(task)
@@ -2790,10 +2847,21 @@ def _more_cases_from_model(task: TaskSpec, cfg: dict[str, Any]) -> list:
         f"Labels: {fmt.get('labels') or []}. JSON keys: {fmt.get('keys') or []}. "
         "The expected output must use those labels, those JSON keys, or free text."
     )
-    parsed = reasoner._complete_json(prompt, purpose="test cases")
-    rows = []
-    if isinstance(parsed, dict):
-        rows = parsed.get("cases") or []
+    saved = _saved_more_cases(cfg)
+    key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    if key in saved:
+        rows = saved[key]
+    else:
+        progress("Writing more test cases…")
+        try:
+            parsed = get_reasoner(cfg, offline=False)._complete_json(prompt, purpose="test cases")
+        except RuntimeError as exc:
+            # A reply that was paid for but unreadable is not bought again on the next run.
+            if "could not be parsed" in str(exc):
+                _save_more_cases(cfg, key, [])
+            raise
+        rows = (parsed.get("cases") or []) if isinstance(parsed, dict) else []
+        _save_more_cases(cfg, key, rows)
     built = []
     for index, row in enumerate(rows, start=1):
         if isinstance(row, dict) and row.get("input") is not None and row.get("expected") is not None and row.get("expected") != "":

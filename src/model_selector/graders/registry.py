@@ -197,7 +197,7 @@ def judge_prompt(task: TaskSpec, case: EvalCase, output: ModelOutput) -> str:
 def reworded_fields(score: CaseScore) -> dict[str, tuple[str, str]]:
     """Text fields that differ in wording: field -> (expected, answered).
 
-    Names, ids and anything with a number must match exactly, so they are left out.
+    Names and ids must match exactly, and so must any numbers in the text.
     """
     from model_selector.graders.extraction_match import pick_field_by_suffix, values_match
     from model_selector.pii import _NAME_FIELDS
@@ -212,7 +212,7 @@ def reworded_fields(score: CaseScore) -> dict[str, tuple[str, str]]:
             continue
         if not (isinstance(want, str) and isinstance(got, str)) or not want.strip() or not got.strip():
             continue
-        if values_match(got, want) or any(ch.isdigit() for ch in want + got) or "@" in want + got:
+        if values_match(got, want) or re.findall(r"\d+", want) != re.findall(r"\d+", got) or "@" in want + got:
             continue
         found[key] = (want, got)
     return found

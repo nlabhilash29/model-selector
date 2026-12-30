@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Real runs are no longer padded with copies of the same test case. The planning model writes 5 different cases per step, and your own cases are tested as they are.
+- Direct Anthropic: models that reject "temperature" no longer fail, and your chosen judge is no longer swapped for another model.
 - The privacy filter no longer takes headings and product names ("Next Step", "Google Analytics") for people. The "[NAME]" it put in their place lowered scores and changed test inputs.
 - The judge is priced at its listed price, so estimates are far closer, and a likely cost is shown beside the maximum.
 - No model is recommended from fewer than 3 test cases. A plan that fits the budget drops models before going below 3.
