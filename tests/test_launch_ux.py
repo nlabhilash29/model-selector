@@ -103,3 +103,14 @@ def test_the_report_says_when_the_current_model_could_not_be_tested():
     task = {"task_id": "s", "group_name": "Classify", "pick": {}, "evidence": {"call_sites": [{"model": "anthropic/claude-sonnet-4", "file": "a.py"}]}}
     page = render_page({"decisions": [task], "test_plan": {"tasks": [{"task_id": "s", "current_unavailable": "anthropic/claude-sonnet-4"}]}}, title="t")
     assert "not offered on your connections" in page and "None" not in page
+
+
+def test_a_windows_console_gets_plain_characters_that_it_can_print(monkeypatch):
+    import io
+
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    text = "\n".join(section_lines("Models") + next_step_lines([("y", "continue")]))
+    text.encode("cp1252")
+    from model_selector.screens import tick
+
+    tick().encode("cp1252")

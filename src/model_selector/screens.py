@@ -5,11 +5,17 @@ from __future__ import annotations
 import sys
 
 
+_SYMBOLS = "•─✓✗→◐█░"
+
+
 def console_supports_unicode() -> bool:
-    """False when the console encoding cannot print the bullet character."""
+    """False when the console encoding cannot print every symbol the screens use.
+
+    A Windows console in cp1252 has the bullet but not the divider line.
+    """
     encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     try:
-        "•".encode(encoding)
+        _SYMBOLS.encode(encoding)
     except (LookupError, UnicodeEncodeError):
         return False
     return True
