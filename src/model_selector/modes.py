@@ -7,6 +7,7 @@ import json
 import math
 import re
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -459,7 +460,7 @@ def audit(
 
         raise RuntimeError(YAML_ONLY)
     if declared_tasks:
-        tasks = _declared_with_sites(declared_tasks, _tasks_from_sites(sites))
+        tasks = _declared_with_sites(declared_tasks, _tasks_from_sites(sites, apart=False))
     elif offline:
         print(
             "Offline test output. This is not a real plan. The static call-site list was used. No code was sent.",
@@ -745,18 +746,17 @@ def audit(
     _attach_scenario_tables(run, Path(repo), out_dir, logs_approved=bool(logs))
     _save_answers(out_dir, run)
     with progress_work("Writing your report…"):
-        _note_offered_changes(run, Path(repo), decisions_path)
+        _note_offered_changes(run, repos, decisions_path)
         reports = write_report(out_dir, run, title="Audit report")
     save_run(out_dir, run)
     _print_terminal_report(run, reports)
     choice = _offer_next_round(run, cfg, tasks=tasks, cases_by_task=cases_by_task, test_plan=test_plan, out_dir=out_dir, offline=offline)
-    repo_path = Path(repo) if not isinstance(repo, list) else Path(repo[0])
     if choice == "pr":
         from model_selector.pr_screen import offer
 
-        offer(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path, chosen=True)
+        offer(run, repo=repos, out_dir=out_dir, decisions_path=decisions_path, chosen=True)
     elif choice != "stop":
-        _offer_pull_request(run, repo=repo_path, out_dir=out_dir, decisions_path=decisions_path)
+        _offer_pull_request(run, repo=repos, out_dir=out_dir, decisions_path=decisions_path)
     adapters = apply_adapters(read_decisions(decisions_path), out_dir / "adapters", repo=repo)
     return {
         "status": "ok" if sites else "warning",
@@ -878,7 +878,7 @@ def apply(
 
     decisions_path = Path(decisions_path).expanduser().resolve()
     out_dir = Path(out_dir).expanduser().resolve()
-    from model_selector.repos import normalize_repos, primary_repo
+    from model_selector.repos import normalize_repos, primary_repo, repo_folders, repo_labels
 
     repos = normalize_repos(repo)
     repo = primary_repo(repos)
@@ -933,11 +933,12 @@ def apply(
     )
     finish_dry_run()
     written = apply_adapters(doc, out_dir, names=adapters, repo=repo)
+    folders = repo_folders(repos)
     if len(repos) > 1:
         written["repos"] = {}
         for item in repos:
             repo_doc = _decisions_for_repo(doc, item)
-            repo_out = Path(out_dir) / "repos" / item.name
+            repo_out = Path(out_dir) / "repos" / folders[item]
             written["repos"][str(item)] = apply_adapters(repo_doc, repo_out, names=adapters or ["code"], repo=item)
     if open_pr:
         checks = [check_estimate(_doc_for(doc, item, repos), item) for item in repos]
@@ -961,12 +962,15 @@ def apply(
             opened = []
             for item in repos:
                 repo_written = (written.get("repos") or {}).get(str(item)) or {}
-                if not _write_safe_patch(_decisions_for_repo(doc, item), item, Path(out_dir) / "repos" / item.name, repo_written):
+                if not _write_safe_patch(_decisions_for_repo(doc, item), item, Path(out_dir) / "repos" / folders[item], repo_written):
                     continue
                 patch = Path(repo_written.get("code") or "")
                 if not patch.exists() or "--- a/" not in patch.read_text(encoding="utf-8"):
                     continue
-                opened.append(_open_review_pr(item, Path(out_dir) / "repos" / item.name, repo_written))
+                try:
+                    opened.append(_open_review_pr(item, Path(out_dir) / "repos" / folders[item], repo_written))
+                except (RuntimeError, OSError) as exc:  # The other repositories still get theirs.
+                    opened.append(f"{repo_labels(repos)[item]}: no pull request was opened. {exc}")
             written["pull_request"] = "\n".join(opened)
         written["merged"] = False
     return written
@@ -1284,6 +1288,7 @@ def _patch_for_worktree(patch: Path, repo: Path) -> Path:
 
 def _attach_call_sites_many(doc: dict[str, Any], repos: list[Path], mapping: dict[str, Any] | None) -> dict[str, Any]:
     from model_selector.mapping import _sites_for_task
+    from model_selector.repos import match_repo
     from model_selector.scanners.scan import scan_repos
 
     merged = dict(doc)
@@ -1293,7 +1298,10 @@ def _attach_call_sites_many(doc: dict[str, Any], repos: list[Path], mapping: dic
     used: set[tuple[str, int, str]] = set()
     for task in tasks:
         matched = []
-        for site in _sites_for_task(str(task.get("task_id") or ""), sites, mapping, set()):
+        recorded = (task.get("evidence") or {}).get("call_sites") or task.get("call_sites") or []
+        placed = [{**site, "repo": str(home)} for site in recorded if (home := match_repo(site.get("repo"), repos))]
+        # An audit already recorded where each step is called; only a step without that is matched by name.
+        for site in placed or _sites_for_task(str(task.get("task_id") or ""), sites, mapping, set()):
             key = (str(site.get("file")), int(site.get("line") or 0), str(site.get("repo") or ""))
             if key in used:
                 continue
@@ -1342,13 +1350,32 @@ def _warn_unmatched_steps(doc: dict[str, Any], repos: list[Path]) -> None:
         )
 
 
-def _tasks_from_sites(sites) -> list[TaskSpec]:
+def _names_by_repo(sites) -> dict[tuple[str, str], str]:
+    """New step ids where two repositories have a file of the same name that asks something else."""
+    from model_selector.repos import repo_labels
+
+    asked: dict[str, dict[str, set[str]]] = {}
+    for site in sites:
+        text = " ".join(str(site.prompt or site.snippet or "").split())
+        asked.setdefault(slugify(site.step or Path(site.file).stem), {}).setdefault(str(site.repo or ""), set()).add(text)
+    labels = {str(path): label for path, label in repo_labels([Path(repo) for repo in dict.fromkeys(str(site.repo or "") for site in sites) if repo]).items()}
+    return {
+        (task_id, repo): slugify(f"{task_id}-{labels.get(repo, '')}")
+        for task_id, by_repo in asked.items()
+        if len({frozenset(texts) for texts in by_repo.values()}) > 1
+        for repo in by_repo
+    }
+
+
+def _tasks_from_sites(sites, *, apart: bool = True) -> list[TaskSpec]:
     grouped: dict[str, TaskSpec] = {}
+    renamed = _names_by_repo(sites) if apart else {}
     for site in sites:
         blob = " ".join(filter(None, [site.prompt, site.function, site.snippet, site.file]))
         hint = blob.replace("_", " ").replace("-", " ")
         task_type = infer_task_type(hint)
         task_id = slugify(site.step or Path(site.file).stem)
+        task_id = renamed.get((task_id, str(site.repo or "")), task_id)
         if task_id not in grouped:
             grouped[task_id] = TaskSpec(
                 id=task_id,
@@ -3389,16 +3416,20 @@ def _tasks_from_groups(flow: dict[str, Any], sites) -> list[TaskSpec]:
     groups = flow.get("groups") or []
     if not groups:
         return []
-    by_key = {}
+    from model_selector.call_groups import site_key
+    from model_selector.repos import match_repo
+
+    by_key: dict[str, dict[str, Any]] = {}
     for site in sites:
-        function = site.enclosing or site.function or ""
-        by_key[f"{site.file}:{function}:{site.line}"] = site
+        by_key.setdefault(site_key(site), {})[str(site.repo or "")] = site
     tasks = []
     for index, group in enumerate(groups, start=1):
         call_sites = []
         for call in group.get("calls") or []:
-            site = by_key.get(f"{call.get('file')}:{call.get('function')}:{call.get('line')}")
-            if site is not None:
+            found = by_key.get(f"{call.get('file')}:{call.get('function')}:{call.get('line')}") or {}
+            # Two repositories may have the same file, function and line.
+            home = match_repo(call.get("repo"), [Path(repo) for repo in found if repo]) if len(found) > 1 else None
+            for site in [found[str(home)]] if home is not None else found.values():
                 row = site.to_dict()
                 row["agent"] = call.get("agent")
                 call_sites.append(row)
@@ -3436,7 +3467,14 @@ def _tasks_from_groups(flow: dict[str, Any], sites) -> list[TaskSpec]:
 def _group_task_type(group: dict[str, Any], flow: dict[str, Any], prompt: str = "", name: str = "") -> str:
     files = {str(call.get("file") or "") for call in group.get("calls") or []}
     stems = {Path(item).stem.replace("_", "-") for item in files if item}
+    from model_selector.repos import match_repo
+
+    everywhere = [Path(repo) for repo in dict.fromkeys(str(call.get("repo") or "") for row in flow.get("groups") or [] for call in row.get("calls") or []) if repo]
+    homes = {str(call.get("repo") or "") for call in group.get("calls") or []}
     for step in flow.get("steps") or []:
+        home = match_repo(step.get("repo"), everywhere) if len(everywhere) > 1 else None
+        if home is not None and str(home) not in homes:
+            continue  # A step of another repository, which may have a file of the same name.
         step_files = {str(item.get("file") or "") for item in step.get("call_sites") or [] if isinstance(item, dict)}
         step_id = str(step.get("id") or "").replace("_", "-")
         members = {str(item).replace("_", "-") for item in (step.get("from_steps") or [])}
@@ -3895,17 +3933,26 @@ def _offer_next_round(
     return ""
 
 
-def _offer_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Path) -> None:
+def _offer_pull_request(run: dict[str, Any], *, repo: Path | list[Path], out_dir: Path, decisions_path: Path) -> None:
     from model_selector.pr_screen import offer
 
     offer(run, repo=repo, out_dir=out_dir, decisions_path=decisions_path)
 
 
-def _note_offered_changes(run: dict[str, Any], repo: Path, decisions_path: Path) -> None:
+def _note_offered_changes(run: dict[str, Any], repo: Path | list[Path], decisions_path: Path) -> None:
     """Record which changes a pull request can hold, for the report. Reads the code only; nothing is sent."""
+    from model_selector.repo_changes import prepare_all
     from model_selector.safe_pr import prepare
 
     run.pop("pull_request", None)
+    repos = repo if isinstance(repo, list) else [repo]
+    if len(repos) > 1:
+        try:
+            run["pull_request"] = prepare_all(run, repos, decisions_path=decisions_path, check=False).to_dict()
+        except Exception:  # noqa: BLE001 — as below
+            pass  # nosec B110
+        return
+    repo = Path(repos[0])
     try:
         changes = prepare(run, repo, decisions_path=decisions_path, check=False)
     except Exception:  # noqa: BLE001 — the report then makes no promise about a pull request
@@ -3942,8 +3989,8 @@ def _unused_review_branch(repo: Path) -> str:
     return name
 
 
-def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) -> Path | None:
-    """Create model-selector/apply-decisions and commit the model changes there."""
+def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str], *, say=partial(print, flush=True)) -> Path | None:
+    """Create model-selector/apply-decisions and commit the model changes there. `say` reports a problem."""
     from model_selector.pathsafety import inside
     from model_selector.safesubprocess import assert_safe_ref, assert_safe_relpath, run_git
 
@@ -3953,10 +4000,7 @@ def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) ->
     identity = run_git(["config", "user.name"], cwd=repo, check=False)
     email = run_git(["config", "user.email"], cwd=repo, check=False)
     if not ((identity.stdout or "").strip() and (email.stdout or "").strip()):
-        print(
-            "Set your git name and email with: git config user.name \"Your Name\" and git config user.email \"you@example.com\".",
-            flush=True,
-        )
+        say("Set your git name and email with: git config user.name \"Your Name\" and git config user.email \"you@example.com\".")
         return None
     worktree = (out_dir / "review-worktree").resolve()
     worktree.parent.mkdir(parents=True, exist_ok=True)
@@ -3966,7 +4010,7 @@ def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) ->
         added = run_git(["worktree", "add", "-B", branch, str(worktree)], cwd=repo, check=False)
     if added.returncode != 0 or not worktree.exists():
         detail = (added.stderr or added.stdout or "git worktree add failed").strip()
-        print(f"Could not create the review branch. {detail}", flush=True)
+        say(f"Could not create the review branch. {detail}")
         return None
     patch = Path(written.get("code") or out_dir / "model-selector.patch")
     touched: list[str] = []
@@ -3986,14 +4030,14 @@ def _commit_review_branch(repo: Path, out_dir: Path, written: dict[str, str]) ->
                 applied = run_git(["apply", "--", str(rewritten.resolve())], cwd=worktree, check=False)
         if applied.returncode != 0:
             detail = (applied.stderr or applied.stdout or "git apply failed").strip()
-            print(f"The review patch did not apply. {detail}", flush=True)
+            say(f"The review patch did not apply. {detail}")
             return None
     if touched:
         run_git(["add", "--", *touched], cwd=worktree, check=False)
     committed = run_git(["commit", "-m", "Apply model-selector decisions"], cwd=worktree, check=False)
     if committed.returncode != 0:
         detail = (committed.stderr or committed.stdout or "git commit failed").strip()
-        print(f"The review branch was not committed. {detail}", flush=True)
+        say(f"The review branch was not committed. {detail}")
         return None
     # Make the branch visible in the original repo as well as the worktree.
     run_git(["branch", "-f", branch, "HEAD"], cwd=worktree, check=False)
@@ -4040,11 +4084,16 @@ def _prepare_pull_request(
     changes: Any = None,
     exclude: set[str] | None = None,
     approved: bool = False,
+    problems: list[str] | None = None,
 ) -> str | None:
-    """Commit the safe changes on a branch. `changes` is a safe_pr.SafeChanges; `exclude` holds step ids to leave out."""
+    """Commit the safe changes on a branch. `changes` is a safe_pr.SafeChanges; `exclude` holds step ids to leave out.
+
+    With several repositories, `problems` collects what went wrong for this one, to be shown at the end.
+    """
     from model_selector.interactive import ask
     from model_selector.safe_pr import pull_request_body
 
+    say = partial(print, flush=True) if problems is None else problems.append
     repo = Path(repo)
     if changes is None:
         changes = _safe_changes(run, repo=repo, decisions_path=decisions_path, exclude=exclude)
@@ -4085,7 +4134,7 @@ def _prepare_pull_request(
     if approved:
         chosen(f"List accepted: {count} {noun}")
         print(f"Creating the branch with {count} {noun}…", flush=True)
-    branch_dir = _commit_review_branch(repo, Path(out_dir) / "adapters", {"code": str(patch_path)})
+    branch_dir = _commit_review_branch(repo, Path(out_dir) / "adapters", {"code": str(patch_path)}, say=say)
     if branch_dir is None:
         return
     test_cmd = _known_test_command(branch_dir)
@@ -4097,7 +4146,7 @@ def _prepare_pull_request(
 
         print(f"Running tests: {test_cmd}", flush=True)
         if run_repo_tests(test_cmd, cwd=branch_dir) != 0:
-            print("The tests failed. No pull request was opened.", flush=True)
+            say("The tests failed. No pull request was opened.")
             return
     send = "y" if approved else ask("Type 'y' to push the branch and open the pull request: ", optional=True).strip().lower()
     branch = _branch_of(branch_dir)
@@ -4112,6 +4161,16 @@ def _prepare_pull_request(
     opened = _push_review_branch(branch_dir, pr_dir / "pr-body.md", title, show_progress=approved)
     if approved and opened.startswith("http"):
         return opened
+    if problems is not None:
+        title_text, body_file = f'"{title}"', f'"{pr_dir / "pr-body.md"}"'
+        problems += [
+            opened,
+            "To finish it yourself, run:",
+            f'  cd "{branch_dir}"',
+            f"  git push -u origin {branch}",
+            f"  gh pr create --title {title_text} --body-file {body_file}",
+        ]
+        return None
     print(opened, flush=True)
     if "not opened" in opened.lower() or "not GitHub" in opened or "not installed" in opened.lower():
         print(commands, flush=True)
@@ -4259,7 +4318,9 @@ def _start_another_round(
         )
         _save_answers(Path(out_dir), run)
         if run.get("pull_request"):
-            _note_offered_changes(run, Path(run["pull_request"]["repo"]), Path(out_dir) / "model-decisions.yaml")
+            noted = run["pull_request"]
+            paths = [Path(row["repo"]) for row in noted["repos"]] if "repos" in noted else [Path(noted["repo"])]
+            _note_offered_changes(run, paths, Path(out_dir) / "model-decisions.yaml")
         write_report(Path(out_dir), run, title="Audit report")
         save_run(Path(out_dir), run)
         _print_terminal_report(run, {"markdown": str(Path(out_dir) / "report.md")})

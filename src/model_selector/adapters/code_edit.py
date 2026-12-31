@@ -146,11 +146,23 @@ class CodeEditAdapter(OutputAdapter):
             lines += ["## Before you apply", ""] + [f"- {note}" for note in warnings] + [""]
         return "\n".join(lines)
 
+    def _other_repos(self, decisions: dict[str, Any]) -> set[str]:
+        """With calls from several repositories, the ones this patch is not for."""
+        homes = {
+            str(site.get("repo"))
+            for task in decisions.get("tasks") or []
+            for site in (task.get("evidence") or {}).get("call_sites") or task.get("call_sites") or []
+            if site.get("repo")
+        }
+        here = {home for home in homes if self.repo and Path(home).resolve() == self.repo.resolve()}
+        return homes - here if here else set()
+
     def plan_changes(self, decisions: dict[str, Any]) -> list[dict[str, Any]]:
         if not self.repo:
             return []
         changes: list[dict[str, Any]] = []
         env_owners: dict[str, str] = {}
+        elsewhere = self._other_repos(decisions)
         for task in decisions.get("tasks") or []:
             pick = task.get("pick") or {}
             model = pick.get("model")
@@ -158,6 +170,8 @@ class CodeEditAdapter(OutputAdapter):
                 continue
             task_id = str(task.get("task_id") or "task")
             for site in (task.get("evidence") or {}).get("call_sites") or task.get("call_sites") or []:
+                if str(site.get("repo") or "") in elsewhere:
+                    continue  # Another repository may have a file with the same name.
                 if site.get("config_file") and site.get("config_key"):
                     changes.append(
                         {

@@ -35,10 +35,13 @@ def _speed(ms: Any) -> str:
     return f"{value / 1000:.1f} s" if value >= 1000 else f"{value:.0f} ms"
 
 
-def _speed_cell(ms: Any, target: Any) -> str:
-    value, limit = _number(ms), _number(target)
-    slow = value is not None and limit is not None and limit > 0 and value > limit
-    return f'<span class="{"slow" if slow else "ok"}">{_speed(ms)}</span>' + ("<br><small>slower than target</small>" if slow else "")
+def _speed_cell(ms: Any) -> str:
+    return f'<span class="ok">{_speed(ms)}</span>'
+
+
+def _speed_is_a_must(run: dict[str, Any]) -> bool:
+    limits = (run.get("ranking") or {}).get("limits") or {}
+    return str(limits.get("latency") or "").strip().lower() in {"must_meet", "must meet", "must", "hard"}
 
 
 def _per_thousand(row: dict[str, Any]) -> str:
@@ -59,6 +62,13 @@ def _sites(task: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def current_model(task: dict[str, Any]) -> str:
+    sites = _sites(task)
+    if len({str(site.get("repo") or "") for site in sites}) > 1:
+        # One service may already use the pick while another does not: show the one that changes.
+        pick = (task.get("pick") or {}).get("model")
+        changing = [str(site["model"]) for site in sites if site.get("model") and not same_model(site["model"], pick)]
+        if changing:
+            return changing[0]
     return next((str(site["model"]) for site in _sites(task) if site.get("model")), "")
 
 
@@ -70,11 +80,126 @@ def _now(task: dict[str, Any]) -> str:
     return _model(current_model(task)) + (" (retired)" if _gone(task) else "")
 
 
-def _files(task: dict[str, Any]) -> str:
+def _files(task: dict[str, Any], labels: dict[str, str] | None = None) -> str:
+    if labels:  # Several repositories, which may use the same file names.
+        named = [(labels.get(str(site.get("repo") or "")), Path(str(site["file"])).name) for site in _sites(task) if site.get("file")]
+        return ", ".join(dict.fromkeys(f"{label}/{name}" if label else name for label, name in named))
     return ", ".join(dict.fromkeys(Path(str(site["file"])).name for site in _sites(task) if site.get("file")))
 
 
-def verdict(task: dict[str, Any]) -> dict[str, str]:
+def _ranked_order(run: dict[str, Any]) -> list[str]:
+    """The person's order of preference: what a reason for a pick should name first."""
+    ranking = run.get("ranking") or {}
+    order = [str(item) for item in ranking.get("order") or [] if str(item) in {"accuracy", "cost", "speed"}]
+    if order:
+        return order
+    first = str(ranking.get("priority") or "accuracy")
+    return {"speed": ["speed", "accuracy", "cost"], "cost": ["cost", "accuracy", "speed"]}.get(first, ["accuracy", "cost", "speed"])
+
+
+def _figures(row: dict[str, Any]) -> dict[str, float | None]:
+    """Accuracy as shown (whole percent), cost per call and typical time, from one tested model."""
+    score = _number(row.get("quality"))
+    cost, calls = _number(row.get("cost_usd")), _number(row.get("n_scored") or row.get("n_cases"))
+    return {
+        "accuracy": None if score is None else float(f"{score * 100:.0f}"),
+        "cost": cost / calls if cost and calls else None,
+        "speed": _number(row.get("latency_p50_ms")) or None,
+    }
+
+
+def _times(bigger: float, smaller: float) -> str:
+    ratio = bigger / smaller
+    return f"{ratio:.0f}x" if ratio >= 10 else f"{ratio:.1f}".removesuffix(".0") + "x"
+
+
+def _better(factor: str, one: dict[str, float | None], other: dict[str, float | None]) -> bool:
+    """True only for a difference worth naming, so timing noise is not called faster."""
+    mine, theirs = one[factor], other[factor]
+    if mine is None or theirs is None:
+        return False
+    if factor == "accuracy":
+        return mine > theirs
+    return theirs >= mine * (1.1 if factor == "speed" else 1.05)
+
+
+def _why_switch(new: dict, now: dict, name: str, target: float, order: list[str]) -> str:
+    score, before, aim = new["accuracy"], now["accuracy"], f"target {target * 100:.0f}%"
+    if score == before:
+        accuracy = f"same accuracy as {name} ({score:.0f}%, {aim})"
+    elif score > before:
+        accuracy = f"{score:.0f}% accuracy against {before:.0f}% for {name} ({aim})"
+    else:
+        accuracy = f"less accurate than {name} ({score:.0f}% against {before:.0f}%) but still meets your {aim}"
+    cheaper = f"{_times(now['cost'], new['cost'])} cheaper" if _better("cost", new, now) else ""
+    faster = f"{_times(now['speed'], new['speed'])} faster" if _better("speed", new, now) else ""
+    reason = next((factor for factor in order if _better(factor, new, now)), "")
+    if reason == "accuracy":
+        return f"Picked for accuracy: {score:.0f}% against {before:.0f}% for {name} ({aim})."
+    if reason == "cost":
+        extra = " and faster" if faster else ""
+        if score == before:
+            return f"Picked for cost: {accuracy}, {cheaper}{extra}."
+        return f"Picked for cost: {cheaper}{extra} than {name}. It has {accuracy}."
+    if reason == "speed":
+        extra = " and cheaper" if cheaper else ""
+        if score == before:
+            return f"Picked for speed: {accuracy}, {faster}{extra}."
+        return f"Picked for speed: {faster}{extra} than {name}. It has {accuracy}."
+    return f"Meets your target: {score:.0f}% accuracy ({aim})."
+
+
+def _why_keep(now: dict, others: list[dict], name: str, target: float, order: list[str]) -> str:
+    score, aim = now["accuracy"], f"target {target * 100:.0f}%"
+    plain = f"Meets your target: {score:.0f}% accuracy ({aim})."
+    if not others:
+        return plain
+    good = [row for row in others if row["accuracy"] >= float(f"{target * 100:.0f}")]
+    if not good:
+        return f"No new model tested reached your {aim}; {name} scored {score:.0f}%."
+    best = max(row["accuracy"] for row in good)
+    for factor in order:
+        if factor == "accuracy":
+            if score > best:
+                return f"Picked for accuracy: {score:.0f}%, against {best:.0f}% for the best new model tested ({aim})."
+            if best > score:
+                return plain
+        elif all(_better(factor, now, row) for row in good):
+            closest = min(row[factor] for row in good)
+            word = "cheaper" if factor == "cost" else "faster"
+            return (
+                f"Picked for {factor}: {_times(closest, now[factor])} {word} than the other models that met your target, "
+                f"with {score:.0f}% accuracy ({aim})."
+            )
+        elif any(_better(factor, row, now) for row in good):
+            return plain
+    return f"The new models tested perform the same as {name} ({score:.0f}%, {aim}), so there is no reason to change."
+
+
+def _reason(task: dict[str, Any], chosen: dict[str, Any], order: list[str], speed_must: bool) -> str:
+    evidence = task.get("evidence") or {}
+    rows = evidence.get("candidates") or []
+    new, target = _figures(chosen), _number(evidence.get("quality_bar") or task.get("accuracy_target"))
+    if new["accuracy"] is None or target is None:
+        return "Met the target"
+    current = current_model(task)
+    mine = next((row for row in rows if same_model(row.get("model") or row.get("candidate_id"), current)), None)
+    now = _figures(mine) if mine is not None else None
+    name = _model(current)
+    if same_model((task.get("pick") or {}).get("model"), current):
+        others = [_figures(row) for row in rows if row is not mine and row is not chosen and not row.get("pruned")]
+        text = _why_keep(new, [row for row in others if row["accuracy"] is not None], name, target, order)
+    elif now and now["accuracy"] is not None:
+        text = _why_switch(new, now, name, target, order)
+    else:
+        text = f"Meets your target: {new['accuracy']:.0f}% accuracy (target {target * 100:.0f}%)."
+    limit = _number(evidence.get("latency_budget_ms") or task.get("max_latency_ms"))
+    if speed_must and limit:
+        text += f" It also answers within {_speed(limit)}, your must-have."
+    return text
+
+
+def verdict(task: dict[str, Any], speed_must: bool = False, order: list[str] | None = None) -> dict[str, str]:
     """What to do about one step, in words a person can act on."""
     pick = task.get("pick") or {}
     evidence = task.get("evidence") or {}
@@ -91,9 +216,9 @@ def verdict(task: dict[str, Any]) -> dict[str, str]:
     if model:
         chosen = next((row for row in rows if row.get("candidate_id") == pick.get("candidate_id")), {})
         score = _number(chosen.get("quality"))
-        why = f"{score * 100:.0f}% correct" if score is not None else "Met the target"
+        why = _reason(task, chosen, order or ["accuracy", "cost", "speed"], speed_must)
         if same_model(model, current_model(task)):
-            return {"use": _model(model, pick.get("tier")), "why": why + ". This is what you use now.", "tag": "Keep your model", "kind": "none"}
+            return {"use": _model(model, pick.get("tier")), "why": why, "tag": "Keep your model", "kind": "none"}
         tag = "Replace" if _gone(task) else "Switch" if current_model(task) else "Use this"
         return {"use": _model(model, pick.get("tier")), "why": why, "tag": tag, "kind": "good"}
     if r._answers_varied(task):
@@ -109,19 +234,25 @@ def verdict(task: dict[str, Any]) -> dict[str, str]:
     return {"use": "No pick", "why": why, "tag": "No change suggested", "kind": "none"}
 
 
-def _summary(decisions: list[dict[str, Any]], untestable: set[str] = frozenset()) -> str:
+def _summary(
+    decisions: list[dict[str, Any]],
+    untestable: set[str] = frozenset(),
+    labels: dict[str, str] | None = None,
+    speed_must: bool = False,
+    order: list[str] | None = None,
+) -> str:
     with_current = any(current_model(task) for task in decisions)
     head = "<th>Step</th>" + ("<th>You use now</th>" if with_current else "") + "<th>Recommended</th><th>Why</th><th>Speed</th><th>Action</th>"
     body = []
     for number, task in enumerate(decisions, start=1):
-        v = verdict(task)
+        v = verdict(task, speed_must, order)
         fallback = (task.get("fallback") or {}).get("model")
         backup = f"<br><small>Backup: {_e(_model(fallback))}</small>" if (task.get("pick") or {}).get("model") and fallback and _model(fallback) != _model((task.get("pick") or {}).get("model")) else ""
-        files = f"<br><small>{_e(_files(task))}</small>" if _files(task) else ""
+        files = f"<br><small>{_e(_files(task, labels))}</small>" if _files(task) else ""
         missing = "<br><small>not offered on your connections, so not tested</small>" if str(task.get("task_id")) in untestable else ""
         now = f"<td>{_e(_now(task))}{missing}</td>" if with_current else ""
         evidence = task.get("evidence") or {}
-        speed = _speed_cell(evidence.get("pick_latency_p50_ms"), evidence.get("latency_budget_ms")) if (task.get("pick") or {}).get("model") else "-"
+        speed = _speed_cell(evidence.get("pick_latency_p50_ms")) if (task.get("pick") or {}).get("model") else "-"
         body.append(
             f"<tr><td><b>{number}. {_e(step_name(task))}</b>{files}</td>{now}<td><b>{_e(v['use'])}</b>{backup}</td>"
             f"<td>{_e(v['why'])}</td><td>{speed}</td><td><span class='tag {v['kind']}'>{_e(v['tag'])}</span></td></tr>"
@@ -131,7 +262,13 @@ def _summary(decisions: list[dict[str, Any]], untestable: set[str] = frozenset()
 
 def _checked_steps(run: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """What the pull request can hold, worked out from the code before this report was written."""
-    return {str(step.get("step_id")): step for step in (run.get("pull_request") or {}).get("steps") or []}
+    noted = run.get("pull_request") or {}
+    found: dict[str, dict[str, Any]] = {}
+    for step in [*(noted.get("steps") or []), *(step for row in noted.get("repos") or [] for step in row["steps"]), *(noted.get("unplaced") or [])]:
+        step_id = str(step.get("step_id"))
+        if step_id not in found or (step.get("offered") and not found[step_id].get("offered")):
+            found[step_id] = step
+    return found
 
 
 def _changes(decisions: list[dict[str, Any]], checked: dict[str, dict[str, Any]]) -> list[tuple[str, str, str, str, str]]:
@@ -155,7 +292,50 @@ def _change_list(changes: list[tuple[str, str, str, str, str]], reasons: dict[st
     return f"<ul>{''.join(items)}</ul>"
 
 
+def _repo_box(run: dict[str, Any], decisions: list[dict[str, Any]]) -> str:
+    """With several repositories: what each pull request can hold, under the repository's name."""
+    noted = run["pull_request"]
+    by_id = {str(task.get("task_id") or ""): (number, task) for number, task in enumerate(decisions, start=1)}
+    ready: dict[str, list[tuple[str, str, str, str, str]]] = {}
+    by_hand: dict[str, list[tuple[str, str, str, str, str]]] = {}
+    reasons: dict[str, dict[str, str]] = {}
+    for repo in [*noted["repos"], {"label": "Not in any of these repositories", "steps": noted.get("unplaced") or []}]:
+        label = str(repo["label"])
+        for step in repo["steps"]:
+            number, task = by_id.get(str(step.get("step_id")), (0, {}))
+            pick, old = (task.get("pick") or {}).get("model"), step.get("old_model")
+            if not pick or (not step.get("offered") and (verdict(task)["tag"] not in {"Switch", "Replace"} or same_model(pick, old))):
+                continue
+            now = (_model(old) + (" (retired)" if is_retired(old) else "")) if old else "your model"
+            files = ", ".join(dict.fromkeys(Path(str(name)).name for name in step.get("files") or []))
+            row = (f"{number}. {step_name(task)}", now, _model(pick), files, str(step["step_id"]))
+            (ready if step.get("offered") else by_hand).setdefault(label, []).append(row)
+            reasons.setdefault(label, {})[row[4]] = str(step.get("reason") or "")
+
+    def listed(groups: dict[str, list[tuple[str, str, str, str, str]]], why: bool) -> str:
+        return "".join(f"<p><b>{_e(label)}</b></p>{_change_list(rows, reasons[label] if why else {})}" for label, rows in groups.items())
+
+    boxes = ""
+    if ready:
+        count = sum(map(len, ready.values()))
+        noun, places = "change" if count == 1 else "changes", "repo" if len(ready) == 1 else "repos"
+        boxes += (
+            f"<div class='box'><b>Ready for a pull request: {count} {noun} in {len(ready)} {places}</b>{listed(ready, False)}"
+            "Type <code>p</code> in the terminal to prepare them, with one pull request for each repo. "
+            "Each change is tried with one small request first, and left out if that fails. Review the test cases below first.</div>"
+        )
+    if by_hand:
+        count = sum(map(len, by_hand.values()))
+        boxes += f"<div class='box'><b>Recommended, but you need to change the code yourself: {count}</b>{listed(by_hand, True)}</div>"
+    unchanged = [str(repo["label"]) for repo in noted["repos"] if str(repo["label"]) not in {**ready, **by_hand}]
+    if boxes and unchanged:
+        boxes += f"<div class='box'><b>No changes in:</b> {_e(', '.join(unchanged))}</div>"
+    return boxes
+
+
 def _change_box(run: dict[str, Any], decisions: list[dict[str, Any]]) -> str:
+    if (run.get("pull_request") or {}).get("repos"):
+        return _repo_box(run, decisions)
     checked = _checked_steps(run)
     changes = _changes(decisions, checked)
     if not changes:
@@ -242,8 +422,8 @@ def _cases(task: dict[str, Any], *, opened: bool) -> str:
     )
 
 
-def _step(number: int, task: dict[str, Any]) -> str:
-    v = verdict(task)
+def _step(number: int, task: dict[str, Any], speed_must: bool = False, order: list[str] | None = None) -> str:
+    v = verdict(task, speed_must, order)
     evidence = task.get("evidence") or {}
     target = evidence.get("latency_budget_ms") or task.get("max_latency_ms")
     now = current_model(task)
@@ -263,11 +443,11 @@ def _step(number: int, task: dict[str, Any]) -> str:
         picked = " class='win'" if row.get("candidate_id") == (task.get("pick") or {}).get("candidate_id") else ""
         rows.append(
             f"<tr{picked}><td>{label}</td><td>{'-' if score is None else f'{score * 100:.0f}%'}</td>"
-            f"<td>{_speed_cell(row.get('latency_p50_ms'), target)}</td><td>{_per_thousand(row)}</td></tr>"
+            f"<td>{_speed_cell(row.get('latency_p50_ms'))}</td><td>{_per_thousand(row)}</td></tr>"
         )
     table = ""
     if rows:
-        aim = f"<br><small>target {_speed(target)}</small>" if _number(target) else ""
+        aim = f"<br><small>limit {_speed(target)}</small>" if speed_must and _number(target) else ""
         table = (
             f"<table><thead><tr><th>Model</th><th>Correct</th><th>Typical speed{aim}</th><th>Cost per 1,000 calls</th></tr></thead>"
             f"<tbody>{''.join(rows)}</tbody></table>"
@@ -301,7 +481,9 @@ def render_page(run: dict[str, Any], *, title: str) -> str:
     money = f"Approx. max cost ${_number(budget.get('estimated_usd')) or 0.0:.2f} · your budget ${_number(budget.get('cap_usd')) or 0.0:.2f}"
     early = r.few_cases_warning(decisions)
     warning = f"<p class='warnline'>{_e(early)}</p>" if early else ""
-    steps = "".join(_step(number, task) for number, task in enumerate(decisions, start=1))
+    speed_must = _speed_is_a_must(run)
+    order = _ranked_order(run)
+    steps = "".join(_step(number, task, speed_must, order) for number, task in enumerate(decisions, start=1))
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -333,7 +515,7 @@ summary {{ cursor: pointer; color: #1b5fc1; margin-top: 12px; }}
 {warning}
 {r._html_not_tested(run)}
 {r._html_check_cases(run)}
-{_summary(decisions, {str(row.get("task_id")) for row in (run.get("test_plan") or {}).get("tasks") or [] if row.get("current_unavailable")})}
+{_summary(decisions, {str(row.get("task_id")) for row in (run.get("test_plan") or {}).get("tasks") or [] if row.get("current_unavailable")}, {str(row["repo"]): str(row["label"]) for row in (run.get("pull_request") or {}).get("repos") or []}, speed_must, order)}
 {_change_box(run, decisions)}
 <h2>Details per step</h2>
 {steps}

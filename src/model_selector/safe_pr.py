@@ -12,6 +12,7 @@ changed safely, or whose test request fails, is left out with a plain reason.
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -68,8 +69,9 @@ class _Outcome:
 class SafeChanges:
     """Every step with its status, and the patch for the steps that are offered."""
 
-    def __init__(self, repo: Path, tasks: list[dict[str, Any]], *, offline: bool, practice: bool) -> None:
+    def __init__(self, repo: Path, tasks: list[dict[str, Any]], *, offline: bool, practice: bool, blocked: dict[str, str] | None = None) -> None:
         self.repo = repo
+        self.blocked = blocked or {}  # Steps to leave out for a reason found before the code was read.
         self.offline = offline
         self.practice = practice  # Pretend models only: names are changed, nothing is redirected or tried.
         self.steps: list[StepChange] = []
@@ -98,7 +100,7 @@ class SafeChanges:
 
     def without(self, step_ids: Iterable[str]) -> "SafeChanges":
         """The same result with these steps left out. Requests already sent are not sent again."""
-        other = SafeChanges(self.repo, self._tasks, offline=self.offline, practice=self.practice)
+        other = SafeChanges(self.repo, self._tasks, offline=self.offline, practice=self.practice, blocked=self.blocked)
         other._outcomes = dict(self._outcomes)
         other._costs = dict(self._costs)
         _build(other, exclude={str(item) for item in step_ids}, check=False)
@@ -154,16 +156,26 @@ def _pretend(pick: dict[str, Any]) -> bool:
     return str(pick.get("provider") or "") == "mock" or str(pick.get("model") or "").startswith("mock-")
 
 
+def plan_tasks(changes: SafeChanges, *, check: bool) -> None:
+    """Plan the steps already placed in this repository, for a run with several repositories."""
+    _build(changes, exclude=set(), check=check and not changes.offline)
+
+
 def _tasks(run: dict[str, Any], repo: Path, decisions_path: Path | None) -> list[dict[str, Any]]:
-    from model_selector.decisions import read_decisions
     from model_selector.mapping import attach_call_sites
+
+    return attach_call_sites({"tasks": read_rows(run, decisions_path)}, repo)["tasks"]
+
+
+def read_rows(run: dict[str, Any], decisions_path: Path | None) -> list[dict[str, Any]]:
+    from model_selector.decisions import read_decisions
 
     rows = [dict(row) for row in run.get("decisions") or run.get("tasks") or []]
     if decisions_path:
         # The file keeps the calls that were found for each step; the run keeps their names and answers.
         known = {str(row.get("task_id")): row for row in rows}
         rows = [{**known.get(str(row.get("task_id")), {}), **row} for row in read_decisions(Path(decisions_path))["tasks"]]
-    return attach_call_sites({"tasks": rows}, repo)["tasks"]
+    return rows
 
 
 def step_name(task: dict[str, Any]) -> str:
@@ -195,6 +207,8 @@ def _build(changes: SafeChanges, *, exclude: set[str], check: bool, on_step=None
                 raise LeaveOut(_no_pick_reason(task))
             if same_model(step.old_model, pick.get("model")):
                 raise LeaveOut("The best model is the one it already uses, so nothing changes.")
+            if step.step_id in changes.blocked:
+                raise LeaveOut(changes.blocked[step.step_id])
             if changes.practice:
                 continue
             if _pretend(pick):
@@ -458,10 +472,53 @@ def _check_step(changes: SafeChanges, step: StepChange, site_changes: list[SiteC
     wanted = _requests(site_changes)
     for key, request in wanted.items():
         if key not in changes._outcomes:
-            changes._outcomes[key], changes._costs[key] = _try_request(request, MAX_CHECK_USD / len(wanted))
+            changes._outcomes[key], changes._costs[key] = _try_change(request, MAX_CHECK_USD / len(wanted))
         if not changes._outcomes[key].ok:
             break
     _settle(changes, step, site_changes)
+
+
+# A model can return an empty result only some of the time, so one good reply proves little.
+_JSON_TRIES = 6
+
+
+def _wants_json(request: dict[str, Any]) -> bool:
+    """True when the person's code asks the service for a JSON reply."""
+    asked = request.get("body", {}).get("response_format")
+    return request.get("shape") == "chat" and isinstance(asked, dict) and str(asked.get("type") or "").startswith("json")
+
+
+def _try_change(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, float]:
+    """One test request, or several for a JSON reply, within the same money limit."""
+    if not _wants_json(request):
+        return _try_request(request, limit_usd)
+    spent, outcome = 0.0, None
+    for _ in range(_JSON_TRIES):
+        this, cost = _try_request(request, limit_usd)
+        spent += cost
+        if not this.ok:
+            # A later refusal for money or approval does not undo the replies that already worked.
+            if outcome and not this.reason.startswith("A test request with the new model"):
+                break
+            return this, spent
+        outcome = this
+        if spent + cost > limit_usd:
+            break
+    return outcome or _Outcome(False, "The change could not be tried out."), spent
+
+
+def _empty_json(text: str) -> str:
+    """Why the code could not use this JSON reply, or an empty string if it can."""
+    cleaned = str(text or "").strip()
+    if cleaned.startswith("```"):
+        return "A test request with the new model wrapped the JSON in other text, which your code does not read."
+    try:
+        value = json.loads(cleaned)
+    except ValueError:
+        return "A test request with the new model did not reply with valid JSON."
+    if value in ({}, [], "", None):
+        return "A test request with the new model returned an empty result with your code's JSON setting."
+    return ""
 
 
 def _settle(changes: SafeChanges, step: StepChange, site_changes: list[SiteChange]) -> None:
@@ -535,6 +592,11 @@ def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, f
     if error:
         return _Outcome(False, _failure_reason(error, request["key_env"])), cost
     problem = _unreadable(request["shape"], data, shortened)
+    if not problem and _wants_json(request):
+        choice = data["choices"][0]
+        cut_off = shortened and choice.get("finish_reason") == "length"  # Our own limit, not the code's.
+        if not cut_off and choice["message"].get("content"):
+            problem = _empty_json(choice["message"]["content"])
     return _Outcome(not problem, problem), cost
 
 
