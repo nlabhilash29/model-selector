@@ -8,13 +8,9 @@ It runs on your own computer. It asks before it spends money, and it never chang
 
 > **Alpha release.** Tried with OpenRouter, Anthropic and a LiteLLM proxy. Azure OpenAI and Gemini are experimental.
 
-## Which way should I start?
+## Where to start
 
-| You have | Use | You get |
-| --- | --- | --- |
-| An idea or a design document, no code yet | **Plan** | The steps in your app and a model for each |
-| An app that already calls AI models | **Audit** | A second opinion on the models you use, and the code changes to review |
-| A live app and saved test examples | **Watch** | A check on whether another model now does better |
+Point **audit** at an app that already calls AI models. It reads your code to find each step, tries other models on them, and gives you a report and the code changes to review. Bring your own test cases, or have them written for you.
 
 ## What you get
 
@@ -37,9 +33,9 @@ Each choice comes with its score, cost and speed. If no model is good enough, th
 
 If it writes the examples, **read them before trusting the scores**. An AI can write a wrong "correct answer". The report flags cases where every model disagrees with the expected answer, but it cannot catch every mistake.
 
-## Try it in five minutes (free, no account needed)
+## Try it free, with made-up results
 
-This practice run uses pretend models, so it costs nothing. Its scores are not real; it shows you how the tool works.
+This practice run uses pretend models, so it costs nothing and needs no account. Its scores are not real; it shows you what the screens and report look like. It takes about five minutes.
 
 You need [Python](https://www.python.org/downloads/) 3.10 or newer. Check with `python3 --version`. Download the project, open a terminal in its folder, and run:
 
@@ -64,7 +60,7 @@ model-selector plan examples/support-ticket-bot/design.md --offline --config exa
 
 Then open `.model-selector/plan/report.html` in your browser.
 
-## Run it with real models
+## Run it on your app
 
 **1. Set your key.** For OpenRouter:
 
@@ -72,57 +68,17 @@ Then open `.model-selector/plan/report.html` in your browser.
 export OPENROUTER_API_KEY=your-key
 ```
 
-In PowerShell, use `$env:OPENROUTER_API_KEY="your-key"`.
+In PowerShell, use `$env:OPENROUTER_API_KEY="your-key"`. For Anthropic, set `ANTHROPIC_API_KEY` instead.
 
-**2. Describe your app** in a file called `design.md`:
-
-```markdown
-## Tasks
-
-### classify-ticket
-- id: classify-ticket
-- task_type: pick_one
-- choices: billing, bug, how_to
-- question: Classify the ticket as billing, bug, or how-to
-
-Examples:
-- input: I was charged twice on my invoice
-  expected: billing
-- input: The export button crashes the page
-  expected: bug
-```
-
-**3. Save your settings** in a file called `model-selector.yaml`:
-
-```yaml
-version: 1
-budget_usd: 0.50          # the most this test may spend
-provider: openrouter
-judge_model: anthropic/claude-haiku-4.5
-judge_family: anthropic
-generator_model: openai/gpt-4o-mini
-max_rounds: 2
-targets:
-  default:
-    accuracy: 0.80        # 80% of answers must be right
-    latency_ms: 200       # preferred answer time
-ranking:
-  priority: accuracy      # or speed, or cost
-  limits:
-    accuracy: hard
-    cost: hard
-    latency: soft
-```
-
-To use Anthropic instead, set `ANTHROPIC_API_KEY`, `provider: anthropic`, and `judge_model: claude-haiku-4-5`.
-
-**4. Run it.**
+**2. Run audit** on the folder that holds your app, with the environment from the practice run still active:
 
 ```bash
-model-selector plan design.md --config model-selector.yaml --out .model-selector/plan
+model-selector audit path/to/your-app
 ```
 
-It shows what it will send and what it will cost, then waits for your yes. For an app that already has code, use `model-selector audit path/to/your-app --config model-selector.yaml --out .model-selector/audit`.
+**3. Answer the questions.** It asks for your budget and your accuracy and speed targets, shows what it will send and the approximate maximum cost, and asks whether you have your own test cases. Nothing is sent or spent without your yes.
+
+**4. Read the report.** It is saved as `report.html` in `.model-selector/out` in the folder you ran it from. If you choose a pull request, you need the [GitHub CLI](https://cli.github.com/) signed in.
 
 ## Your data
 
@@ -130,6 +86,7 @@ Before anything is sent to a model, the tool removes emails, phone numbers and s
 
 ## Good to know
 
+- Your own test cases are used together with your code; they do not replace it.
 - Review the test cases every time. The tool writes them, so rules may be invented and expected answers may be debatable.
 - The "approx. max cost" is an estimate, usually above the real bill. Your budget still caps the spend.
 - Azure OpenAI and Gemini have not been tried with real accounts.
