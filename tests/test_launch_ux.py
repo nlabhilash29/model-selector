@@ -378,3 +378,58 @@ def test_the_pull_request_warns_about_tests_that_use_a_rewritten_call():
     step = StepChange(step_id="s", name="Check", status="works", new_model="liquid/d1.3", question="yes/no", tests=["tests/test_agent.py"])
     changes = type("Changes", (), {"steps": [step]})()
     assert any("tests/test_agent.py" in line and "update them" in line for line in screen_lines(changes, set()))
+
+
+def _step_with(pick: str, now: tuple, new: tuple):
+    """now and new are (accuracy, cost for 9 answers, milliseconds)."""
+    rows = [
+        {"candidate_id": key, "model": model, "quality": acc, "cost_usd": cost, "n_scored": 9, "latency_p50_ms": ms}
+        for key, model, (acc, cost, ms) in (("a", "openai/gpt-4o", now), ("b", "vendor/small", new))
+    ]
+    return {
+        "task_id": "s",
+        "group_name": "Sort",
+        "pick": {"model": pick, "candidate_id": "a" if pick == "openai/gpt-4o" else "b"},
+        "evidence": {
+            "quality_bar": 0.8,
+            "latency_budget_ms": 200,
+            "pick_latency_p50_ms": new[2],
+            "call_sites": [{"model": "openai/gpt-4o", "file": "a.py"}],
+            "candidates": rows,
+        },
+    }
+
+
+def test_the_reason_follows_the_order_of_preference():
+    from model_selector.report.page import verdict
+
+    task = _step_with("vendor/small", (1.0, 0.001927, 1010), (1.0, 0.000052, 257))
+    assert verdict(task, order=["accuracy", "cost", "speed"])["why"] == (
+        "Picked for cost: same accuracy as GPT-4o (100%, target 80%), 37x cheaper and faster."
+    )
+    assert verdict(task, order=["speed", "accuracy", "cost"])["why"].startswith("Picked for speed: same accuracy")
+    assert "3.9x faster and cheaper" in verdict(task, order=["speed", "accuracy", "cost"])["why"]
+    better = _step_with("vendor/small", (0.85, 0.001, 900), (0.95, 0.002, 900))
+    assert verdict(better)["why"] == "Picked for accuracy: 95% against 85% for GPT-4o (target 80%)."
+    lower = _step_with("vendor/small", (0.95, 0.002, 900), (0.85, 0.0001, 900))
+    assert "less accurate than GPT-4o (85% against 95%)" in verdict(lower, order=["cost", "accuracy", "speed"])["why"]
+
+
+def test_keeping_your_model_says_why():
+    from model_selector.report.page import verdict
+
+    kept = _step_with("openai/gpt-4o", (1.0, 0.005948, 1325), (0.9833, 0.000141, 1229))
+    assert verdict(kept)["why"] == "Picked for accuracy: 100%, against 98% for the best new model tested (target 80%)."
+    same = _step_with("openai/gpt-4o", (1.0, 0.001, 900), (1.0, 0.001, 900))
+    assert "perform the same as GPT-4o" in verdict(same)["why"]
+    assert verdict(same)["tag"] == "Keep your model"
+
+
+def test_the_report_shows_speed_without_calling_it_late():
+    from model_selector.report.page import render_page
+
+    task = _step_with("vendor/small", (1.0, 0.001927, 1010), (1.0, 0.000052, 257))
+    page = render_page({"decisions": [task], "ranking": {"limits": {"latency": "preferred"}}}, title="t")
+    assert "257 ms" in page and "slower than" not in page and "target 200 ms" not in page
+    must = render_page({"decisions": [task], "ranking": {"limits": {"latency": "must_meet"}}}, title="t")
+    assert "your must-have" in must
