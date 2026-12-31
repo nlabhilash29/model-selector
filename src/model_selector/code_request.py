@@ -35,8 +35,23 @@ SETTINGS = (
     "stop",
     "stop_sequences",
 )
+_SHORT_LIMIT = 50  # Tokens. An explanation does not fit in fewer.
 ALL_UNREAD = "**"  # The call also passes settings under names the tool cannot see.
 _EMPTY = ({}, [], "", None)
+
+
+# Text handling that takes the JSON out of a Markdown block, such as `text.replace("```json", "")` or `re.search(r"\\{.*", text)`.
+_READS_WRAPPED = re.compile(
+    r"""\b(?:replace|replaceAll|startswith|startsWith|split|strip|lstrip|rstrip|removeprefix|removesuffix|sub|partition|search|match|compile)"""
+    r"""\(\s*(?:/|r?["'])[\^\s\\(?:]*`"""
+    r"""|\b(?:search|match|compile|findall|find|index|indexOf)\(\s*(?:/|r?["'])\(?\\?\{"""
+    r"""|["']```(?:json)?["']\s+in\s"""
+)
+
+
+def reads_wrapped(source: str) -> bool:
+    """True when the code around a call removes the ``` marks some models put around JSON."""
+    return bool(_READS_WRAPPED.search(source))
 
 
 def build_request(api: str, settings: dict[str, Any], unread: list[str], messages: list[dict[str, Any]] | None) -> dict[str, Any] | None:
@@ -94,8 +109,9 @@ def step_requests(task: Any) -> list[dict[str, Any]]:
             "unread": list(request.get("unread") or []),
             "messages": messages,
             "model": str(site.get("model") or ""),
+            **({"reads_wrapped": True} if request.get("reads_wrapped") else {}),
         }
-        found.setdefault(json.dumps([row["api"], settings, row["unread"], messages], sort_keys=True), row)
+        found.setdefault(json.dumps([row["api"], settings, row["unread"], messages, "reads_wrapped" in row], sort_keys=True), row)
     return list(found.values())
 
 
@@ -133,6 +149,7 @@ def for_case(request: dict[str, Any], task: Any, case_input: Any, candidate: Any
     from model_selector.current_models import same_model
     from model_selector.providers.base import render_prompt
 
+    settings = dict(request["settings"])
     messages = _filled(request["messages"], case_input) if request["messages"] else None
     if messages:
         hint = _answer_hint(task, request)
@@ -140,6 +157,10 @@ def for_case(request: dict[str, Any], task: Any, case_input: Any, candidate: Any
             messages[-1]["content"] += f"\n\n{hint}"
     else:
         messages = [{"role": "user", "content": render_prompt(task, case_input, candidate.prompt_variant)}]
+        for name in ("stop", "stop_sequences"):
+            if re.search(r"```|[{}]", str(settings.get(name) or "")):
+                # Goes with a reply the code starts itself, such as "```json". Without that, it cuts off every reply.
+                settings.pop(name)
         if wants_json(request["settings"]) and "json" not in messages[0]["content"].lower():
             # OpenAI refuses this setting unless the wording says JSON, so the wording that was not read does.
             messages[0]["content"] += "\n\nReply in JSON."
@@ -147,12 +168,13 @@ def for_case(request: dict[str, Any], task: Any, case_input: Any, candidate: Any
     current = same_model(request["model"], candidate.model)
     return {
         "api": request["api"],
-        "settings": dict(request["settings"]),
+        "settings": settings,
         "messages": messages,
         # The code sets a temperature the tool could not read, so the usual test temperature is used.
         "own_temperature": "temperature" in unread or ALL_UNREAD in unread,
         "current": current,
         # These services have no JSON setting. The library that calls the current model there makes up for it.
+        "reads_wrapped": bool(request.get("reads_wrapped")),
         "loose_json": current and candidate.provider in {"anthropic", "bedrock"},
     }
 
@@ -192,24 +214,31 @@ def _text(value: Any) -> str:
 def _answer_hint(task: Any, request: dict[str, Any]) -> str:
     """How to answer, added only when the code's wording does not say and marking needs it.
 
-    Never added when the code asks for JSON or limits the reply: there the extra words could hide
+    Apart from field names, never added when the code asks for JSON or allows only a very short reply: there the extra words could hide
     a failure that the code itself would meet.
     """
     from model_selector.providers.base import answer_hint
 
     settings = request["settings"]
-    if wants_json(settings) or limit_of(settings) or settings.get("stop") or settings.get("stop_sequences"):
+    if getattr(task, "task_type", "") == "extraction":
+        # Marking compares field names, so a model must be told the ones the code's wording leaves out.
+        told = (json.dumps([row["parts"] for row in request["messages"]]) + json.dumps(settings.get("response_format"))).lower()
+        if any(str(name).rsplit(".", 1)[-1].lower() not in told for name in getattr(task, "fields", None) or []):
+            return answer_hint(task)
+    if wants_json(settings) or 0 < (limit_of(settings) or 0) < _SHORT_LIMIT or settings.get("stop") or settings.get("stop_sequences"):
         return ""
     fixed = _plain(" ".join(part for row in request["messages"] for part in row["parts"] if isinstance(part, str))).lower()
     kind = str(getattr(task, "task_type", "") or "")
     if kind == "yes_no":
-        clear = bool(re.search(r"\b(?:yes|no|true|false|json)\b", fixed))
+        clear = bool(re.search(r"\b(?:yes|true|false|json)\b", fixed))
     elif kind == "pick_one":
-        clear = "json" in fixed or all(_plain(choice).lower() in fixed for choice in getattr(task, "choices", None) or [])
+        # "Pick one: A, B or C" is often answered with an essay about all three, which cannot be marked.
+        short = re.search(r"\b(?:only|exactly|just|nothing else|no explanation|(?:one|single) word)\b", fixed)
+        clear = "json" in fixed or bool(short) and all(_plain(choice).lower() in fixed for choice in getattr(task, "choices", None) or [])
     elif kind == "extraction":
         clear = "json" in fixed
     elif kind == "rank":
-        clear = bool(re.search(r"json|rank|order|sort|list", fixed))
+        clear = "json" in fixed  # A ranking in prose cannot be marked reliably.
     else:
         clear = True
     return "" if clear else answer_hint(task)
@@ -223,9 +252,11 @@ def as_text(sent: dict[str, Any]) -> str:
 # --- reading the reply ----------------------------------------------------------------
 
 
-def unusable_json(text: Any) -> str:
+def unusable_json(text: Any, *, wrapped_ok: bool = False) -> str:
     """Why code that asked for a JSON reply cannot use this one: "wrapped", "invalid", "empty", or ""."""
     cleaned = str(text or "").strip()
+    if wrapped_ok:
+        cleaned = re.sub(r"^```\w*\s*|\s*```$", "", cleaned)
     if cleaned.startswith("```"):
         return "wrapped"
     try:
@@ -258,7 +289,8 @@ def reply_problem(output: Any, sent: dict[str, Any]) -> str:
     settings, text = sent["settings"], str(output.text or "")
     empty = not text.strip()
     strict = wants_json(settings) and not sent["loose_json"]
-    broken = looks_truncated(text) or (strict and unusable_json(text) == "invalid")
+    unusable = unusable_json(text, wrapped_ok=bool(sent.get("reads_wrapped"))) if strict else ""
+    broken = looks_truncated(text) or unusable == "invalid"
     if limit_of(settings) is None and (empty or broken) and finish_reason(output) in ({"length", ""} if empty else {"length"}):
         return "retry"
     if empty:
@@ -268,7 +300,7 @@ def reply_problem(output: Any, sent: dict[str, Any]) -> str:
             "wrapped": "wrapped the JSON in other text, which your code does not read",
             "invalid": "did not reply with valid JSON",
             "empty": "returned empty answers",
-        }.get(unusable_json(text), "")
+        }.get(unusable, "")
     return "did not reply with valid JSON" if broken else ""
 
 

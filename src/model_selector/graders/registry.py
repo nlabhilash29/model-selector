@@ -420,7 +420,8 @@ def _expected_ranking(expected: Any, known: list[str] | None = None, case_input:
     return ranking_list(expected, known, case_input=case_input)
 
 
-_YES = re.compile(r"\b(?:yes|true)\b")
+_LEADING = re.compile(r"[\W_]*(yes|true|no|false)\b")
+_STATED = re.compile(r"\b(?:answer|verdict|result|conclusion)\b(?: is|\W)[\W_]*(yes|true|no|false)\b")
 _NO = re.compile(
     r"\b(?:no|not|false|never|none|cannot|neither|nor|denied|deny|declined?|refused?|rejected?|disallowed|unsupported)\b|n['\u2019]t\b"
 )
@@ -435,9 +436,16 @@ def _yes_or_no(value: Any) -> str:
         return "yes"
     if text in {"no", "false", "n", "0"}:
         return "no"
+    # "Yes, it is not past 30 days" is a yes, whatever the explanation says.
+    first = _LEADING.match(text)
+    stated = _STATED.findall(text)
+    if first or stated:
+        return "yes" if (first.group(1) if first else stated[-1]) in {"yes", "true"} else "no"
+    if re.search(r"\byes\b", text) and not re.search(r"\bno\b", text):
+        return "yes"
     if _NO.search(text):
         return "no"
-    return "yes" if _YES.search(text) else ""
+    return "yes" if re.search(r"\b(?:yes|true)\b", text) else ""
 
 
 def _yes_no_in(parsed: dict[str, Any]) -> str:

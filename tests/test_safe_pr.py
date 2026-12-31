@@ -554,6 +554,17 @@ def test_a_json_call_is_tried_several_times(tmp_path, sent, monkeypatch, replies
     assert step.cost_usd <= safe_pr.MAX_CHECK_USD
 
 
+def test_a_wrapped_reply_is_fine_when_the_code_unwraps_it(tmp_path, sent, monkeypatch):
+    def answering(url, headers, payload, timeout=None):
+        callguard.authorize_call(model="gateway", provider="gateway")
+        return {"choices": [{"message": {"content": '```json\n{"a": 1}\n```'}, "finish_reason": "stop"}], "usage": {"cost": 0.00001}}
+
+    monkeypatch.setattr("model_selector.providers.http_util.post_json", answering)
+    code = JSON_CLIENT + '\n\ndef clean(text):\n    return text.replace("```json", "").replace("```", "")\n'
+    changes = safe_pr.prepare(_run(_step(tmp_path, "s", "app.py", code)), tmp_path)
+    assert changes.steps[0].status == "works"
+
+
 def test_a_plain_text_call_is_still_tried_once(tmp_path, sent):
     safe_pr.prepare(_run(_step(tmp_path, "s", "app.py", OPENAI_CLIENT)), tmp_path)
     assert len(sent) == 1

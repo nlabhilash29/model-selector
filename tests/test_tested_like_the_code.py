@@ -516,6 +516,98 @@ def test_how_to_answer_is_added_only_when_the_code_does_not_say(monkeypatch):
         assert sent_by(limited, model()).sent_as["messages"][-1]["content"] == "My kettle broke"
 
 
+PICK = """
+from openai import OpenAI
+client = OpenAI()
+
+def sort(text):
+    return client.chat.completions.create(model="gpt-4o", %s messages=[{"role": "user", "content": "%s" + text}])
+"""
+
+
+@pytest.mark.parametrize(
+    "kind,settings,wording,added",
+    [
+        ("pick_one", "", "Pick one: Refund or Delivery. ", "Reply with only that option"),
+        ("pick_one", "max_tokens=200,", "Pick one: Refund or Delivery. ", "Reply with only that option"),
+        ("pick_one", "", "Pick one: Refund or Delivery. Reply with the label only. ", ""),
+        ("rank", "", "Rank these playbooks. ", "ranked array"),
+        ("rank", "", "Rank these playbooks as JSON. ", ""),
+        ("yes_no", "", "There is no rush. Is this urgent? ", "Answer yes or no"),
+        ("yes_no", "", "Is this urgent? Yes/No: ", ""),
+        ("extraction", "", "Extract the order as JSON. ", "Extract fields: order_number, item"),
+        ("extraction", JSON_MODE, "Extract the order as JSON. ", "Extract fields: order_number, item"),
+        ("extraction", JSON_MODE, "Return JSON with order_number, item. ", ""),
+    ],
+)
+def test_models_are_told_how_to_answer_when_marking_needs_it(kind, settings, wording, added):
+    """Without this, right answers given as an essay or under other field names were marked wrong."""
+    task = _tasks_from_sites(scan_python(PICK % (settings, wording), "sort.py"))[0]
+    task.task_type = kind
+    task.choices = ["Refund", "Delivery"] if kind == "pick_one" else []
+    task.fields = ["order_number", "item"] if kind == "extraction" else []
+    sent = sent_by(task, model()).sent_as["messages"][-1]["content"]
+    assert sent.startswith(wording + "My kettle broke")
+    assert added in sent if added else sent == wording + "My kettle broke"
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        ("Yes, it is not past 30 days.", "yes"),
+        ("**Yes**\nNone of the exclusions apply", "yes"),
+        ("The answer is yes, because it isn't late.", "yes"),
+        ("It is not late.\nAnswer: yes", "yes"),
+        ('{"answer": "Yes, not late"}', "yes"),
+        ("No. Yes would need a receipt.", "no"),
+        ("This is not supported.", "no"),
+    ],
+)
+def test_the_explanation_does_not_turn_a_yes_into_a_no(reply, expected):
+    task = TaskSpec(id="t", name="t", task_type="yes_no", grader="yes_no")
+    for wanted in ("yes", "no"):
+        case = EvalCase(id="1", task_id="t", input="x", expected=wanted)
+        assert grade(task, case, ModelOutput(text=reply)).passed == (wanted == expected)
+
+
+def test_two_values_with_the_same_last_name_are_not_one_value():
+    source = PICK.replace('"%s" + text', 'f"Compare {text.body} with {client.body}"') % ""
+    assert [part["value"] for part in request_of(source)["messages"][0]["parts"] if isinstance(part, dict)] == ["body", "client.body"]
+    script = """import OpenAI from "openai";
+import rules from "./rules";
+const client = new OpenAI();
+export const compare = (a, b) => client.chat.completions.create({ model: "gpt-4o", temperature: 0, messages: [{ role: "user", content: `%s` }] });
+"""
+    request = scan_js(script % "Compare ${a.body} with ${b.body}", "a.ts")[0].request
+    assert [part["value"] for part in request["messages"][0]["parts"] if isinstance(part, dict)] == ["body", "b.body"]
+    assert scan_js(script % "${rules.main} Now answer the question", "a.ts")[0].request["messages"] is None
+
+
+@pytest.mark.parametrize("line", ['text.replace("```json", "")', 're.search(r"\\{.*\\}", text, re.S)', 'text.startswith("```")'])
+def test_a_wrapped_reply_is_right_when_the_code_unwraps_it(monkeypatch, tmp_path, line):
+    source = ORDERS % JSON_MODE + f"\n\nimport re\n\ndef clean(text):\n    return {line}\n"
+    Service(monkeypatch, replies=["```json\n" + GOOD + "\n```", "```json\n{}\n```"])
+    row = evaluate(orders_task(source=source), model(), tmp_path=tmp_path)["results"][0]
+    assert row["quality"] == 0.5  # An empty result is still wrong.
+
+
+def test_code_that_does_not_unwrap_is_not_taken_for_code_that_does():
+    assert not code_request.reads_wrapped('RULES.replace("{ticket}", text)\n"Do not use ```json"\ntext.split("\\n")')
+
+
+def test_stop_text_that_belongs_to_unread_wording_is_not_sent():
+    source = """
+import anthropic
+client = anthropic.Anthropic()
+
+def ask(text):
+    return client.messages.create(model="claude-haiku-4-5", max_tokens=300, stop_sequences=["```"],
+        messages=[{"role": "user", "content": "Return the order as JSON: " + text}, {"role": "assistant", "content": "```json"}])
+"""
+    task = _tasks_from_sites(scan_python(source, "ask.py"))[0]
+    assert sent_by(task, model()).sent_as["settings"] == {"max_tokens": 300}
+
+
 # --- the report and the pull request ----------------------------------------------------
 
 

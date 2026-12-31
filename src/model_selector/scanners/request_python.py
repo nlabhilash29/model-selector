@@ -12,7 +12,7 @@ import string
 import textwrap
 from typing import Any
 
-from model_selector.code_request import ALL_UNREAD, SETTINGS, build_request
+from model_selector.code_request import ALL_UNREAD, SETTINGS, build_request, reads_wrapped
 from model_selector.safe_pr_python import (
     CHAT_ANTHROPIC,
     CHAT_OPENAI,
@@ -42,11 +42,16 @@ class PythonRequests:
     def __init__(self, source: str, tree: ast.Module) -> None:
         self.module = _Module(source, tree, lambda name: False, False)
         self.fixed: dict[str, str] = {}
+        self.wrapped = reads_wrapped(source)
 
     def read(self, node: ast.Call, fixed: dict[str, str]) -> dict[str, Any] | None:
         self.fixed = fixed
+        self.named: dict[str, str] = {}
         try:
-            return self._read(node)
+            request = self._read(node)
+            if request and self.wrapped:
+                request["reads_wrapped"] = True
+            return request
         except (LeaveOut, _Unclear, ValueError, RecursionError):
             return None  # The step is tested the way it was before settings were read.
 
@@ -255,13 +260,18 @@ class PythonRequests:
             known = self.fixed.get(self._dotted(node))
             if not known and isinstance(node.value, ast.Name) and node.value.id in self.module.aliases:
                 raise _Unclear  # Text from another file that could not be read.
-            return [known] if known else [{"value": node.attr}]
+            return [known] if known else self._run_time(node.attr, node)
         if isinstance(node, ast.Subscript):
             key = node.slice
-            return [{"value": key.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else ast.unparse(node)}]
+            return self._run_time(key.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else ast.unparse(node), node)
         if isinstance(node, ast.Await):
             return self._parts(node.value)
         raise _Unclear
+
+    def _run_time(self, name: str, node: ast.AST) -> list[Part]:
+        """A value known only when the code runs. `ticket.text` and `reply.text` are two values, not one."""
+        written = ast.unparse(node)
+        return [{"value": name if self.named.setdefault(name, written) == written else written}]
 
     def _name(self, node: ast.Name) -> list[Part]:
         module = self.module
@@ -274,7 +284,7 @@ class PythonRequests:
             if node.id in _parameters(scope):
                 if any(self._holds_wording(item) for item in stores):
                     raise _Unclear
-                return [{"value": node.id}]
+                return self._run_time(node.id, node)
             if not stores:
                 continue
             value = _assigned_value(module, node)
@@ -282,12 +292,12 @@ class PythonRequests:
                 return self._parts(value)
             if any(self._holds_wording(item) for item in stores):
                 raise _Unclear  # Built up in steps, such as `prompt += rules`.
-            return [{"value": node.id}]
+            return self._run_time(node.id, node)
         if node.id in self.fixed:
             return [self.fixed[node.id]]
         if node.id in module.aliases:
             raise _Unclear  # Text from another file that could not be read.
-        return [{"value": node.id}]
+        return self._run_time(node.id, node)
 
     def _holds_wording(self, store: ast.AST) -> bool:
         """True when a value given to this name may add wording: text of its own, or a function's result."""

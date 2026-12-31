@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from model_selector.code_request import reads_wrapped
 from model_selector.current_models import same_model
 from model_selector.safe_pr_targets import KEYS, Edit, LeaveOut, NotACall, SiteChange, Target, request_key, target_for
 
@@ -342,6 +343,8 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
             if isinstance(result, Exception):
                 reasons.setdefault(item["step"], str(result))
                 continue
+            if result.request and reads_wrapped(source):
+                result.request["reads_wrapped"] = True
             planned.setdefault(item["step"], []).append(result)
             edits += result.edits
             moved.append(result)
@@ -507,7 +510,7 @@ def _try_change(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, fl
     return outcome or _Outcome(False, "The change could not be tried out."), spent
 
 
-def _empty_json(text: str) -> str:
+def _empty_json(text: str, *, wrapped_ok: bool = False) -> str:
     """Why the code could not use this JSON reply, or an empty string if it can."""
     from model_selector.code_request import unusable_json
 
@@ -515,7 +518,7 @@ def _empty_json(text: str) -> str:
         "wrapped": "A test request with the new model wrapped the JSON in other text, which your code does not read.",
         "invalid": "A test request with the new model did not reply with valid JSON.",
         "empty": "A test request with the new model returned an empty result with your code's JSON setting.",
-    }.get(unusable_json(text), "")
+    }.get(unusable_json(text, wrapped_ok=wrapped_ok), "")
 
 
 def _settle(changes: SafeChanges, step: StepChange, site_changes: list[SiteChange]) -> None:
@@ -595,7 +598,7 @@ def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, f
         choice = data["choices"][0]
         cut_off = shortened and choice.get("finish_reason") == "length"  # Our own limit, not the code's.
         if not cut_off and choice["message"].get("content"):
-            problem = _empty_json(choice["message"]["content"])
+            problem = _empty_json(choice["message"]["content"], wrapped_ok=bool(request.get("reads_wrapped")))
     return _Outcome(not problem, problem), cost
 
 

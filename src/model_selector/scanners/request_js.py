@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from model_selector.code_request import ALL_UNREAD, SETTINGS, build_request
+from model_selector.code_request import ALL_UNREAD, SETTINGS, build_request, reads_wrapped
 from model_selector.safe_pr_js import _NAME, _arguments, _Code, _locate, _string_end, _value
 from model_selector.safe_pr_targets import LeaveOut, NotACall
 
@@ -37,8 +37,12 @@ class JsRequests:
                 return None
         if self.code is None:
             return None
+        self.named: dict[str, str] = {}
         try:
-            return self._read(line)
+            request = self._read(line)
+            if request and reads_wrapped(self.code.source):
+                request["reads_wrapped"] = True
+            return request
         except (LeaveOut, NotACall, _Unclear, ValueError, IndexError, RecursionError):
             return None  # The step is tested the way it was before settings were read.
 
@@ -197,7 +201,15 @@ class JsRequests:
             raise _Unclear  # The person's own function may add wording.
         if member.group(2):  # `message.trim()` is still the message.
             return self._expression(re.sub(rf"\??\.{_NAME}\(\)$", "", text), depth)
-        return [{"value": member.group(1)}]
+        code = self.code
+        assert code is not None  # nosec B101
+        if re.search(rf"\bimport\b[^;]*(?<![\w$.]){re.escape(re.split(r'[?.]', text)[0])}(?![\w$])[^;]*\bfrom\b", code.mask):
+            raise _Unclear  # Text from another file.
+        return self._run_time(member.group(1), text)
+
+    def _run_time(self, name: str, written: str) -> list[Any]:
+        """A value known only when the code runs. `ticket.text` and `reply.text` are two values, not one."""
+        return [{"value": name if self.named.setdefault(name, written) == written else written}]
 
     def _named(self, name: str, depth: int) -> list[Any]:
         code = self.code
@@ -209,7 +221,7 @@ class JsRequests:
         stores = re.findall(rf"{word}(?:\s*:\s*\w+)?\s*=(?![=>])", code.mask)
         passed_in = re.search(rf"\([^()]*{word}[^()]*\)\s*(?::[^=;{{]*)?(?:=>|\{{)|{word}\s*=>", code.mask)
         if not made and not stores:
-            return [{"value": name}]
+            return self._run_time(name, name)
         if len(made) != 1 or len(stores) != 1 or passed_in:
             raise _Unclear
         start = made[0].end()
