@@ -229,6 +229,10 @@ def _refuse_conflicts(items: list[dict[str, Any]], calls: list[Any]) -> None:
 
 
 def _plan_call(module: _Module, item: dict[str, Any], call: _Call, items: list[dict[str, Any]], calls: list[Any]) -> SiteChange:
+    if item["target"].decision:
+        from model_selector.safe_pr_decision import plan_decision
+
+        return plan_decision(module, item, call)
     if call.kind == "litellm":
         return _plan_litellm(module, item, call)
     if call.kind == "http":

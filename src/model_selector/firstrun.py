@@ -733,12 +733,14 @@ _CONNECTIONS = (
 )
 
 
-def _show_connections(repos: list[Path]) -> list[tuple]:
+def _show_connections(repos: list[Path], notes: list[Any] | None = None) -> list[tuple]:
+    notes = notes or []
+    wanted = {note.provider for note in notes if note.provider}
     from model_selector.screens import console_supports_unicode, print_next_steps
 
     yes, no = ("✓", "✗") if console_supports_unicode() else ("*", "x")
     rows = list(_CONNECTIONS)
-    if "groq" in _repo_text(repos).lower() or os.environ.get("GROQ_API_KEY"):
+    if "groq" in wanted or "groq" in _repo_text(repos).lower() or os.environ.get("GROQ_API_KEY"):
         rows.append(("5", "Groq", "groq", "GROQ_API_KEY", "a Groq key"))
     listed = {provider for _key, _label, provider, _env, _what in rows}
     for _key, label, provider, env, _what in rows:
@@ -747,10 +749,28 @@ def _show_connections(repos: list[Path]) -> list[tuple]:
         if row["provider"] not in listed:
             print(f"  {yes} {row['label']:<16} connected", flush=True)
     missing = sorted((row for row in rows if not os.environ.get(row[3])), key=lambda row: row[0])
-    actions = [("y", "continue with what is connected")] if found_gateways() else []
-    actions += [(key, f"add {what}") for key, _label, _provider, _env, what in missing]
+    if notes:
+        print("", flush=True)
+        for note in notes:
+            print(_wrapped(note.text), flush=True)
+    actions = [(key, f"add {what} (recommended)") for key, _label, provider, _env, what in missing if provider in wanted]
+    if found_gateways():
+        actions.append(("y", "continue without comparing" if wanted else "continue with what is connected"))
+    actions += [(key, f"add {what}") for key, _label, provider, _env, what in missing if provider not in wanted]
     print_next_steps(actions + [("n", "stop")])
     return missing
+
+
+def _wrapped(text: str) -> str:
+    import textwrap
+
+    return textwrap.fill(text, 80, break_long_words=False, break_on_hyphens=False)
+
+
+def _model_notices(repos: list[Path]) -> list[Any]:
+    from model_selector.current_models import notices
+
+    return notices(repos, {row["provider"] for row in found_gateways()})
 
 
 def _connections_screen(repos: list[Path]) -> None:
@@ -761,7 +781,7 @@ def _connections_screen(repos: list[Path]) -> None:
     print_section("Models")
     print("All connected services are used together to find models to test.", flush=True)
     print("Keys are used for this run only and are not saved.", flush=True)
-    missing = _show_connections(repos)
+    missing = _show_connections(repos, _model_notices(repos))
     tries = 0
     while True:
         answer = ask("Your choice: ", optional=True).strip().lower()
@@ -795,7 +815,7 @@ def _connections_screen(repos: list[Path]) -> None:
             os.environ[env] = secret
         show_chosen(f"{label} added")
         print("", flush=True)
-        missing = _show_connections(repos)
+        missing = _show_connections(repos, _model_notices(repos))
 
 
 def _planning_cost_text(row: dict[str, Any]) -> str:
