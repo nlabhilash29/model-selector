@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import urllib.error
@@ -386,7 +387,9 @@ def test_the_changed_file_loads_without_the_old_key_or_library(tmp_path, sent, s
         "import ask_decision\nask_decision.ask_decision = lambda **k: (k.get('options') or ['', 'ok'])[1]\n"
         f"import app\nassert {use}\n"
     )
-    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env={"PATH": "", "PYTHONPATH": str(tmp_path)}, capture_output=True, text=True)
+    # No API key of any kind. Windows needs SystemRoot to start Python at all.
+    env = {"PATH": "", "PYTHONPATH": str(tmp_path), **{name: os.environ[name] for name in ("SYSTEMROOT", "SystemRoot") if name in os.environ}}
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
 
 
