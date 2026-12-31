@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from model_selector.code_request import reads_wrapped
 from model_selector.current_models import same_model
 from model_selector.safe_pr_targets import KEYS, Edit, LeaveOut, NotACall, SiteChange, Target, request_key, target_for
 
@@ -342,6 +343,8 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
             if isinstance(result, Exception):
                 reasons.setdefault(item["step"], str(result))
                 continue
+            if result.request and reads_wrapped(source):
+                result.request["reads_wrapped"] = True
             planned.setdefault(item["step"], []).append(result)
             edits += result.edits
             moved.append(result)
@@ -507,18 +510,15 @@ def _try_change(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, fl
     return outcome or _Outcome(False, "The change could not be tried out."), spent
 
 
-def _empty_json(text: str) -> str:
+def _empty_json(text: str, *, wrapped_ok: bool = False) -> str:
     """Why the code could not use this JSON reply, or an empty string if it can."""
-    cleaned = str(text or "").strip()
-    if cleaned.startswith("```"):
-        return "A test request with the new model wrapped the JSON in other text, which your code does not read."
-    try:
-        value = json.loads(cleaned)
-    except ValueError:
-        return "A test request with the new model did not reply with valid JSON."
-    if value in ({}, [], "", None):
-        return "A test request with the new model returned an empty result with your code's JSON setting."
-    return ""
+    from model_selector.code_request import unusable_json
+
+    return {
+        "wrapped": "A test request with the new model wrapped the JSON in other text, which your code does not read.",
+        "invalid": "A test request with the new model did not reply with valid JSON.",
+        "empty": "A test request with the new model returned an empty result with your code's JSON setting.",
+    }.get(unusable_json(text, wrapped_ok=wrapped_ok), "")
 
 
 def _settle(changes: SafeChanges, step: StepChange, site_changes: list[SiteChange]) -> None:
@@ -537,8 +537,9 @@ def _settle(changes: SafeChanges, step: StepChange, site_changes: list[SiteChang
 def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, float]:
     """Send the request the changed code would send. Returns whether it worked, and its cost."""
     from model_selector.callguard import call_estimate, call_purpose, current_purpose, guard_model_call, log_call
+    from model_selector.code_request import SETTINGS
     from model_selector.models import Candidate, ModelOutput
-    from model_selector.providers.http_util import env_key, post_json
+    from model_selector.providers.http_util import env_key, name_settings, post_json
     from model_selector.providers.registry import _charge
 
     provider, model = request["provider"], str(request["body"]["model"])
@@ -572,7 +573,8 @@ def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, f
         except RuntimeError as exc:
             return _Outcome(False, _not_sent_reason(str(exc))), 0.0
         try:
-            data = post_json(request["url"], _headers(request, key), body)
+            with name_settings(SETTINGS):
+                data = post_json(request["url"], _headers(request, key), body)
         except RuntimeError as exc:
             error = str(exc)
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
@@ -596,7 +598,7 @@ def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, f
         choice = data["choices"][0]
         cut_off = shortened and choice.get("finish_reason") == "length"  # Our own limit, not the code's.
         if not cut_off and choice["message"].get("content"):
-            problem = _empty_json(choice["message"]["content"])
+            problem = _empty_json(choice["message"]["content"], wrapped_ok=bool(request.get("reads_wrapped")))
     return _Outcome(not problem, problem), cost
 
 

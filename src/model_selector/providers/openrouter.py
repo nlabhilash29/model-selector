@@ -32,6 +32,8 @@ class OpenRouterProvider(Provider):
             return self.decide(candidate, task, case_input)
         if not self.api_key:
             return ModelOutput(error="missing OPENROUTER_API_KEY")
+        if candidate.sent_as:
+            return self._complete_as_code(candidate)
         body: dict[str, Any] = {
             "model": candidate.model,
             "messages": [{"role": "user", "content": scrub(prompt or render_prompt(task, case_input, candidate.prompt_variant))}],
@@ -64,6 +66,23 @@ class OpenRouterProvider(Provider):
             return ModelOutput(error=redact_text(str(exc)), latency_ms=(time.perf_counter() - started) * 1000)
         latency = (time.perf_counter() - started) * 1000
         return _from_chat(data, latency)
+
+    def _complete_as_code(self, candidate: Candidate) -> ModelOutput:
+        from model_selector.providers.code_call import chat_body, send
+
+        body, added = chat_body(candidate, scrub, host="openrouter")
+        if candidate.provider_pin:
+            body["provider"] = {"only": [candidate.provider_pin], "allow_fallbacks": False}
+        body["usage"] = {"include": True}
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        started = time.perf_counter()
+        try:
+            data = send(lambda payload: post_json(CHAT_URL, headers, payload), body, added, candidate)
+        except Exception as exc:  # noqa: BLE001
+            from model_selector.secrets import redact_text
+
+            return ModelOutput(error=redact_text(str(exc)), latency_ms=(time.perf_counter() - started) * 1000)
+        return _from_chat(data, (time.perf_counter() - started) * 1000)
 
     def complete_vision(self, candidate: Candidate, task: TaskSpec, prompt: str, data_url: str) -> ModelOutput:
         if not self.api_key:

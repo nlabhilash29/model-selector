@@ -9,6 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from model_selector import code_request
 from model_selector.budget import BudgetExceeded, BudgetPlan, SpendTracker, enforce_budget, estimate_run
 from model_selector.pricing import billed_cost
 from model_selector.config import candidates_from_config, estimate_safety_margin, max_error_rate
@@ -216,9 +217,11 @@ def run_eval(
         print_section(f"Testing · step {step_index} of {step_total}")
         print(step_name, flush=True)
         labels = [plain_model_name(cand.model, cand.tier)[:24] for cand in task_candidates]
+        # What the step's own code sends. Practice runs use pretend models, so nothing is sent there.
+        requests = [] if offline else code_request.step_requests(task)
         with StepBoard(labels) as board:
             for position, cand in enumerate(task_candidates):
-                saved_as = f"{cand.id}@{_fingerprint(task, cases, cand, cfg, repeats)}"
+                saved_as = f"{cand.id}@{_fingerprint(task, cases, cand, cfg, repeats, _requests_for(cand, requests))}"
                 cached = checkpoint.get(f"{task.id}:{saved_as}")
                 if cached:
                     board.skip(position, "already tested")
@@ -237,6 +240,7 @@ def run_eval(
                             tracker,
                             cfg,
                             offline=offline,
+                            requests=_requests_for(cand, requests),
                         )
                 except BudgetExceeded as exc:
                     if not results:
@@ -302,6 +306,8 @@ def run_eval(
             )
             break
         decision = decide_task(task, task_results, cfg, candidates=task_candidates)
+        if requests:
+            _note_code_settings(decision, task, requests)
         if not offline:
             _require_enough_cases(decision, len(cases))
         if not cases:
@@ -472,6 +478,27 @@ def _candidates_for_task(task: TaskSpec, candidates: list[Candidate]) -> list[Ca
     return chosen or candidates
 
 
+def _requests_for(cand: Candidate, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The code's requests, for the models that are sent one. Decision models and simple rules are asked differently."""
+    from model_selector.callguard import is_local_candidate
+
+    if not requests:
+        return []
+    decides = cand.supports_decisions or cand.tier == "decision" or cand.provider in {"openrouter-decisions", "decisions"}
+    return [] if decides or cand.tier == "code" or is_local_candidate(cand.model, cand.provider) else requests
+
+
+def _note_code_settings(decision: TaskDecision, task: TaskSpec, requests: list[dict[str, Any]]) -> None:
+    """Save the pick with the settings it was tested with, and the line the report shows."""
+    line = code_request.settings_line(requests)
+    if line:
+        decision.evidence["code_settings"] = line
+    pick = decision.pick
+    if pick.get("model") and _requests_for(Candidate.from_dict({**pick, "id": "pick"}), requests):
+        pick.update(code_request.tested_settings(requests))
+        decision.config_snippet = _snippet(task, pick, decision.fallback)
+
+
 def _run_candidate(
     task: TaskSpec,
     cases: list[EvalCase],
@@ -482,6 +509,7 @@ def _run_candidate(
     cfg: dict[str, Any],
     *,
     offline: bool,
+    requests: list[dict[str, Any]] | None = None,
 ) -> CandidateResult:
     per_case_pass: dict[str, list[bool]] = defaultdict(list)
     scores: list[float] = []
@@ -498,6 +526,8 @@ def _run_candidate(
     error_limit = max_error_rate(cfg)
     n_errors = 0
     n_empty_answers = 0
+    n_empty_scored = 0
+    settings_refused = False
     n_empty_retries = 0
     empty_retry_failures = 0
     more_room = False
@@ -534,7 +564,7 @@ def _run_candidate(
             continue
         safe_input = _case_input_for_model(case)
         prompt = render_prompt(task, safe_input, cand.prompt_variant)
-        for _rep in range(max(1, repeats)):
+        for rep in range(max(1, repeats)):
             if unavailable:
                 break
             from model_selector.pricing import conservative_estimate
@@ -543,7 +573,12 @@ def _run_candidate(
             from model_selector.callguard import call_purpose, guard_model_call, is_local_candidate
 
             effective = _candidate_for_call(cand, task)
-            if more_room:
+            sent = None
+            if requests:  # Calls of one step that differ take turns.
+                sent = code_request.for_case(requests[(idx + rep) % len(requests)], task, safe_input, cand)
+                prompt = code_request.as_text(sent)
+                effective = _as_code_sends(effective, sent)
+            if more_room and not (sent and code_request.limit_of(sent["settings"])):
                 effective = _with_more_room(effective)
             with call_purpose("benchmark"):
                 if not offline and not is_local_candidate(effective.model, effective.provider):
@@ -578,9 +613,12 @@ def _run_candidate(
             n_attempts += 1
             report_progress(n_attempts, total_answers)
             timeouts_in_a_row = timeouts_in_a_row + 1 if "took longer than" in str(output.error or "") else 0
-            if not output.error and _answer_was_cut_off(output):
+            wrong = ""
+            if sent:
+                wrong = _settle_code_reply(output, sent)
+            elif not output.error and _answer_was_cut_off(output):
                 output.error = "answer was cut off"
-            if not output.error and _is_empty_answer(output):
+            if not sent and not output.error and _is_empty_answer(output):
                 output.error = "returned empty answers"
             # An empty answer usually means the model used its whole output allowance
             # on reasoning. Ask once more with more room and light reasoning.
@@ -593,6 +631,8 @@ def _run_candidate(
             )
             if retryable:
                 roomier = _with_more_room(_candidate_for_call(cand, task))
+                if sent:
+                    roomier = _as_code_sends(roomier, sent)
                 estimate = 0.0 if offline else conservative_estimate(roomier, 400, int(roomier.max_tokens or 0))
                 if offline or tracker.spent + estimate <= tracker.cap_usd:
                     with call_purpose("benchmark"):
@@ -613,9 +653,11 @@ def _run_candidate(
                         tracker.add(second_charged)
                     cost += second_charged
                     n_empty_retries += 1
-                    if not second.error and _answer_was_cut_off(second):
+                    if sent:
+                        wrong = _settle_code_reply(second, sent)
+                    elif not second.error and _answer_was_cut_off(second):
                         second.error = "answer was cut off"
-                    if not second.error and _is_empty_answer(second):
+                    if not sent and not second.error and _is_empty_answer(second):
                         second.error = "returned empty answers"
                     if second.error:
                         empty_retry_failures += 1
@@ -664,9 +706,33 @@ def _run_candidate(
                     unavailable = f"{plain_model_name(cand.model)} did not answer twice in a row, dropped"
                     print(f"\n  {unavailable}.", flush=True)
                     break
+                if reason.startswith(_REFUSES):
+                    unavailable, settings_refused = reason, True  # Every call would be refused the same way.
+                    break
                 if _model_unavailable_on_gateway(output.error):
                     unavailable = f"{plain_model_name(cand.model)} isn't available on this gateway, skipped"
                     break
+                continue
+            if wrong and not _expects_nothing(case.expected):
+                # The code would get this reply too, so it is a wrong answer and not a failed call.
+                if wrong == "returned empty answers":
+                    n_empty_scored += 1
+                else:
+                    error_details[wrong] = error_details.get(wrong, 0) + 1
+                per_case_pass[case.id].append(False)
+                scores.append(0.0)
+                outputs.append(
+                    {
+                        "case_id": case.id,
+                        "passed": False,
+                        "score": 0.0,
+                        "latency_ms": output.latency_ms,
+                        "cost_usd": output.cost_usd,
+                        "error": wrong,
+                        "answer": output.text,
+                        "expected": case_for_sending(case)[1],
+                    }
+                )
                 continue
             graded = case
             shown_expected = case.expected
@@ -683,7 +749,10 @@ def _run_candidate(
                     metadata=dict(case.metadata or {}),
                 )
             case_score = _score_case(task, graded, output, provider, cfg, offline=offline, tracker=tracker, candidate_model=cand.model)
-            if case_score.detail.get("unexpected_shape"):
+            if case_score.detail.get("unexpected_shape") and sent:
+                odd = "answers in an unexpected shape"
+                error_details[odd] = error_details.get(odd, 0) + 1  # Scored as wrong, with the reason shown.
+            elif case_score.detail.get("unexpected_shape"):
                 n_errors += 1
                 reason = "answers in an unexpected shape"
                 error_reasons[reason] = error_reasons.get(reason, 0) + 1
@@ -762,7 +831,7 @@ def _run_candidate(
                         "n_attempts": n_attempts,
                         "error_rate": (n_errors / n_attempts) if n_attempts else 0.0,
                         **({"error_details": dict(sorted(error_details.items()))} if error_details else {}),
-                        **({"empty_answers": n_empty_answers} if n_empty_answers else {}),
+                        **({"empty_answers": n_empty_answers + n_empty_scored} if n_empty_answers + n_empty_scored else {}),
                     },
                     pruned=True,
                     prune_reason=f"quality {quality:.2f} after {idx+1} cases is well below bar {bar:.2f}",
@@ -779,7 +848,7 @@ def _run_candidate(
     pass_hat_k = _pass_hat_k(per_case_pass)
     error_rate = (n_errors / n_attempts) if n_attempts else 0.0
     unanswered = ((n_errors + n_empty_answers) / n_attempts) if n_attempts else 0.0
-    invalid = unanswered > error_limit or (n_attempts > 0 and not scores)
+    invalid = unanswered > error_limit or (n_attempts > 0 and not scores) or settings_refused
     metrics: dict[str, Any] = {
         "mean_score": quality,
         "pass_hat_k": pass_hat_k,
@@ -791,8 +860,8 @@ def _run_candidate(
     }
     if error_reasons:
         metrics["error_reasons"] = dict(sorted(error_reasons.items()))
-    if n_empty_answers:
-        metrics["empty_answers"] = n_empty_answers
+    if n_empty_answers + n_empty_scored:
+        metrics["empty_answers"] = n_empty_answers + n_empty_scored
     if n_empty_retries:
         metrics["empty_retries"] = n_empty_retries
     if answered_with:
@@ -839,6 +908,12 @@ def _run_candidate(
     )
 
 
+def _nothing_in(output) -> bool:
+    """True for a reply that is only an empty result, such as "{}"."""
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(output.text or "").strip())
+    return re.sub(r"\s+", "", text) in {"", "{}", "[]", "null", '""'}
+
+
 def _score_case(
     task: TaskSpec,
     case: EvalCase,
@@ -851,6 +926,8 @@ def _score_case(
     candidate_model: str = "",
 ) -> CaseScore:
     if task.grader == "llm_judge" and not offline:
+        if _nothing_in(output) and not _expects_nothing(case.expected):
+            return CaseScore(case_id=case.id, passed=False, score=0.0, detail={"judge": "not asked: the reply is empty"})
         direct = _direct_anthropic_judge(cfg, candidate_model)
         if direct:
             cfg = {**cfg, "judge_model": direct, "judge_family": "anthropic-judge"}
@@ -1079,7 +1156,14 @@ def _require_enough_cases(decision: TaskDecision, n_cases: int) -> None:
     decision.config_snippet = ""
 
 
-def _fingerprint(task: TaskSpec, cases: list[EvalCase], cand: Candidate, cfg: dict[str, Any], repeats: int) -> str:
+def _fingerprint(
+    task: TaskSpec,
+    cases: list[EvalCase],
+    cand: Candidate,
+    cfg: dict[str, Any],
+    repeats: int,
+    requests: list[dict[str, Any]] | None = None,
+) -> str:
     """Everything a saved score depends on. A change to any of it means the model is tested again."""
     blob = json.dumps(
         [
@@ -1089,6 +1173,7 @@ def _fingerprint(task: TaskSpec, cases: list[EvalCase], cand: Candidate, cfg: di
             [cand.model, cand.provider, cand.max_tokens, cand.reasoning_effort, cand.prompt_variant, cand.temperature],
             str(cfg.get("judge_model") or ""),
             int(repeats),
+            *([{"code_requests": requests}] if requests else []),
         ],
         sort_keys=True,
         default=str,
@@ -1255,7 +1340,7 @@ def decide_task(
         "pick_cost_usd": winner.cost_usd if winner else None,
         "pick_latency_p50_ms": winner.latency_p50_ms if winner else None,
         "pick_latency_p95_ms": winner.latency_p95_ms if winner else None,
-        "call_sites": task.call_sites,
+        "call_sites": code_request.without_request(task.call_sites),
         "metrics": winner.metrics if winner else {},
         "below_bar": not bool(winner),
         "pick_error_rate": winner.error_rate if winner else None,
@@ -1319,6 +1404,28 @@ def _candidate_for_call(cand: Candidate, task: TaskSpec) -> Candidate:
     return cand
 
 
+def _as_code_sends(cand: Candidate, sent: dict[str, Any]) -> Candidate:
+    """The same model, asked with the code's own request. Its reply limit replaces the tool's."""
+    from dataclasses import replace
+
+    return replace(cand, sent_as=sent, max_tokens=code_request.limit_of(sent["settings"]) or cand.max_tokens)
+
+
+def _settle_code_reply(output, sent: dict[str, Any]) -> str:
+    """Why this reply is wrong, or "". When only the tool's own limit cut it off, it is marked to be asked again."""
+    if output.error:
+        return ""
+    problem = code_request.reply_problem(output, sent)
+    if problem == "retry":
+        output.error = "returned empty answers" if _is_empty_answer(output) else "answer was cut off"
+        return ""
+    return problem
+
+
+def _expects_nothing(expected: Any) -> bool:
+    return expected in (None, "", {}, [])
+
+
 def _output_mode_for(cand: Candidate, task: TaskSpec) -> str:
     """Pick-one and yes/no prompts ask for the bare option, which JSON mode contradicts."""
     if cand.output_mode != "json" or task.task_type not in {"pick_one", "yes_no"}:
@@ -1328,6 +1435,7 @@ def _output_mode_for(cand: Candidate, task: TaskSpec) -> str:
 
 
 _MAX_FAILED_EMPTY_RETRIES = 2
+_REFUSES = "does not accept a setting your code uses"
 _MAX_TIMEOUTS_IN_A_ROW = 2
 
 
@@ -1517,6 +1625,11 @@ def _model_unavailable_on_gateway(error: Any) -> bool:
 
 def _error_reason(error: Any) -> str:
     """Short, secret-free reason for a failed call, so errors are not read as scores."""
+    from model_selector.providers.code_call import refused_settings
+
+    refused = refused_settings(error)
+    if refused:
+        return f"{_REFUSES} ({refused})"
     text = str(error or "").lower()
     if text.startswith("judge failed"):
         return "the judge could not score the answer"

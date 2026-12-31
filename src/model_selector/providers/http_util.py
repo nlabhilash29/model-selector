@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterable, Iterator
 
 from model_selector.limits import MAX_HTTP_BYTES
 from model_selector.netguard import UnsafeURL, check_url, guarded_client, redirect_target
@@ -267,6 +270,29 @@ def _send(method: str, url: str, headers: dict[str, str], timeout: float, json_b
         raise RuntimeError("provider redirected too many times")
 
 
+_NAMED_SETTINGS: ContextVar[tuple[str, ...]] = ContextVar("model_selector_named_settings", default=())
+_ALSO_CALLED = {
+    "response_format": ("json_object", "json_schema", "json mode", "structured output", "output_config"),
+    "stop_sequences": ("stop",),
+    "stop": ("stop_sequences",),
+}
+
+
+@contextmanager
+def name_settings(names: Iterable[str]) -> Iterator[None]:
+    """Name these settings too when a service refuses one, not only the ones the tool itself sends."""
+    token = _NAMED_SETTINGS.set(tuple(names))
+    try:
+        yield
+    finally:
+        _NAMED_SETTINGS.reset(token)
+
+
+def _named_in(text: str, name: str) -> bool:
+    words = (name, name.replace("_", " "), *_ALSO_CALLED.get(name, ()))
+    return any(re.search(rf"(?<![a-z0-9_]){re.escape(word)}(?![a-z0-9_])", text) for word in words)
+
+
 def _unsupported_param_hint(response) -> str:
     """Name rejected optional parameters without copying the response body."""
     try:
@@ -285,6 +311,7 @@ def _unsupported_param_hint(response) -> str:
     ):
         if name in text or name.replace("_", " ") in text:
             names.append(name)
+    names += [name for name in _NAMED_SETTINGS.get() if name not in names and _named_in(text, name)]
     if not names:
         return ""
     return " unsupported " + ",".join(names)

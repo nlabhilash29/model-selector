@@ -210,6 +210,10 @@ def _find_call(code: _Code, item: dict[str, Any]) -> dict[str, Any]:
     start, end = code.line_span(int(site.get("line") or 0))
     if re.search(r"""^\s*["']use client["']""", code.source, re.M) or "dangerouslyAllowBrowser" in code.mask:
         raise LeaveOut("This code runs in a web browser, where a private key must not be used.")
+    return _locate(code, start, end)
+
+
+def _locate(code: _Code, start: int, end: int) -> dict[str, Any]:
     line = code.mask[start:end]
     call = re.search(rf"((?:this\.)?{_NAME})\s*\.\s*(chat\s*\.\s*completions|messages)\s*\.\s*create\s*\(", line)
     if call and line[: call.start()].rstrip().endswith("."):

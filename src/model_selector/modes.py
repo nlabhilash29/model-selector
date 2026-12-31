@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from model_selector.adapters.base import apply_adapters
+from model_selector.code_request import without_request
 from model_selector.config import dump_yaml, load_config
 from model_selector.datasources.base import load_inputs
 from model_selector.decisions import read_decisions, write_decisions
@@ -287,7 +288,7 @@ def plan(
     run["skipped_tasks"] = skipped_tasks
     for decision, task in zip(run["decision_objects"], tasks):
         if task.call_sites:
-            decision.evidence["call_sites"] = task.call_sites
+            decision.evidence["call_sites"] = without_request(task.call_sites)
     decisions_path = out_dir / "model-decisions.yaml"
     write_decisions(
         decisions_path,
@@ -734,7 +735,7 @@ def audit(
     run["skipped_tasks"] = skipped_tasks
     # Attach call sites onto decisions for the code-edit adapter.
     for decision, task in zip(run["decision_objects"], tasks):
-        decision.evidence["call_sites"] = task.call_sites
+        decision.evidence["call_sites"] = without_request(task.call_sites)
     decisions_path = out_dir / "model-decisions.yaml"
     write_decisions(
         decisions_path,
@@ -4291,7 +4292,7 @@ def _start_another_round(
     _attach_agent_overrides(extra, round_tasks, cases_by_task)
     _attach_tested_with(extra, round_tasks, cases_by_task)
     before = {str(row.get("task_id")): (row.get("evidence") or {}).get("candidates") or [] for row in missed}
-    sites = {task.id: task.call_sites for task in round_tasks}
+    sites = {task.id: without_request(task.call_sites) for task in round_tasks}
     evidence = {id(item): (str(row["task_id"]), item) for row in extra.get("decisions") or [] if (item := row.get("evidence")) is not None}
     evidence.update({id(row.evidence): (str(row.task_id), row.evidence) for row in extra.get("decision_objects") or []})
     for task_id, item in evidence.values():

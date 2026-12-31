@@ -454,9 +454,10 @@ def _step(number: int, task: dict[str, Any], speed_must: bool = False, order: li
         )
     handover = "<p>If no model fits, send this step to a person.</p>" if task.get("handover_to_human") else ""
     why = v["why"].rstrip(".")
+    tested = f"<p>{_e(evidence['code_settings'])}</p>" if evidence.get("code_settings") else ""
     return (
         f"<section><h3>{number}. {_e(step_name(task))} <span class='tag {v['kind']}'>{_e(v['tag'])}</span></h3>"
-        f"<p>{_e(why)}.</p>{handover}{table}{r._html_call_problems(evidence.get('candidates') or [])}"
+        f"<p>{_e(why)}.</p>{tested}{handover}{table}{r._html_call_problems(evidence.get('candidates') or [])}"
         f"{_cases(task, opened=number == 1)}</section>"
     )
 

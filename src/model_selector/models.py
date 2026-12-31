@@ -64,9 +64,14 @@ class Candidate:
     output_cost_per_mtok: float | None = None
     cost_per_request: float | None = None
     supports_decisions: bool = False
+    # The request the person's own code sends, filled with one test case. See code_request.
+    sent_as: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if self.sent_as is None:
+            data.pop("sent_as")
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Candidate":
