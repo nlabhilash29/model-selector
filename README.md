@@ -1,16 +1,16 @@
 # model-selector
 
-**Find the right AI model for each step of your app, and know why.**
+**Find the right AI model for each step of your AI agent, and know why.**
 
-An AI app often does several jobs: sort a request, look something up, write a reply. Using one large model for all of them can cost more and be slower than needed. model-selector tries different models on each job, using examples with known answers, and tells you which one to use and which to keep as a backup.
+An AI agent often does several jobs: sort a request, look something up, write a reply. Using one large model for all of them can cost more and be slower than needed. model-selector tries different models on each job, using examples with known answers, and tells you which one to use and which to keep as a backup. It works for any app that calls AI models, too.
 
-It runs on your own computer. It asks before it spends money, and it never changes your live app by itself.
+It runs on your own computer. It asks before it spends money, and it never changes your live agent by itself.
 
 > **Alpha release.** Tried with OpenRouter, Anthropic and a LiteLLM proxy. Azure OpenAI and Gemini are experimental.
 
 ## Quick start
 
-You need [Python](https://www.python.org/downloads/) 3.10 or newer, Git, an [OpenRouter](https://openrouter.ai/) API key, and an app that already calls AI models.
+You need [Python](https://www.python.org/downloads/) 3.10 or newer, Git, an [OpenRouter](https://openrouter.ai/) API key, and an AI agent, or any app that already calls AI models.
 
 ```bash
 git clone https://github.com/nlabhilash29/model-selector
@@ -19,19 +19,19 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install .
 export OPENROUTER_API_KEY=your-key
-cd path/to/your-app
+cd path/to/your-agent
 model-selector audit .
 ```
 
 On Windows, use PowerShell, type `python` where you see `python3`, activate with `.venv\Scripts\activate`, and set the key with `$env:OPENROUTER_API_KEY="your-key"`.
 
-A first run on our small sample apps took 10 to 15 minutes and cost under $0.50. Larger apps take longer and cost more, and the budget you type caps what it can spend. To open a pull request, you also need the [GitHub CLI](https://cli.github.com/) signed in.
+A first run on our small sample agents took 10 to 15 minutes and cost under $0.50. Larger agents take longer and cost more, and the budget you type caps what it can spend. To open a pull request, you also need the [GitHub CLI](https://cli.github.com/) signed in.
 
 No key yet? [Try it free, with made-up results](#try-it-free-with-made-up-results).
 
 ## Where to start
 
-Point **audit** at an app that already calls AI models. It reads your code to find each step, tries other models on them, and gives you a report and the code changes to review. Bring your own test cases, or have them written for you.
+Point **audit** at an agent that already calls AI models. It reads your code to find each step, tries other models on them, and gives you a report and the code changes to review. Bring your own test cases, or have them written for you.
 
 ## What you get
 
@@ -81,7 +81,7 @@ model-selector plan examples/support-ticket-bot/design.md --offline --config exa
 
 Then open `.model-selector/plan/report.html` in your browser.
 
-## Run it on your app
+## Run it on your agent
 
 **1. Set your key.** For OpenRouter:
 
@@ -91,10 +91,10 @@ export OPENROUTER_API_KEY=your-key
 
 In PowerShell, use `$env:OPENROUTER_API_KEY="your-key"`. For Anthropic, set `ANTHROPIC_API_KEY` instead.
 
-**2. Run audit** on the folder that holds your app, with the environment from the practice run still active:
+**2. Run audit** on the folder that holds your agent, with the environment from the practice run still active:
 
 ```bash
-model-selector audit path/to/your-app
+model-selector audit path/to/your-agent
 ```
 
 **3. Answer the questions.** It asks for your budget and your accuracy and speed targets, shows what it will send and the approximate maximum cost, and asks whether you have your own test cases. Nothing is sent or spent without your yes.
