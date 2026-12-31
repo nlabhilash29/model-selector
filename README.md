@@ -8,6 +8,27 @@ It runs on your own computer. It asks before it spends money, and it never chang
 
 > **Alpha release.** Tried with OpenRouter, Anthropic and a LiteLLM proxy. Azure OpenAI and Gemini are experimental.
 
+## Quick start
+
+You need [Python](https://www.python.org/downloads/) 3.10 or newer, Git, an [OpenRouter](https://openrouter.ai/) API key, and an app that already calls AI models.
+
+```bash
+git clone https://github.com/nlabhilash29/model-selector
+cd model-selector
+python3 -m venv .venv
+source .venv/bin/activate
+pip install .
+export OPENROUTER_API_KEY=your-key
+cd path/to/your-app
+model-selector audit .
+```
+
+On Windows PowerShell, activate with `.venv\Scripts\activate` and set the key with `$env:OPENROUTER_API_KEY="your-key"`.
+
+A first run on our small sample apps took 10 to 15 minutes and cost under $0.50. Larger apps take longer and cost more, and the budget you type caps what it can spend. To open a pull request, you also need the [GitHub CLI](https://cli.github.com/) signed in.
+
+No key yet? [Try it free, with made-up results](#try-it-free-with-made-up-results).
+
 ## Where to start
 
 Point **audit** at an app that already calls AI models. It reads your code to find each step, tries other models on them, and gives you a report and the code changes to review. Bring your own test cases, or have them written for you.
