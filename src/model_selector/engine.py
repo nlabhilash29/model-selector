@@ -32,7 +32,7 @@ from model_selector.pii import case_for_sending
 from model_selector.providers.base import Provider, get_provider, render_prompt
 from model_selector.board import StepBoard
 from model_selector.interactive import report_progress
-from model_selector.screens import print_section
+from model_selector.screens import console_supports_unicode, print_section
 from model_selector.report.render import plain_model_name
 
 
@@ -542,7 +542,11 @@ def _run_candidate(
     unavailable: str | None = None
     timeouts_in_a_row = 0
     total_answers = len(cases) * max(1, repeats)
-    report_progress(0, total_answers)  # The bar shows from the start.
+    # Say what the count is made of, so 15 answers for 5 test cases is not a surprise.
+    times = "×" if console_supports_unicode() else "x"
+    noun = "case" if len(cases) == 1 else "cases"
+    unit = f" answers ({len(cases)} {noun} {times} {repeats})" if repeats > 1 else ""
+    report_progress(0, total_answers, unit)  # The bar shows from the start.
 
     for idx, case in enumerate(cases):
         if unavailable:

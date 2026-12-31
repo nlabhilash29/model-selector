@@ -437,13 +437,7 @@ def audit(
         )
     from model_selector.scanners.scan import scan_repos
 
-    from model_selector.interactive import progress_work
-
-    with progress_work("Reading your code…"):
-        sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
-    found_in = len({(site.repo, site.file) for site in sites})
-    if found_in:
-        chosen(f"Read your code: model calls found in {found_in} {'file' if found_in == 1 else 'files'}")
+    sites = scan_repos(repos) if len(repos) > 1 else scan_repo(repo)
     from model_selector.scanners.wrappers import declared_wrappers, manual_call_sites, scan_wrappers
 
     if declared_wrappers(cfg):
@@ -481,7 +475,7 @@ def audit(
             draft_flow(sites, repos, cfg=cfg, offline=False, design_text=design_text, out_dir=out_dir)
             flow = approve_flow(out_dir, previous=_saved_flow_ids(out_dir), sites=sites, repos=repos, cfg=cfg)
             kinds = len(flow.get("groups") or [])
-            if kinds:
+            if kinds and not flow.get("announced"):
                 chosen(f"List accepted: {kinds} {'kind' if kinds == 1 else 'kinds'} of work")
         except ApprovalRequired as exc:
             if "flow-send" in str(exc) or "flow" in str(exc):
@@ -678,33 +672,35 @@ def audit(
 
     asked_about_cases = test_plan is None
     own_cases = None
-    if test_plan is None:
+    if asked_about_cases:
         own_cases = _ask_about_own_cases(evals_dir)
         _mark_steps_with_own_cases(tasks, own_cases)
-        test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
-        tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
-    if not offline and not cfg.get("provider"):
-        from model_selector.providers.registry import list_configured
+    with _writing_line(asked_about_cases and not own_cases and not offline):
+        if asked_about_cases:
+            test_plan = _prepare_test_plan(tasks, out_dir, offline=offline, test_plan_path=None, cfg=cfg)
+            tasks, skipped_tasks = _keep_planned_tasks(tasks, test_plan)
+        if not offline and not cfg.get("provider"):
+            from model_selector.providers.registry import list_configured
 
-        keyed = [str(row.get("name")) for row in list_configured() if row.get("configured")]
-        if len(keyed) == 1:
-            cfg["provider"] = keyed[0]
-        elif keyed:
-            cfg["provider"] = "router"
-    if not offline and not cfg.get("judge_model") and cfg.get("reasoning_model"):
-        cfg["judge_model"] = _default_judge(cfg)
-        cfg["judge_provider"] = cfg.get("reasoning_provider") or cfg.get("provider")
-    if not asked_about_cases:
-        own_cases = _ask_about_own_cases(evals_dir)
-    cases_by_task = _add_own_cases(tasks, cases_by_task, own_cases)
-    for task in tasks:
-        if (task.custom or {}).get("has_own_cases"):
-            for key in (task.id, task.name, task.description):  # Their own cases are tested as they are.
-                (cfg.get("_suggested_cases") or {}).pop(key, None)
-            cases_by_task[task.id] = _without_written_cases(cases_by_task.get(task.id) or [])
-    cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
-    cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
-    cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
+            keyed = [str(row.get("name")) for row in list_configured() if row.get("configured")]
+            if len(keyed) == 1:
+                cfg["provider"] = keyed[0]
+            elif keyed:
+                cfg["provider"] = "router"
+        if not offline and not cfg.get("judge_model") and cfg.get("reasoning_model"):
+            cfg["judge_model"] = _default_judge(cfg)
+            cfg["judge_provider"] = cfg.get("reasoning_provider") or cfg.get("provider")
+        if not asked_about_cases:
+            own_cases = _ask_about_own_cases(evals_dir)
+        cases_by_task = _add_own_cases(tasks, cases_by_task, own_cases)
+        for task in tasks:
+            if (task.custom or {}).get("has_own_cases"):
+                for key in (task.id, task.name, task.description):  # Their own cases are tested as they are.
+                    (cfg.get("_suggested_cases") or {}).pop(key, None)
+                cases_by_task[task.id] = _without_written_cases(cases_by_task.get(task.id) or [])
+        cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
+        cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
+        cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
     edited = _load_edited_cases(out_dir, tasks)
     if edited:
         for task in tasks:
@@ -2017,12 +2013,22 @@ def _prepare_test_plan(
     return plan_doc
 
 
+_WRITING = "Choosing models and writing test cases…"
+_WRITING_HINT = "This usually takes 1 to 3 minutes. Next: you'll see the test plan and its cost."
+
+
+def _writing_line(writing_cases: bool):
+    """One running line from the last answer to the test plan, while cases are written and checked."""
+    if not writing_cases:
+        return nullcontext()
+    return progress_work(_WRITING, done_text=f"{tick()} Models chosen and test cases written", hint=_WRITING_HINT)
+
+
 def _live_candidate_plan(tasks: list[TaskSpec], cfg: dict[str, Any]) -> dict[str, Any]:
     if tasks and all((task.custom or {}).get("has_own_cases") for task in tasks):
         message, hint = "Choosing models…", "Next: you'll see the test plan and its cost."
     else:
-        message = "Choosing models and writing test cases…"
-        hint = "This usually takes 1 to 3 minutes. Next: you'll see the test plan and its cost."
+        message, hint = _WRITING, _WRITING_HINT
     with progress_work(message, hint=hint):
         return _live_candidate_plan_now(tasks, cfg)
 
