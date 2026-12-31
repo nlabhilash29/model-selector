@@ -1768,9 +1768,11 @@ def _run_plan_screen(
 
 def _cost_lines(cfg: dict[str, Any], total: float) -> list[str]:
     budget = cfg.get("budget_usd")
+    # Rounded up, so it matches the new budget offered below it.
+    shown = _money(_new_budget(total) if total >= 0.01 else total)
     if budget is None:
-        return [f"This test could cost up to {_money(total)}."]
-    lines = [f"This test could cost up to {_money(total)}. Your budget is ${float(budget):.2f}."]
+        return [f"This test could cost up to {shown}."]
+    lines = [f"This test could cost up to {shown}. Your budget is ${float(budget):.2f}."]
     if total > float(budget) + 1e-12:
         lines.append("The estimate is over the budget, so the test cannot start yet.")
     return lines
@@ -2962,6 +2964,9 @@ def _check_label_cases(tasks: list[TaskSpec], cases_by_task: dict[str, list], cf
 def _warn_unchecked_cases(task: TaskSpec, why: str) -> None:
     over = "budget" in why.lower() or "more than the" in why.lower()
     reason = "the budget does not cover the check" if over else "the check failed"
+    from model_selector.interactive import pause_progress
+
+    pause_progress()  # The warning gets its own line.
     print(
         f"Note: the test cases written for {task.name or task.id} were not checked, because {reason}. "
         "Read them before trusting the scores (type 'v' at the next screen).",
