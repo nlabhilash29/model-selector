@@ -34,6 +34,8 @@ HOSTS = {
     "api.anthropic.com": "anthropic",
     "api.groq.com": "groq",
 }
+# Decision models tested through any of these were called on OpenRouter.
+_DECISIONS_HOSTS = {"", "openrouter", "openrouter-decisions", "decisions", "litellm", "router", "auto"}
 LITELLM_PREFIXES = {"openrouter": "openrouter", "openai": "openai", "anthropic": "anthropic", "groq": "groq"}
 
 
@@ -49,6 +51,7 @@ class NotACall(Exception):
 class Target:
     provider: str
     model: str
+    decision: str = ""  # "yes_no" or "pick_one" when the model answers through the decisions request.
 
     @property
     def label(self) -> str:
@@ -77,9 +80,10 @@ class SiteChange:
     new_routing: str
     env_vars: list[str]
     request: dict[str, Any] = field(default_factory=dict)
+    decision: str = ""  # "yes/no" or "pick-one" when the call becomes a question to a decision model.
 
 
-def target_for(pick: dict[str, Any]) -> Target:
+def target_for(pick: dict[str, Any], task_type: str = "") -> Target:
     from model_selector.modelcheck import is_decision_candidate
     from model_selector.models import Candidate
     from model_selector.providers.model_ids import native_model_id
@@ -88,6 +92,10 @@ def target_for(pick: dict[str, Any]) -> Target:
     model = str(pick.get("model") or "")
     candidate = Candidate(id=str(pick.get("candidate_id") or ""), tier=str(pick.get("tier") or ""), model=model, provider=provider)
     if is_decision_candidate(candidate):
+        if task_type == "rank":
+            raise LeaveOut("The recommended model scores each option in a request of its own, so this call would have to be rewritten by hand.")
+        if task_type in {"yes_no", "pick_one"} and provider in _DECISIONS_HOSTS:
+            return Target("openrouter", native_model_id(model, "openrouter-decisions"), decision=task_type)
         raise LeaveOut(
             "The recommended model answers yes/no and pick-one questions through a different kind of request, "
             "so this call would have to be rewritten by hand."

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from model_selector.current_models import is_retired, newer_version, same_model
 from model_selector.report import render as r
 
 _PASS = 0.8
@@ -53,19 +54,20 @@ def _model(value: Any, tier: Any = None) -> str:
     return r.plain_model_name(value, tier) if value else "-"
 
 
-def _same_model(left: Any, right: Any) -> bool:
-    def key(value: Any) -> str:
-        return str(value or "").split("/")[-1].strip().lower().replace(".", "-")
-
-    return bool(left) and key(left) == key(right)
-
-
 def _sites(task: dict[str, Any]) -> list[dict[str, Any]]:
     return [site for site in (task.get("evidence") or {}).get("call_sites") or [] if isinstance(site, dict)]
 
 
 def current_model(task: dict[str, Any]) -> str:
     return next((str(site["model"]) for site in _sites(task) if site.get("model")), "")
+
+
+def _gone(task: dict[str, Any]) -> bool:
+    return is_retired(current_model(task))
+
+
+def _now(task: dict[str, Any]) -> str:
+    return _model(current_model(task)) + (" (retired)" if _gone(task) else "")
 
 
 def _files(task: dict[str, Any]) -> str:
@@ -90,9 +92,9 @@ def verdict(task: dict[str, Any]) -> dict[str, str]:
         chosen = next((row for row in rows if row.get("candidate_id") == pick.get("candidate_id")), {})
         score = _number(chosen.get("quality"))
         why = f"{score * 100:.0f}% correct" if score is not None else "Met the target"
-        if _same_model(model, current_model(task)):
+        if same_model(model, current_model(task)):
             return {"use": _model(model, pick.get("tier")), "why": why + ". This is what you use now.", "tag": "Keep your model", "kind": "none"}
-        tag = "Switch" if current_model(task) else "Use this"
+        tag = "Replace" if _gone(task) else "Switch" if current_model(task) else "Use this"
         return {"use": _model(model, pick.get("tier")), "why": why, "tag": tag, "kind": "good"}
     if r._answers_varied(task):
         score = f"Scored {best * 100:.0f}%, but gave" if best is not None else "A model scored well but gave"
@@ -101,6 +103,8 @@ def verdict(task: dict[str, Any]) -> dict[str, str]:
         why = f"Best model got {best * 100:.0f}%; you asked for {target * 100:.0f}%"
     else:
         why = "No model met your targets."
+    if _gone(task):
+        return {"use": "No pick", "why": why, "tag": "Replace", "kind": "warn"}
     return {"use": "No pick", "why": why, "tag": "No change suggested", "kind": "none"}
 
 
@@ -114,7 +118,7 @@ def _summary(decisions: list[dict[str, Any]], untestable: set[str] = frozenset()
         backup = f"<br><small>Backup: {_e(_model(fallback))}</small>" if (task.get("pick") or {}).get("model") and fallback and _model(fallback) != _model((task.get("pick") or {}).get("model")) else ""
         files = f"<br><small>{_e(_files(task))}</small>" if _files(task) else ""
         missing = "<br><small>not offered on your connections, so not tested</small>" if str(task.get("task_id")) in untestable else ""
-        now = f"<td>{_e(_model(current_model(task)))}{missing}</td>" if with_current else ""
+        now = f"<td>{_e(_now(task))}{missing}</td>" if with_current else ""
         evidence = task.get("evidence") or {}
         speed = _speed_cell(evidence.get("pick_latency_p50_ms"), evidence.get("latency_budget_ms")) if (task.get("pick") or {}).get("model") else "-"
         body.append(
@@ -124,29 +128,56 @@ def _summary(decisions: list[dict[str, Any]], untestable: set[str] = frozenset()
     return f"<div class='box'><table><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table></div>"
 
 
-def _changes(decisions: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:
+def _checked_steps(run: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """What the pull request can hold, worked out from the code before this report was written."""
+    return {str(step.get("step_id")): step for step in (run.get("pull_request") or {}).get("steps") or []}
+
+
+def _changes(decisions: list[dict[str, Any]], checked: dict[str, dict[str, Any]]) -> list[tuple[str, str, str, str, str]]:
     found = []
     for number, task in enumerate(decisions, start=1):
         pick = (task.get("pick") or {}).get("model")
-        now = current_model(task)
-        if pick and now and verdict(task)["tag"] == "Switch":
-            found.append((f"{number}. {step_name(task)}", _model(now), _model(pick), _files(task)))
+        step_id = str(task.get("task_id") or "")
+        step = checked.get(step_id) or {}
+        if pick and (verdict(task)["tag"] in {"Switch", "Replace"} or (step.get("offered") and step.get("old_model"))):
+            now = _now(task) if current_model(task) else _model(step.get("old_model"))
+            found.append((f"{number}. {step_name(task)}", now, _model(pick), _files(task), step_id))
     return found
 
 
-def _change_box(decisions: list[dict[str, Any]]) -> str:
-    changes = _changes(decisions)
+def _change_list(changes: list[tuple[str, str, str, str, str]], reasons: dict[str, str]) -> str:
+    items = []
+    for step, old, new, files, step_id in changes:
+        where = f" <small>({_e(files)})</small>" if files else ""
+        why = f"<br><small>{_e(reasons[step_id])}</small>" if reasons.get(step_id) else ""
+        items.append(f"<li><b>{_e(step)}</b>: {_e(old)} → <b>{_e(new)}</b>{where}{why}</li>")
+    return f"<ul>{''.join(items)}</ul>"
+
+
+def _change_box(run: dict[str, Any], decisions: list[dict[str, Any]]) -> str:
+    checked = _checked_steps(run)
+    changes = _changes(decisions, checked)
     if not changes:
         return ""
-    items = "".join(
-        f"<li><b>{_e(step)}</b>: {_e(old)} → <b>{_e(new)}</b>" + (f" <small>({_e(files)})</small>" if files else "") + "</li>"
-        for step, old, new, files in changes
-    )
-    noun = "change" if len(changes) == 1 else "changes"
-    return (
-        f"<div class='box'><b>Ready for a pull request: {len(changes)} {noun}</b><ul>{items}</ul>"
-        "Type <code>p</code> in the terminal to prepare it. Review the test cases below first.</div>"
-    )
+    if not checked:  # The code was not looked at, so nothing is said about a pull request.
+        return f"<div class='box'><b>Recommended changes: {len(changes)}</b>{_change_list(changes, {})}</div>"
+    ready = [row for row in changes if (checked.get(row[4]) or {}).get("offered")]
+    by_hand = [row for row in changes if row not in ready]
+    boxes = ""
+    if ready:
+        noun = "change" if len(ready) == 1 else "changes"
+        boxes += (
+            f"<div class='box'><b>Ready for a pull request: {len(ready)} {noun}</b>{_change_list(ready, {})}"
+            "Type <code>p</code> in the terminal to prepare it. Each change is tried with one small request first, "
+            "and left out if that fails. Review the test cases below first.</div>"
+        )
+    if by_hand:
+        reasons = {step_id: str(step.get("reason") or "") for step_id, step in checked.items()}
+        boxes += (
+            f"<div class='box'><b>Recommended, but you need to change the code yourself: {len(by_hand)}</b>"
+            f"{_change_list(by_hand, reasons)}</div>"
+        )
+    return boxes
 
 
 def _plain_answer(value: Any) -> str:
@@ -215,13 +246,16 @@ def _step(number: int, task: dict[str, Any]) -> str:
     evidence = task.get("evidence") or {}
     target = evidence.get("latency_budget_ms") or task.get("max_latency_ms")
     now = current_model(task)
+    newer = newer_version(now)
     rows = []
     for row in evidence.get("candidates") or []:
         name = row.get("model") or row.get("candidate_id")
         score = _number(row.get("quality"))
         notes = []
-        if _same_model(name, now):
+        if same_model(name, now):
             notes.append("your current model")
+        elif newer and same_model(name, newer):
+            notes.append(f"newer version of {_model(now)}, which is retired")
         if row.get("pruned"):
             notes.append(f"stopped early after {row.get('n_scored') or row.get('n_cases')} answers")
         label = _e(_model(name, row.get("tier"))) + (f"<br><small>{_e('; '.join(notes))}</small>" if notes else "")
@@ -249,7 +283,7 @@ def _step(number: int, task: dict[str, Any]) -> str:
 def render_page(run: dict[str, Any], *, title: str) -> str:
     decisions = run.get("decisions") or []
     budget = run.get("budget") or {}
-    changes = _changes(decisions)
+    changes = _changes(decisions, _checked_steps(run))
     picked = sum(1 for task in decisions if (task.get("pick") or {}).get("model"))
     if any(current_model(task) for task in decisions):
         headline = f"{len(changes)} of {len(decisions)} steps have a suggested model change."
@@ -299,7 +333,7 @@ summary {{ cursor: pointer; color: #1b5fc1; margin-top: 12px; }}
 {r._html_not_tested(run)}
 {r._html_check_cases(run)}
 {_summary(decisions, {str(row.get("task_id")) for row in (run.get("test_plan") or {}).get("tasks") or [] if row.get("current_unavailable")})}
-{_change_box(decisions)}
+{_change_box(run, decisions)}
 <h2>Details per step</h2>
 {steps}
 <details class="box"><summary>Settings for this run</summary><p>{_e(money)}</p>{settings}</details>

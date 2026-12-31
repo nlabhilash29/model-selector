@@ -9,6 +9,9 @@
 - Every wait shows a running line; each model shows how many answers it has given. A model that does not answer twice in a row is dropped.
 - Your current model is tested alongside the others.
 - The pull request screen shows each change, lets you leave steps out, and ends with a link.
+- A step that a decision model does best can now go in the pull request, for yes/no and pick-one steps in Python code that uses OpenAI's or Anthropic's library. The pull request adds a small file, `ask_decision.py`, that sends the question.
+- The report counts only the changes a pull request can hold, and lists the ones you need to make yourself.
+- If the model your code uses needs a key that is not connected, the Models screen asks for that key first. A retired model is compared through its newer version.
 - `model-selector --version`; version 0.1.1.
 - Rules defined elsewhere in the code, and JavaScript backtick prompts, are now read into each step's prompt.
 - A mistyped answer asks again instead of ending the run. Another round of models works offline and updates the saved decisions.

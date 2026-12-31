@@ -29,6 +29,8 @@ def screen_lines(changes: Any, left_out_by_you: set[str]) -> list[str]:
             lines.append(f"  - {number}. {step.name}: left out by you")
         elif step.offered:
             lines.append(f"  {tick()} {number}. {step.name}: {_change_text(step)}")
+            if getattr(step, "question", ""):
+                lines.append(f"        your code will send a {step.question} question instead of a chat message")
             if step.new_routing and step.old_routing and step.new_routing != step.old_routing:
                 lines.append(f"        requests will go to {step.new_routing} instead of {step.old_routing}")
         else:

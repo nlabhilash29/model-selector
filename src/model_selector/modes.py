@@ -726,6 +726,7 @@ def audit(
     run["ranking"] = cfg.get("ranking")
     _attach_scenario_tables(run, Path(repo), out_dir, logs_approved=bool(logs))
     _save_answers(out_dir, run)
+    _note_offered_changes(run, Path(repo), decisions_path)
     reports = write_report(out_dir, run, title="Audit report")
     save_run(out_dir, run)
     _print_terminal_report(run, reports)
@@ -1733,7 +1734,8 @@ def _run_plan_screen(
             provider = str(cand.get("provider") or suggestion.get("provider") or "")
             tier = cand.get("tier") or cand.get("class")
             shown_model = plain_model_name(model, str(tier) if tier is not None else None, provider)
-            models.append(shown_model + (" (your current model)" if suggestion.get("role") == "current" else ""))
+            newer = suggestion.get("replaces") and f" (newer version of {plain_model_name(suggestion['replaces'])}, which is retired)"
+            models.append(shown_model + (newer or " (your current model)" if suggestion.get("role") == "current" else ""))
         agents = []
         for site in task.call_sites or []:
             agent = str(site.get("agent") or "")
@@ -3191,36 +3193,32 @@ def _current_model_candidate(task: TaskSpec) -> dict[str, Any] | None:
     named = next((str(site["model"]) for site in task.call_sites or [] if isinstance(site, dict) and site.get("model")), "")
     if not named:
         return None
-    reachable = _reachable_providers()
-    vendor = "anthropic" if "claude" in named else "openai" if named.startswith(("gpt", "o1", "o3", "o4")) else ""
-    found: tuple[str, str] | None = None
-    if "openrouter" in reachable:
-        for model in (named, f"{vendor}/{named}" if vendor and "/" not in named else named):
-            if "/" in model and _model_on_openrouter(model):
-                found = (model, "openrouter")
-                break
-    if found is None and vendor and vendor in reachable:
-        found = (named.split("/")[-1], vendor)
-    if found is None:
+    from model_selector.current_models import is_retired, route_for
+
+    route = route_for(named, _reachable_providers())
+    if route is None:
         return None
-    model, provider = found
+    model, provider = route.model, route.provider
     return {
         "model": model,
         "provider": provider,
         "role": "current",
-        "why": "This is what the step uses now.",
+        "replaces": named if is_retired(named) else "",
+        "why": "This is the newer version of the retired model the step uses now." if is_retired(named) else "This is what the step uses now.",
         "candidate": {"id": f"{task.id}:current:{model}", "model": model, "provider": provider, "tier": "frontier", "max_tokens": 1024},
     }
 
 
 def _with_current_model(task: TaskSpec, kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from model_selector.current_models import same_model
+
     current = _current_model_candidate(task)
     if current is None:
         return kept
-    name = current["model"].split("/")[-1]
     for item in kept:
-        if str((item.get("candidate") or {}).get("model") or item.get("model") or "").split("/")[-1] == name:
+        if same_model((item.get("candidate") or {}).get("model") or item.get("model"), current["model"]):
             item["role"] = "current"
+            item["replaces"] = current["replaces"]
             return kept
     return [current, *kept]
 
@@ -3847,6 +3845,18 @@ def _offer_pull_request(run: dict[str, Any], *, repo: Path, out_dir: Path, decis
     offer(run, repo=repo, out_dir=out_dir, decisions_path=decisions_path)
 
 
+def _note_offered_changes(run: dict[str, Any], repo: Path, decisions_path: Path) -> None:
+    """Record which changes a pull request can hold, for the report. Reads the code only; nothing is sent."""
+    from model_selector.safe_pr import prepare
+
+    run.pop("pull_request", None)
+    try:
+        changes = prepare(run, repo, decisions_path=decisions_path, check=False)
+    except Exception:  # noqa: BLE001 — the report then makes no promise about a pull request
+        return
+    run["pull_request"] = {"repo": str(repo), "steps": [step.to_dict() for step in changes.steps]}
+
+
 def _safe_changes(
     run: dict[str, Any], *, repo: Path, decisions_path: Path, exclude: set[str] | None = None, quiet: bool = False
 ):
@@ -4186,6 +4196,8 @@ def _start_another_round(
             quality_bar=cfg.get("quality_bar"),
         )
         _save_answers(Path(out_dir), run)
+        if run.get("pull_request"):
+            _note_offered_changes(run, Path(run["pull_request"]["repo"]), Path(out_dir) / "model-decisions.yaml")
         write_report(Path(out_dir), run, title="Audit report")
         save_run(Path(out_dir), run)
         _print_terminal_report(run, {"markdown": str(Path(out_dir) / "report.md")})
