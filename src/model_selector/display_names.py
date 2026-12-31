@@ -114,6 +114,7 @@ def finalize_display_name(name: str) -> str:
     text = re.sub(r"\bGPT[- ](\d+(?:\.\d+)?)[- ](\d)\b", r"GPT-\1.\2", text)
     text = re.sub(r"\bGPT[- ](\d+o)\b", r"GPT-\1", text)
     text = re.sub(r"\b(GPT-\d+o) Mini\b", r"\1 mini", text)
+    text = re.sub(r"\b(Claude(?: [A-Z][a-z]+)?) (\d) (\d)\b", r"\1 \2.\3", text)
     text = re.sub(r"\bAi\b", "AI", text)
     text = re.sub(r"\bLlm\b", "LLM", text)
     text = re.sub(r"\bO(\d[\w.-]*)", r"o\1", text)

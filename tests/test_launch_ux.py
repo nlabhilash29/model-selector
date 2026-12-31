@@ -54,7 +54,7 @@ def test_all_connected_services_are_listed_and_more_can_be_added(monkeypatch, ca
 
 
 def test_the_running_line_shows_how_far_it_is():
-    text = meter_text("  Model", 20, {"done": 10, "total": 15, "last": 100.0}, 101.0)
+    text = meter_text("  Model", 20, {"done": 10, "total": 15, "last": 100.0, "eta": 111.0}, 101.0)
     assert "10 of 15" in text and "left" in text
     assert "waiting" in meter_text("  Model", 90, {"done": 1, "total": 15, "last": 0.0}, 90.0)
 
@@ -89,7 +89,7 @@ def test_a_current_model_that_is_no_longer_offered_is_named(monkeypatch):
     task = TaskSpec(id="s", name="Classify", task_type="pick_one", choices=["a", "b"])
     plan = {"tasks": [{"task_id": "s", "suggestions": [], "current_unavailable": "anthropic/claude-sonnet-4"}]}
     screen, _total = modes._run_plan_screen({"budget_usd": 1.0, "offline": True}, [task], plan, {"s": []})
-    assert "not offered on your connections" in " ".join(screen.split())
+    assert "Notes" not in screen  # The test screen has no notes; the report says which model was not compared.
 
 
 def test_a_step_whose_only_model_was_stopped_early_is_not_called_thin():
@@ -254,3 +254,127 @@ def test_the_budget_question_refuses_a_number_that_is_not_one(monkeypatch):
 
     left = _answers(monkeypatch, "nan", "-1", "0.50")
     assert ensure_run_settings({}, interactive=True)["budget_usd"] == 0.5 and not left
+
+
+def test_the_time_left_counts_down_and_never_climbs():
+    from model_selector import interactive
+
+    interactive._METER.clear()
+    interactive._METER.update(done=0, total=0, last=0.0, started=0.0)
+    meter = {"done": 3, "total": 9, "last": 58.0, "eta": 58.0 + 58.0 / 3 * 6}
+    first = meter_text("m", 60, meter, 60.0)
+    later = meter_text("m", 70, meter, 70.0)
+    assert "~115s left" in first and "~105s left" in later
+    assert "waiting for the model" in meter_text("m", 200, meter, 200.0)
+    interactive._METER.clear()
+
+
+def test_a_file_with_enough_cases_means_none_are_written_for_that_step(monkeypatch):
+    from model_selector import modes, reasoner
+    from model_selector.models import EvalCase, TaskSpec
+
+    monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: False)
+    tasks = [TaskSpec(id="a", name="A", task_type="writing"), TaskSpec(id="b", name="B", task_type="writing")]
+    imported = [EvalCase(id=str(n), task_id="A", input=f"in {n}", expected=f"out {n}") for n in range(2)]
+    modes._mark_steps_with_own_cases(tasks, (imported, "cases"))
+    assert tasks[0].custom.get("has_own_cases") and not tasks[1].custom.get("has_own_cases")
+    prompt = reasoner._suggest_all_prompt(tasks, {"models": []}, {})
+    assert prompt.count('"cases_needed": false') == 1
+
+
+def test_accepting_a_new_budget_rounds_up_to_the_cent():
+    from model_selector.modes import _cost_lines, _new_budget
+
+    assert _new_budget(1.3349) == 1.34 and _new_budget(1.34) == 1.34
+    assert _cost_lines({"budget_usd": 1.0}, 1.34) == [
+        "This test could cost up to $1.34. Your budget is $1.00.",
+        "The estimate is over the budget, so the test cannot start yet.",
+    ]
+
+
+def test_the_new_budget_leaves_room_for_the_whole_test(monkeypatch):
+    from model_selector import callguard, modes
+
+    monkeypatch.setattr(callguard, "_SPENT", 0.083)
+    monkeypatch.setattr(modes, "_fit_plan", lambda *a: (0, 0.0, None))
+    monkeypatch.setattr(modes, "_cheaper_plan", lambda *a: None)
+    label = dict(modes._plan_screen_actions({"budget_usd": 0.1}, [], {}, {}, 0.12))["y"]
+    assert label == "accept a new budget of $0.21 (it includes what planning already cost) and run the test"
+    assert modes._accepted_budget(0.12) - 0.083 >= 0.12
+    monkeypatch.setattr(callguard, "_SPENT", 0.0)
+    assert dict(modes._plan_screen_actions({"budget_usd": 0.1}, [], {}, {}, 0.12))["y"] == "accept a new budget of $0.12 and run the test"
+
+
+def test_a_second_ctrl_c_does_not_leave_the_output_wrapped(monkeypatch):
+    import sys
+
+    from model_selector import board
+
+    monkeypatch.setattr(board, "can_redraw", lambda rows: True)
+    before = (sys.stdout, sys.stderr)
+    with pytest.raises(KeyboardInterrupt):
+        with board.StepBoard(["A"]) as live:
+            stop = KeyboardInterrupt()
+            monkeypatch.setattr(live, "redraw", lambda: (_ for _ in ()).throw(stop))
+    kept = (sys.stdout, sys.stderr)
+    sys.stdout, sys.stderr = before
+    assert kept == before
+
+
+def test_a_step_with_its_own_cases_gets_no_template_case(tmp_path, monkeypatch):
+    """The whole run up to the test plan, with a file that covers the only step."""
+    import json
+
+    from model_selector import modes
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(
+        "from openai import OpenAI\n\nclient = OpenAI()\n\n\ndef classify(ticket):\n"
+        '    prompt = "Classify the ticket. Pick one: billing, bug, how_to.\\n\\n" + ticket\n'
+        '    return client.chat.completions.create(model="gpt-4o", messages=[{"role": "user", "content": prompt}])\n',
+        encoding="utf-8",
+    )
+    config = tmp_path / "model-selector.yaml"
+    config.write_text("ranking:\n  priority: accuracy\n  limits: {accuracy: hard, cost: soft, latency: soft}\ntargets:\n  default: {accuracy: 0.8, latency_ms: 2000}\n", encoding="utf-8")
+    own = tmp_path / "mine.jsonl"
+    labels = ["billing", "bug", "how_to"]
+    own.write_text("\n".join(json.dumps({"input": f"my case {n}", "expected": labels[n % 3]}) for n in range(6)), encoding="utf-8")
+    monkeypatch.setattr(modes, "_ask_about_own_cases", lambda evals_dir: (modes._read_golden_cases(own), own.stem))
+    seen = {}
+
+    class Reached(Exception):
+        pass
+
+    def stop(cases_by_task, tasks):
+        seen.update(cases_by_task)
+        raise Reached
+
+    monkeypatch.setattr(modes, "_check_label_cases", lambda tasks, cases, cfg: stop(cases, tasks))
+    with pytest.raises(Reached):
+        modes.audit(repo, out_dir=tmp_path / "out", config_path=config, offline=True, budget=1.0)
+    (cases,) = seen.values()
+    assert [case.source for case in cases] == ["imported"] * 6
+
+
+def test_a_retired_model_with_no_pick_asks_the_person_to_review():
+    from model_selector.report.page import verdict
+
+    task = {
+        "pick": {},
+        "evidence": {"quality_bar": 0.8, "candidates": [{"quality": 0.73}], "call_sites": [{"model": "anthropic/claude-sonnet-4"}]},
+    }
+    shown = verdict(task)
+    assert shown["use"] == "No model reached 80%. Choose a model yourself; the current one is retired."
+    assert shown["tag"] == "Needs your review"
+
+
+def test_the_pull_request_warns_about_tests_that_use_a_rewritten_call():
+    from model_selector.safe_pr import StepChange, _tests_using
+    from model_selector.pr_screen import screen_lines
+
+    sources = {"policy.py": "", "tests/test_agent.py": 'load("policy")', "other.py": "import policy", "tests/test_b.py": "import other"}
+    assert _tests_using("policy.py", sources) == ["tests/test_agent.py"]
+    step = StepChange(step_id="s", name="Check", status="works", new_model="liquid/d1.3", question="yes/no", tests=["tests/test_agent.py"])
+    changes = type("Changes", (), {"steps": [step]})()
+    assert any("tests/test_agent.py" in line and "update them" in line for line in screen_lines(changes, set()))

@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from model_selector.current_models import same_model
 from model_selector.safe_pr_targets import KEYS, Edit, LeaveOut, NotACall, SiteChange, Target, request_key, target_for
 
 WORKS = "works"
@@ -27,6 +28,7 @@ NOT_CHECKED = "not_checked"
 PURPOSE = "change check"
 MAX_CHECK_USD = 0.01  # Per step.
 _CHECK_REPLY_TOKENS = 1024
+_PYTHON_ONLY = "The recommended model needs a different kind of request, and the tool can only write it into Python code so far."
 _JS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 
 
@@ -46,6 +48,8 @@ class StepChange:
     files: list[str] = field(default_factory=list)
     env_vars: list[str] = field(default_factory=list)
     cost_usd: float = 0.0  # What the test request cost.
+    question: str = ""  # "yes/no" or "pick-one" when the code will ask a decision model instead of sending a chat message.
+    tests: list[str] = field(default_factory=list)  # Test files that use a file whose kind of call changes.
 
     @property
     def offered(self) -> bool:
@@ -70,6 +74,8 @@ class SafeChanges:
         self.practice = practice  # Pretend models only: names are changed, nothing is redirected or tried.
         self.steps: list[StepChange] = []
         self.patch = ""
+        self.new_files: list[str] = []
+        self.still_connected: list[str] = []  # Files that ask a decision model but keep their old connection.
         self._tasks = tasks
         self._outcomes: dict[str, _Outcome] = {}
         self._costs: dict[str, float] = {}
@@ -187,13 +193,13 @@ def _build(changes: SafeChanges, *, exclude: set[str], check: bool, on_step=None
                 raise LeaveOut("A simple rule is enough for this step, so there is no model to change.")
             if not pick.get("model"):
                 raise LeaveOut(_no_pick_reason(task))
-            if step.old_model and step.old_model.split("/")[-1].lower() == str(pick.get("model")).split("/")[-1].lower():
+            if same_model(step.old_model, pick.get("model")):
                 raise LeaveOut("The best model is the one it already uses, so nothing changes.")
             if changes.practice:
                 continue
             if _pretend(pick):
                 raise LeaveOut("This step was only tested with a pretend model.")
-            targets[step.step_id] = target_for(pick)
+            targets[step.step_id] = target_for(pick, str(task.get("task_type") or ""))
             if not sites:
                 raise LeaveOut("The tool did not find the call for this step in this repository.")
         except LeaveOut as exc:
@@ -242,25 +248,29 @@ def _sites(task: dict[str, Any]) -> list[dict[str, Any]]:
 def _plan_until_stable(changes: SafeChanges, targets: dict[str, Target], by_id: dict[str, StepChange]) -> dict[str, list[SiteChange]]:
     """Plan the steps together. Dropping one can change how the others must be edited, so repeat."""
     while True:
-        planned, reasons, patch = _plan(changes, targets)
+        planned, reasons, patch, new_files, still_connected = _plan(changes, targets)
         if not reasons:
             break
         for step_id, reason in reasons.items():
             _leave_out(by_id[step_id], reason)
             targets.pop(step_id, None)
     changes.patch = patch
+    changes.new_files = new_files
+    changes.still_connected = still_connected
     for step_id, site_changes in planned.items():
         step = by_id[step_id]
         step.old_model = site_changes[0].old_model
         step.new_model = targets[step_id].model
         step.old_routing = " and ".join(dict.fromkeys(change.old_routing for change in site_changes))
         step.new_routing = site_changes[0].new_routing
+        step.question = site_changes[0].decision
         step.env_vars = sorted({name for change in site_changes for name in change.env_vars})
     return planned
 
 
-def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, list[SiteChange]], dict[str, str], str]:
+def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, list[SiteChange]], dict[str, str], str, list[str], list[str]]:
     from model_selector.pathsafety import PathEscape, inside
+    from model_selector.safe_pr_decision import NEW_FILE_REASON, add_helper_import, helper_path, helper_source, helper_state, remove_old_connections
     from model_selector.safe_pr_js import finish_js, plan_js
     from model_selector.safe_pr_python import finish_python, plan_python
 
@@ -282,6 +292,8 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
             by_file.setdefault(rel, []).append({"step": step_id, "site": site, "target": targets[step_id], "sample": _sample(task)})
     planned: dict[str, list[SiteChange]] = {}
     patches = []
+    new_files: list[str] = []
+    still_connected: list[str] = []
     files = _RepoText(repo)
     for rel, items in sorted(by_file.items()):
         try:
@@ -299,11 +311,18 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
                 source, items, other_lines=lines, used_elsewhere=files.checker(rel), litellm_settings=files.sets_litellm_address()
             )
         elif suffix in _JS:
-            results = plan_js(source, items, other_lines=lines, used_elsewhere=files.checker(rel))
+            asked = [item for item in items if not item["target"].decision]
+            planned_js = iter(plan_js(source, asked, other_lines=lines, used_elsewhere=files.checker(rel)))
+            results = [LeaveOut(_PYTHON_ONLY) if item["target"].decision else next(planned_js) for item in items]
         else:
             results = [LeaveOut("The tool cannot change this kind of file.") for _ in items]
         edits: list[Edit] = []
+        helper = helper_state(repo, rel) if any(item["target"].decision for item in items) else ""
+        asks = False
+        moved: list[SiteChange] = []
         for item, result in zip(items, results):
+            if helper == "taken" and isinstance(result, SiteChange) and result.decision:
+                result = LeaveOut(NEW_FILE_REASON)
             if isinstance(result, NotACall):
                 continue
             if isinstance(result, Exception):
@@ -311,8 +330,17 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
                 continue
             planned.setdefault(item["step"], []).append(result)
             edits += result.edits
+            moved.append(result)
+            asks = asks or bool(result.decision)
+            if result.decision:
+                for step in changes.steps:
+                    if step.step_id == item["step"]:
+                        step.tests = sorted(set(step.tests) | set(_tests_using(rel, files.files())))
         try:
             updated = _apply_edits(source, edits)
+            if asks:
+                updated = add_helper_import(updated, repo, rel)
+                updated, kept = remove_old_connections(updated, moved, rel, files.files())
             updated = finish_python(updated) if suffix == ".py" else finish_js(updated)
         except Exception:  # noqa: BLE001 — never offer code that may not run
             for item in items:
@@ -320,6 +348,11 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
             continue
         if updated != source:
             patches.append(_diff(rel, source, updated))
+        if asks and kept:
+            still_connected.append(rel)
+        if asks and helper == "missing" and helper_path(rel) not in new_files:
+            new_files.append(helper_path(rel))
+    patches += [_new_file(name, helper_source()) for name in new_files]
     for step_id in targets:
         if step_id in reasons:
             continue
@@ -327,7 +360,7 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
             reasons[step_id] = "The tool did not find the call for this step in this repository."
         elif not any(change.edits for change in planned[step_id]):
             reasons[step_id] = "Your code already uses this model."
-    return planned, reasons, "".join(patches)
+    return planned, reasons, "".join(patches), new_files, still_connected
 
 
 def _apply_edits(source: str, edits: list[Edit]) -> str:
@@ -340,6 +373,11 @@ def _apply_edits(source: str, edits: list[Edit]) -> str:
         pieces += [source[position : edit.start], edit.text]
         position = edit.end
     return "".join([*pieces, source[position:]])
+
+
+def _new_file(name: str, text: str) -> str:
+    lines = text.splitlines()
+    return f"--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
 
 
 def _diff(rel: str, before: str, after: str) -> str:
@@ -450,6 +488,8 @@ def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, f
     key = env_key(request["key_env"])
     if not key:
         return _Outcome(False, f"{request['key_env']} is not set on this computer, so the change could not be tried out."), 0.0
+    if request["shape"] == "decision":
+        return _try_decision(request, key, limit_usd)
     price_in, price_out = _prices(provider, model)
     candidate = Candidate(
         id=PURPOSE, tier="frontier", model=model, provider=provider, input_cost_per_mtok=price_in * 1e6, output_cost_per_mtok=price_out * 1e6
@@ -496,6 +536,64 @@ def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, f
         return _Outcome(False, _failure_reason(error, request["key_env"])), cost
     problem = _unreadable(request["shape"], data, shortened)
     return _Outcome(not problem, problem), cost
+
+
+def _try_decision(request: dict[str, Any], key: str, limit_usd: float) -> tuple[_Outcome, float]:
+    """The same, for a decision model. The new file's own code reads the reply."""
+    from model_selector.ask_decision_template import read_answer
+    from model_selector.callguard import call_estimate, call_purpose, current_purpose, guard_model_call, log_call
+    from model_selector.models import Candidate, ModelOutput
+    from model_selector.pii import scrub
+    from model_selector.pricing import token_prices
+    from model_selector.providers.http_util import post_json
+    from model_selector.providers.registry import _charge
+    from model_selector.secrets import redact_text
+
+    decision = request["body"]["questions"]["decision"]
+    body = {
+        **request["body"],
+        "state": redact_text(scrub(request["body"]["state"])),
+        "questions": {"decision": {**decision, "instructions": redact_text(scrub(decision["instructions"]))}},
+    }
+    # These models send back the answer alone, so the reply costs next to nothing.
+    candidate = Candidate(id=PURPOSE, tier="decision", model=body["model"], provider=request["provider"], supports_decisions=True)
+    price_in, price_out = token_prices(candidate)
+    price_in = max(price_in, 0.25)  # Above the dearest decision model listed when this was written.
+    estimate = ((len(str(body)) // 3 + 50) * price_in + 20 * price_out) / 1e6
+    if estimate > limit_usd:
+        return _Outcome(False, "This model costs too much to try out for under a cent."), 0.0
+    data: dict[str, Any] = {}
+    problem = ""
+    with call_purpose("change check"), call_estimate(estimate):
+        try:
+            approval = guard_model_call(candidate)
+        except RuntimeError as exc:
+            return _Outcome(False, _not_sent_reason(str(exc))), 0.0
+        try:
+            data = post_json(request["url"], _headers(request, key), body)
+        except RuntimeError as exc:
+            problem = str(exc)
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        reported = usage.get("cost")
+        output = ModelOutput(
+            input_tokens=int(usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("output_tokens") or 0),
+            cost_usd=float(reported or 0.0) if isinstance(reported, (int, float)) else 0.0,
+            cost_reported=isinstance(reported, (int, float)),
+            error=problem or None,
+        )
+        cost = _charge(candidate, output, estimate)
+        try:
+            log_call(model=candidate.model, provider=candidate.provider, purpose=current_purpose(), approval_id=approval, cost_usd=cost)
+        except RuntimeError:
+            pass  # As above: this answer still counts, and the next request is refused.
+    if problem:
+        return _Outcome(False, _failure_reason(problem, request["key_env"])), cost
+    try:
+        read_answer(data, request["options"])
+    except RuntimeError:
+        return _Outcome(False, "A test request with the new model did not come back with a clear answer."), cost
+    return _Outcome(True), cost
 
 
 def _headers(request: dict[str, Any], key: str) -> dict[str, str]:
@@ -617,13 +715,36 @@ def _plain_change(step: StepChange) -> str:
     text = f"{old} to {plain_model_name(step.new_model)}"
     if step.new_routing and step.old_routing and step.new_routing != step.old_routing:
         text += f", sent to {step.new_routing} instead of {step.old_routing}"
+    if step.question:
+        text += f", as {_question_words(step)} instead of a chat message"
     return text
+
+
+def _question_words(step: StepChange) -> str:
+    return f"a {step.question} question"
 
 
 def _checked_text(changes: SafeChanges, step: StepChange) -> str:
     if step.status == WORKS:
         return "A test request worked."
     return "Practice run, so nothing was tried out." if changes.practice else "Not tried out yet."
+
+
+def _tests_using(rel: str, sources: Any) -> list[str]:
+    """Test files that import the changed file. Tests that fake the old call will not fake the new one."""
+    name = re.compile(rf"\b{re.escape(Path(rel).stem)}\b")
+    found = []
+    for other, source in sources.items():
+        path = Path(other)
+        is_test = {"tests", "test"} & set(path.parts[:-1]) or path.name.startswith("test_") or ".test." in path.name or path.stem.endswith("_test")
+        if other != rel and is_test and name.search(source):
+            found.append(other)
+    return sorted(found)
+
+
+def tests_warning(step: StepChange) -> str:
+    named = ", ".join(step.tests)
+    return f"tests in {named} use this code; if they fake the old call, update them before merging"
 
 
 def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
@@ -638,6 +759,11 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
         if step.new_routing:
             moved = step.old_routing != step.new_routing
             lines.append(f"- Sent to: {step.new_routing}" + (f" (before: {step.old_routing})" if moved else " (no change)"))
+        if step.question:
+            lines.append(f"- Your code sends {_question_words(step)} instead of a chat message")
+        if step.tests:
+            named = ", ".join(f"`{name}`" for name in step.tests)
+            lines.append(f"- **Check your tests:** {named} use this code. If they fake the old call, they will fail until you update them.")
         if step.files:
             lines.append("- File: " + ", ".join(f"`{name}`" for name in step.files))
         if step.env_vars:
@@ -650,6 +776,21 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
             )
         lines.append(f"- {_checked_text(changes, step)}")
         lines.append("")
+    if changes.new_files:
+        named = ", ".join(f"`{name}`" for name in changes.new_files)
+        lines += [
+            "## New file",
+            "",
+            f"This pull request adds {named}.",
+            "",
+            "Decision models answer yes/no and pick-one questions through a different kind of request than chat models. "
+            "The new file sends that request to OpenRouter and returns the answer as text, so the code around the call stays the same. "
+            "It uses only Python's standard library, and it raises an error if there is no clear answer.",
+            "",
+        ]
+    if changes.still_connected:
+        named = ", ".join(f"`{name}`" for name in changes.still_connected)
+        lines += [f"The connection to the old service stays in {named}, because other code uses it or may use it. Keep its key set where the app runs.", ""]
     if changes.env_vars:
         lines += ["## Before you merge", "", "Set these where the app runs. No key is stored in the code.", ""]
         services = {env: name for name, env in KEYS.items()}
