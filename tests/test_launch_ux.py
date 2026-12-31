@@ -367,3 +367,14 @@ def test_a_retired_model_with_no_pick_asks_the_person_to_review():
     shown = verdict(task)
     assert shown["use"] == "No model reached 80%. Choose a model yourself; the current one is retired."
     assert shown["tag"] == "Needs your review"
+
+
+def test_the_pull_request_warns_about_tests_that_use_a_rewritten_call():
+    from model_selector.safe_pr import StepChange, _tests_using
+    from model_selector.pr_screen import screen_lines
+
+    sources = {"policy.py": "", "tests/test_agent.py": 'load("policy")', "other.py": "import policy", "tests/test_b.py": "import other"}
+    assert _tests_using("policy.py", sources) == ["tests/test_agent.py"]
+    step = StepChange(step_id="s", name="Check", status="works", new_model="liquid/d1.3", question="yes/no", tests=["tests/test_agent.py"])
+    changes = type("Changes", (), {"steps": [step]})()
+    assert any("tests/test_agent.py" in line and "update them" in line for line in screen_lines(changes, set()))

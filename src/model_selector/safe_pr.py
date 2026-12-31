@@ -49,6 +49,7 @@ class StepChange:
     env_vars: list[str] = field(default_factory=list)
     cost_usd: float = 0.0  # What the test request cost.
     question: str = ""  # "yes/no" or "pick-one" when the code will ask a decision model instead of sending a chat message.
+    tests: list[str] = field(default_factory=list)  # Test files that use a file whose kind of call changes.
 
     @property
     def offered(self) -> bool:
@@ -331,6 +332,10 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
             edits += result.edits
             moved.append(result)
             asks = asks or bool(result.decision)
+            if result.decision:
+                for step in changes.steps:
+                    if step.step_id == item["step"]:
+                        step.tests = sorted(set(step.tests) | set(_tests_using(rel, files.files())))
         try:
             updated = _apply_edits(source, edits)
             if asks:
@@ -725,6 +730,23 @@ def _checked_text(changes: SafeChanges, step: StepChange) -> str:
     return "Practice run, so nothing was tried out." if changes.practice else "Not tried out yet."
 
 
+def _tests_using(rel: str, sources: Any) -> list[str]:
+    """Test files that import the changed file. Tests that fake the old call will not fake the new one."""
+    name = re.compile(rf"\b{re.escape(Path(rel).stem)}\b")
+    found = []
+    for other, source in sources.items():
+        path = Path(other)
+        is_test = {"tests", "test"} & set(path.parts[:-1]) or path.name.startswith("test_") or ".test." in path.name or path.stem.endswith("_test")
+        if other != rel and is_test and name.search(source):
+            found.append(other)
+    return sorted(found)
+
+
+def tests_warning(step: StepChange) -> str:
+    named = ", ".join(step.tests)
+    return f"tests in {named} use this code; if they fake the old call, update them before merging"
+
+
 def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
     from model_selector.modes import _money_plain
 
@@ -739,6 +761,9 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
             lines.append(f"- Sent to: {step.new_routing}" + (f" (before: {step.old_routing})" if moved else " (no change)"))
         if step.question:
             lines.append(f"- Your code sends {_question_words(step)} instead of a chat message")
+        if step.tests:
+            named = ", ".join(f"`{name}`" for name in step.tests)
+            lines.append(f"- **Check your tests:** {named} use this code. If they fake the old call, they will fail until you update them.")
         if step.files:
             lines.append("- File: " + ", ".join(f"`{name}`" for name in step.files))
         if step.env_vars:
