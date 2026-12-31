@@ -12,6 +12,7 @@ changed safely, or whose test request fails, is left out with a plain reason.
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -471,10 +472,53 @@ def _check_step(changes: SafeChanges, step: StepChange, site_changes: list[SiteC
     wanted = _requests(site_changes)
     for key, request in wanted.items():
         if key not in changes._outcomes:
-            changes._outcomes[key], changes._costs[key] = _try_request(request, MAX_CHECK_USD / len(wanted))
+            changes._outcomes[key], changes._costs[key] = _try_change(request, MAX_CHECK_USD / len(wanted))
         if not changes._outcomes[key].ok:
             break
     _settle(changes, step, site_changes)
+
+
+# A model can return an empty result only some of the time, so one good reply proves little.
+_JSON_TRIES = 6
+
+
+def _wants_json(request: dict[str, Any]) -> bool:
+    """True when the person's code asks the service for a JSON reply."""
+    asked = request.get("body", {}).get("response_format")
+    return request.get("shape") == "chat" and isinstance(asked, dict) and str(asked.get("type") or "").startswith("json")
+
+
+def _try_change(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, float]:
+    """One test request, or several for a JSON reply, within the same money limit."""
+    if not _wants_json(request):
+        return _try_request(request, limit_usd)
+    spent, outcome = 0.0, None
+    for _ in range(_JSON_TRIES):
+        this, cost = _try_request(request, limit_usd)
+        spent += cost
+        if not this.ok:
+            # A later refusal for money or approval does not undo the replies that already worked.
+            if outcome and not this.reason.startswith("A test request with the new model"):
+                break
+            return this, spent
+        outcome = this
+        if spent + cost > limit_usd:
+            break
+    return outcome or _Outcome(False, "The change could not be tried out."), spent
+
+
+def _empty_json(text: str) -> str:
+    """Why the code could not use this JSON reply, or an empty string if it can."""
+    cleaned = str(text or "").strip()
+    if cleaned.startswith("```"):
+        return "A test request with the new model wrapped the JSON in other text, which your code does not read."
+    try:
+        value = json.loads(cleaned)
+    except ValueError:
+        return "A test request with the new model did not reply with valid JSON."
+    if value in ({}, [], "", None):
+        return "A test request with the new model returned an empty result with your code's JSON setting."
+    return ""
 
 
 def _settle(changes: SafeChanges, step: StepChange, site_changes: list[SiteChange]) -> None:
@@ -548,6 +592,11 @@ def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, f
     if error:
         return _Outcome(False, _failure_reason(error, request["key_env"])), cost
     problem = _unreadable(request["shape"], data, shortened)
+    if not problem and _wants_json(request):
+        choice = data["choices"][0]
+        cut_off = shortened and choice.get("finish_reason") == "length"  # Our own limit, not the code's.
+        if not cut_off and choice["message"].get("content"):
+            problem = _empty_json(choice["message"]["content"])
     return _Outcome(not problem, problem), cost
 
 

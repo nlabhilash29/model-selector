@@ -512,3 +512,48 @@ def test_fake_names_are_not_swapped_twice():
     text, _ = pii.fakify_written_case("Casey Nguyen met Alex Rivera and Priya  Shah", None)
     assert text == "Alex Rivera met Jordan Hale and Casey Nguyen"
     assert pii.fakify_written_case(text, None)[0] == text
+
+
+JSON_CLIENT = '''from openai import OpenAI
+
+client = OpenAI()
+
+
+def details(text):
+    return client.chat.completions.create(
+        model="gpt-4o", response_format={"type": "json_object"}, messages=[{"role": "user", "content": "Return JSON. " + text}]
+    ).choices[0].message.content
+'''
+
+
+@pytest.mark.parametrize(
+    ("replies", "status", "reason"),
+    [
+        (['{"item": "kettle"}'] * 6, "works", ""),
+        (['{"item": "kettle"}', '{"item": "kettle"}', "{}"], "failed", "empty result"),
+        (["{}"], "failed", "empty result"),
+        (["sorry"], "failed", "valid JSON"),
+        (['```json\n{"a": 1}\n```'], "failed", "wrapped the JSON"),
+    ],
+)
+def test_a_json_call_is_tried_several_times(tmp_path, sent, monkeypatch, replies, status, reason):
+    seen: list[dict] = []
+
+    def answering(url, headers, payload, timeout=None):
+        callguard.authorize_call(model="gateway", provider="gateway")
+        seen.append(payload)
+        text = replies[min(len(seen), len(replies)) - 1]
+        return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}], "usage": {"cost": 0.00001}}
+
+    monkeypatch.setattr("model_selector.providers.http_util.post_json", answering)
+    changes = safe_pr.prepare(_run(_step(tmp_path, "s", "app.py", JSON_CLIENT)), tmp_path)
+    step = changes.steps[0]
+    assert step.status == status and reason in step.reason
+    assert seen[0]["response_format"] == {"type": "json_object"}  # The code's own setting is what gets tried.
+    assert len(seen) == len(replies)
+    assert step.cost_usd <= safe_pr.MAX_CHECK_USD
+
+
+def test_a_plain_text_call_is_still_tried_once(tmp_path, sent):
+    safe_pr.prepare(_run(_step(tmp_path, "s", "app.py", OPENAI_CLIENT)), tmp_path)
+    assert len(sent) == 1
