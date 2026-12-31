@@ -50,12 +50,30 @@ _METER: dict = {}
 _QUIET_AFTER_S = 60
 
 
+def pause_progress() -> None:
+    """Stop redrawing the running line, because a question is about to be asked."""
+    if _METER:
+        _METER["paused"] = True
+        print("", flush=True)
+
+
 def report_progress(done: int, total: int) -> None:
     """Called as each answer arrives, so the running line can show how far it is."""
     import time
 
-    if _METER:
-        _METER.update(done=done, total=total, last=time.monotonic())
+    if not _METER:
+        return
+    now = time.monotonic()
+    _METER.update(done=done, total=total, last=now)
+    started = _METER.get("started", now)
+    if not done:
+        _METER["started"] = now
+        _METER.pop("eta", None)
+    elif done < total:
+        # Estimated once per answer and then counted down, so it never climbs while waiting.
+        _METER["eta"] = now + (now - started) / done * (total - done)
+    else:
+        _METER.pop("eta", None)
 
 
 def _bar(done: int, total: int, width: int = 10) -> str:
@@ -71,11 +89,15 @@ def meter_text(message: str, elapsed: int, meter: dict, now: float) -> str:
     if not total:
         return f"{message} ({elapsed}s)"
     text = f"{message} {_bar(done, total)} {done} of {total} · {elapsed}s"
+    if done >= total:
+        return text
     if now - float(meter.get("last", now)) >= _QUIET_AFTER_S:
-        return text + " · waiting"
-    if done and elapsed >= 5 and done < total:
-        return text + f" · ~{int(elapsed / done * (total - done)) + 1}s left"
-    return text
+        return text + " · waiting for the model"
+    eta = meter.get("eta")
+    if eta is None or elapsed < 5:
+        return text
+    left = float(eta) - now
+    return text + (f" · ~{int(left) + 1}s left" if left > 0 else " · waiting for the model")
 
 
 def progress_work(message: str, *, done_text: str | None = None, hint: str = ""):
@@ -115,6 +137,8 @@ def progress_work(message: str, *, done_text: str | None = None, hint: str = "")
         def spin() -> None:
             idx = 0
             while not stop.wait(0.2):
+                if _METER.get("paused"):
+                    continue
                 now = time.monotonic()
                 line = f"{frames[idx % len(frames)]} {meter_text(message, int(now - started), _METER, now)}"
                 idx += 1

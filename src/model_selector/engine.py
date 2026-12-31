@@ -29,7 +29,8 @@ from model_selector.models import (
 )
 from model_selector.pii import case_for_sending
 from model_selector.providers.base import Provider, get_provider, render_prompt
-from model_selector.interactive import progress_work, report_progress
+from model_selector.board import StepBoard
+from model_selector.interactive import report_progress
 from model_selector.screens import print_section
 from model_selector.report.render import plain_model_name
 
@@ -212,89 +213,89 @@ def run_eval(
         else:
             task_candidates = _candidates_for_task(task, candidates)
         step_name = task.name or task.id
-        print_section(f"Testing · step {step_index} of {step_total} · {int(100 * (step_index - 1) / max(1, step_total))}% done")
+        print_section(f"Testing · step {step_index} of {step_total}")
         print(step_name, flush=True)
-        for cand in task_candidates:
-            label = plain_model_name(cand.model, cand.tier)[:24]
-            status = f"  {label:<24}"
-            saved_as = f"{cand.id}@{_fingerprint(task, cases, cand, cfg, repeats)}"
-            cached = checkpoint.get(f"{task.id}:{saved_as}")
-            if cached:
-                print(f"  {label:<24} already tested", flush=True)
-                result = CandidateResult(**{k: cached[k] for k in CandidateResult.__dataclass_fields__ if k in cached})
-                task_results.append(result)
-                results.append(result)
-                continue
-            try:
-                with progress_work(status, done_text=f"{status} done"):
-                    result = _run_candidate(
-                        task,
-                        cases,
-                        cand,
-                        repeats,
-                        provider,
-                        tracker,
-                        cfg,
-                        offline=offline,
-                    )
-            except BudgetExceeded as exc:
-                if not results:
-                    raise
-                print(str(exc), flush=True)
-                budget_stop = True
-                break
-            except RuntimeError as exc:
-                text = str(exc).lower()
-                if "budget" in text or "spend cap" in text:
+        labels = [plain_model_name(cand.model, cand.tier)[:24] for cand in task_candidates]
+        with StepBoard(labels) as board:
+            for position, cand in enumerate(task_candidates):
+                saved_as = f"{cand.id}@{_fingerprint(task, cases, cand, cfg, repeats)}"
+                cached = checkpoint.get(f"{task.id}:{saved_as}")
+                if cached:
+                    board.skip(position, "already tested")
+                    result = CandidateResult(**{k: cached[k] for k in CandidateResult.__dataclass_fields__ if k in cached})
+                    task_results.append(result)
+                    results.append(result)
+                    continue
+                try:
+                    with board.run(position):
+                        result = _run_candidate(
+                            task,
+                            cases,
+                            cand,
+                            repeats,
+                            provider,
+                            tracker,
+                            cfg,
+                            offline=offline,
+                        )
+                except BudgetExceeded as exc:
+                    if not results:
+                        raise
                     print(str(exc), flush=True)
-                    from model_selector.callguard import spent_usd
-
-                    print(f"Stopped because the budget was reached. Spent so far: ${spent_usd():.4f}", flush=True)
                     budget_stop = True
                     break
-                result = CandidateResult(
-                    candidate_id=cand.id,
-                    task_id=task.id,
-                    quality=0.0,
-                    pass_hat_k=0.0,
-                    cost_usd=0.0,
-                    latency_p50_ms=0.0,
-                    latency_p95_ms=0.0,
-                    n_cases=len(cases),
-                    n_repeats=repeats,
-                    metrics={"error": "candidate failed"},
-                    synthetic_only=_synthetic_only(cases),
-                    clears_bar=False,
-                    outputs=[],
-                    n_errors=len(cases),
-                    n_scored=0,
-                    error_rate=1.0,
-                    invalid=True,
-                )
-            except Exception:
-                result = CandidateResult(
-                    candidate_id=cand.id,
-                    task_id=task.id,
-                    quality=0.0,
-                    pass_hat_k=0.0,
-                    cost_usd=0.0,
-                    latency_p50_ms=0.0,
-                    latency_p95_ms=0.0,
-                    n_cases=len(cases),
-                    n_repeats=repeats,
-                    metrics={"error": "candidate failed"},
-                    synthetic_only=_synthetic_only(cases),
-                    clears_bar=False,
-                    outputs=[],
-                    n_errors=len(cases),
-                    n_scored=0,
-                    error_rate=1.0,
-                    invalid=True,
-                )
-            if not result.invalid:  # Failed calls are tried again on the next run.
-                _save_checkpoint(cfg, task.id, saved_as, result)
-            task_results.append(result)
-            results.append(result)
+                except RuntimeError as exc:
+                    text = str(exc).lower()
+                    if "budget" in text or "spend cap" in text:
+                        print(str(exc), flush=True)
+                        from model_selector.callguard import spent_usd
+
+                        print(f"Stopped because the budget was reached. Spent so far: ${spent_usd():.4f}", flush=True)
+                        budget_stop = True
+                        break
+                    result = CandidateResult(
+                        candidate_id=cand.id,
+                        task_id=task.id,
+                        quality=0.0,
+                        pass_hat_k=0.0,
+                        cost_usd=0.0,
+                        latency_p50_ms=0.0,
+                        latency_p95_ms=0.0,
+                        n_cases=len(cases),
+                        n_repeats=repeats,
+                        metrics={"error": "candidate failed"},
+                        synthetic_only=_synthetic_only(cases),
+                        clears_bar=False,
+                        outputs=[],
+                        n_errors=len(cases),
+                        n_scored=0,
+                        error_rate=1.0,
+                        invalid=True,
+                    )
+                except Exception:
+                    result = CandidateResult(
+                        candidate_id=cand.id,
+                        task_id=task.id,
+                        quality=0.0,
+                        pass_hat_k=0.0,
+                        cost_usd=0.0,
+                        latency_p50_ms=0.0,
+                        latency_p95_ms=0.0,
+                        n_cases=len(cases),
+                        n_repeats=repeats,
+                        metrics={"error": "candidate failed"},
+                        synthetic_only=_synthetic_only(cases),
+                        clears_bar=False,
+                        outputs=[],
+                        n_errors=len(cases),
+                        n_scored=0,
+                        error_rate=1.0,
+                        invalid=True,
+                    )
+                if not result.invalid:  # Failed calls are tried again on the next run.
+                    _save_checkpoint(cfg, task.id, saved_as, result)
+                task_results.append(result)
+                results.append(result)
         if budget_stop and not task_results:
             not_tested.extend(
                 {"step": later.name or later.id, "reason": "the budget ran out"} for later in tasks[step_index - 1 :]
@@ -511,6 +512,7 @@ def _run_candidate(
     unavailable: str | None = None
     timeouts_in_a_row = 0
     total_answers = len(cases) * max(1, repeats)
+    report_progress(0, total_answers)  # The bar shows from the start.
 
     for idx, case in enumerate(cases):
         if unavailable:

@@ -54,7 +54,7 @@ def test_all_connected_services_are_listed_and_more_can_be_added(monkeypatch, ca
 
 
 def test_the_running_line_shows_how_far_it_is():
-    text = meter_text("  Model", 20, {"done": 10, "total": 15, "last": 100.0}, 101.0)
+    text = meter_text("  Model", 20, {"done": 10, "total": 15, "last": 100.0, "eta": 111.0}, 101.0)
     assert "10 of 15" in text and "left" in text
     assert "waiting" in meter_text("  Model", 90, {"done": 1, "total": 15, "last": 0.0}, 90.0)
 
@@ -89,7 +89,7 @@ def test_a_current_model_that_is_no_longer_offered_is_named(monkeypatch):
     task = TaskSpec(id="s", name="Classify", task_type="pick_one", choices=["a", "b"])
     plan = {"tasks": [{"task_id": "s", "suggestions": [], "current_unavailable": "anthropic/claude-sonnet-4"}]}
     screen, _total = modes._run_plan_screen({"budget_usd": 1.0, "offline": True}, [task], plan, {"s": []})
-    assert "not offered on your connections" in " ".join(screen.split())
+    assert "Notes" not in screen  # The test screen has no notes; the report says which model was not compared.
 
 
 def test_a_step_whose_only_model_was_stopped_early_is_not_called_thin():
@@ -254,3 +254,39 @@ def test_the_budget_question_refuses_a_number_that_is_not_one(monkeypatch):
 
     left = _answers(monkeypatch, "nan", "-1", "0.50")
     assert ensure_run_settings({}, interactive=True)["budget_usd"] == 0.5 and not left
+
+
+def test_the_time_left_counts_down_and_never_climbs():
+    from model_selector import interactive
+
+    interactive._METER.clear()
+    interactive._METER.update(done=0, total=0, last=0.0, started=0.0)
+    meter = {"done": 3, "total": 9, "last": 58.0, "eta": 58.0 + 58.0 / 3 * 6}
+    first = meter_text("m", 60, meter, 60.0)
+    later = meter_text("m", 70, meter, 70.0)
+    assert "~115s left" in first and "~105s left" in later
+    assert "waiting for the model" in meter_text("m", 200, meter, 200.0)
+    interactive._METER.clear()
+
+
+def test_a_file_with_enough_cases_means_none_are_written_for_that_step(monkeypatch):
+    from model_selector import modes, reasoner
+    from model_selector.models import EvalCase, TaskSpec
+
+    monkeypatch.setattr("model_selector.interactive.stdin_is_interactive", lambda: False)
+    tasks = [TaskSpec(id="a", name="A", task_type="writing"), TaskSpec(id="b", name="B", task_type="writing")]
+    imported = [EvalCase(id=str(n), task_id="A", input=f"in {n}", expected=f"out {n}") for n in range(2)]
+    modes._mark_steps_with_own_cases(tasks, (imported, "cases"))
+    assert tasks[0].custom.get("has_own_cases") and not tasks[1].custom.get("has_own_cases")
+    prompt = reasoner._suggest_all_prompt(tasks, {"models": []}, {})
+    assert prompt.count('"cases_needed": false') == 1
+
+
+def test_accepting_a_new_budget_rounds_up_to_the_cent():
+    from model_selector.modes import _cost_lines, _new_budget
+
+    assert _new_budget(1.3349) == 1.34 and _new_budget(1.34) == 1.34
+    assert _cost_lines({"budget_usd": 1.0}, 1.34) == [
+        "This test could cost up to $1.34. Your budget is $1.00.",
+        "The estimate is over the budget, so the test cannot start yet.",
+    ]

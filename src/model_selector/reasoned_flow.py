@@ -153,7 +153,13 @@ def draft_flow(
 
         model = str(resolve_reasoning(cfg).get("model") or "the reasoning model")
         short = model.split("/")[-1]
-        with progress_work(f"Asking {short} to map your model calls…"):
+        from model_selector.screens import tick
+
+        with progress_work(
+            "Working out your agent's steps…",
+            done_text=f"{tick()} Found your agent's steps",
+            hint=f"Using {short}. Next: you'll check the list of steps I found.",
+        ):
             drafted = _live_draft(packets, cfg, design_text)
         if not drafted:
             raise RuntimeError("The reasoning model did not return a flow. No plan was written.")

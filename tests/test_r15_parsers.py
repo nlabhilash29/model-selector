@@ -114,7 +114,7 @@ def test_over_budget_plan_screen_offers_y_for_fewer_cases():
     }
     _screen, total = _run_plan_screen({"budget_usd": 0.2, "repeats": 1, "offline": True}, [task], plan, {"group_1": cases})
     keys = {key for key, _label in _plan_screen_actions({"budget_usd": 0.2, "repeats": 1}, [task], plan, {"group_1": cases}, total)}
-    assert "y" in keys and "f" not in keys
+    assert "f" in keys and "y" in keys  # f fits the budget; y accepts a new one.
 
 
 def test_apply_review_step_names_still_plain():

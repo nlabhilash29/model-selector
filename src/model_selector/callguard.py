@@ -89,6 +89,9 @@ def _offer_to_raise(estimate: float) -> bool:
     if _CAP is None or not stdin_is_interactive():
         return False
     needed = _SPENT + estimate
+    from model_selector.interactive import pause_progress
+
+    pause_progress()  # A moving line would overwrite the question.
     print(
         f"\nThe next step would cost about ${estimate:.4f}. You have spent ${_SPENT:.4f} of your ${_CAP:.2f} budget.\n"
         f"Type a new total budget of at least ${needed + 0.005:.2f} to continue, or n to stop.",

@@ -77,10 +77,10 @@ def offer(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Pat
             print("Stopped. Nothing was pushed and no pull request was opened.", flush=True)
             return
         if answer in {"y", "yes"} and current.offered:
-            modes._prepare_pull_request(
+            link = modes._prepare_pull_request(
                 run, repo=repo, out_dir=out_dir, decisions_path=decisions_path, changes=current, approved=True
             )
-            _finish(run, out_dir=out_dir, extra_cost=float(getattr(changes, "cost_usd", 0.0) or 0.0))
+            _finish(run, out_dir=out_dir, extra_cost=float(getattr(changes, "cost_usd", 0.0) or 0.0), link=link, count=len(current.offered))
             return
         if answer == "v":
             print_section("Code changes")
@@ -92,14 +92,23 @@ def offer(run: dict[str, Any], *, repo: Path, out_dir: Path, decisions_path: Pat
             print("That is not one of the choices. Type 'n' to stop.", flush=True)
 
 
-def _finish(run: dict[str, Any], *, out_dir: Path, extra_cost: float) -> None:
+def _finish(run: dict[str, Any], *, out_dir: Path, extra_cost: float, link: str | None = None, count: int = 0) -> None:
     from model_selector.interactive import ask
 
     report = Path(out_dir) / "report.html"
     spent = float((run.get("budget") or {}).get("spent_usd") or 0.0) + extra_cost
-    print_section("Done")
-    print(f"Your report: {report}", flush=True)
-    print(f"Total spent: ${spent:.2f}", flush=True)
+    if link:
+        noun = "change" if count == 1 else "changes"
+        print_section("Pull request opened")
+        print("\nYour request is now completed.\n", flush=True)
+        print(f"  Pull request : {link}", flush=True)
+        print(f"                 {count} {noun}. Review it before merging.", flush=True)
+        print(f"  Your report  : {report}", flush=True)
+        print(f"  Total spent  : ${spent:.2f}", flush=True)
+    else:
+        print_section("Done")
+        print(f"Your report: {report}", flush=True)
+        print(f"Total spent: ${spent:.2f}", flush=True)
     print_next_steps([("o", "open the report"), ("n", "finish")])
     if ask("Your choice: ", optional=True).strip().lower() in {"o", "open"}:
         opener = "open" if sys.platform == "darwin" else "xdg-open"
