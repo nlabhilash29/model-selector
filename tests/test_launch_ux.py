@@ -378,3 +378,14 @@ def test_the_pull_request_warns_about_tests_that_use_a_rewritten_call():
     step = StepChange(step_id="s", name="Check", status="works", new_model="liquid/d1.3", question="yes/no", tests=["tests/test_agent.py"])
     changes = type("Changes", (), {"steps": [step]})()
     assert any("tests/test_agent.py" in line and "update them" in line for line in screen_lines(changes, set()))
+
+
+def test_a_plan_from_a_design_lists_its_steps_and_an_audit_does_not(capsys):
+    from model_selector import gates
+
+    steps = [{"id": "classify-ticket", "name": "Classify ticket"}, {"id": "draft-reply", "name": "Draft reply"}]
+    gates._print_plain_approval("flow", {"steps": steps, "groups": [], "from_design": True})
+    shown = capsys.readouterr().out
+    assert "Did I find all your steps?" in shown and "1. Classify ticket" in shown and "2. Draft reply" in shown
+    gates._print_plain_approval("flow", {"steps": steps, "groups": [], "from_design": False})
+    assert "design document" not in capsys.readouterr().out

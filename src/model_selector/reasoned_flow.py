@@ -232,6 +232,7 @@ def approve_flow(
         ],
         "groups": groups,
         "file": str(path),
+        "from_design": not sites,
     }
     state = current()
     if interactive_ok and stdin_is_interactive() and "flow" not in state.flags and groups:

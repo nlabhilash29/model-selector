@@ -226,6 +226,14 @@ def _print_plain_approval(gate: str, summary: dict[str, Any]) -> None:
             for line in review_lines(groups, call_count=call_count, agent_count=len([item for item in agents if item])):
                 print(line, flush=True)
             return
+        steps = summary.get("steps") or []
+        if summary.get("from_design") and steps:
+            # There is no code to read, so the steps themselves are what the person is approving.
+            print_section("Question 6 of 8: Did I find all your steps?")
+            print("\nI read these from your design document:", flush=True)
+            for number, step in enumerate(steps, start=1):
+                print(f"  {number}. {step.get('name') or step.get('id')}", flush=True)
+            return
         print("Question 6 of 8: Did I find all your model calls?", flush=True)
         return
     if gate == "plan":

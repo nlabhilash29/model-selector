@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Plan now lists the steps it read from the design document at question 6.
 - New report page: the recommendation first, then each step's models and test cases.
 - Each setup question and section is separated, options read "Type ... to ...", and a ranking order can be typed.
 - One screen shows which services are connected and lets you add others.
