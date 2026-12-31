@@ -49,8 +49,25 @@ _KEYISH = re.compile(
 )
 
 
+_KEYCHAIN: dict[str, str | None] = {}
+
+
+def forget_keychain_lookups() -> None:
+    _KEYCHAIN.clear()
+
+
 def keychain_secret(name: str) -> str | None:
-    """Read a secret from the OS keychain. Never logs the value."""
+    """Read a secret from the OS keychain, once per run. Never logs the value.
+
+    Every redaction asks for every key name, and each lookup starts a program,
+    so without this a long step list sits on a blank screen.
+    """
+    if name not in _KEYCHAIN:
+        _KEYCHAIN[name] = _look_up_keychain(name)
+    return _KEYCHAIN[name]
+
+
+def _look_up_keychain(name: str) -> str | None:
     import shutil
     import subprocess  # nosec B404
 

@@ -57,7 +57,7 @@ def pause_progress() -> None:
         print("", flush=True)
 
 
-def report_progress(done: int, total: int) -> None:
+def report_progress(done: int, total: int, unit: str = "") -> None:
     """Called as each answer arrives, so the running line can show how far it is."""
     import time
 
@@ -65,6 +65,8 @@ def report_progress(done: int, total: int) -> None:
         return
     now = time.monotonic()
     _METER.update(done=done, total=total, last=now)
+    if unit:
+        _METER["unit"] = unit
     started = _METER.get("started", now)
     if not done:
         _METER["started"] = now
@@ -88,7 +90,7 @@ def meter_text(message: str, elapsed: int, meter: dict, now: float) -> str:
     done, total = int(meter.get("done") or 0), int(meter.get("total") or 0)
     if not total:
         return f"{message} ({elapsed}s)"
-    text = f"{message} {_bar(done, total)} {done} of {total} · {elapsed}s"
+    text = f"{message} {_bar(done, total)} {done} of {total}{meter.get('unit') or ''} · {elapsed}s"
     if done >= total:
         return text
     if now - float(meter.get("last", now)) >= _QUIET_AFTER_S:
@@ -118,6 +120,7 @@ def progress_work(message: str, *, done_text: str | None = None, hint: str = "")
         except Exception:
             tty = False
         if _METER:
+            _METER.pop("paused", None)  # A warning or question paused the outer line; carry on with it.
             yield  # Already inside a running line; a second one would fight it.
             return
         if hint:
@@ -150,14 +153,16 @@ def progress_work(message: str, *, done_text: str | None = None, hint: str = "")
 
         worker = threading.Thread(target=spin, daemon=True)
         worker.start()
+        failed = True
         try:
             yield
+            failed = False
         finally:
             stop.set()
             worker.join(timeout=1.0)
             _METER.clear()
             elapsed = int(time.monotonic() - started)
-            final = f"{done_text or message} ({elapsed}s)"
+            final = f"{(not failed and done_text) or message} ({elapsed}s)"
             try:
                 stream.write("\r" + final.ljust(width) + "\n")
                 stream.flush()

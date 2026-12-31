@@ -74,6 +74,9 @@ class StepBoard:
                 now = time.monotonic()
                 meter = meter_text("", int(now - self.started), _METER, now).strip()
                 line = f"  {frames[self.frame % 4]} {label:<24} {meter}"
+                if len(line) > width and _METER.get("unit"):  # A narrow window keeps the time left.
+                    short = meter_text("", int(now - self.started), {**_METER, "unit": ""}, now).strip()
+                    line = f"  {frames[self.frame % 4]} {label:<24} {short}"
             else:
                 line = f"  {done if self.finished[index] else idle} {label:<24} {self.notes[index]}"
             lines.append(line[:width])

@@ -12,6 +12,14 @@ from model_selector.runtime.plugin import set_allow_plugin
 
 
 @pytest.fixture(autouse=True)
+def _forget_keychain_lookups():
+    from model_selector.secrets import forget_keychain_lookups
+
+    forget_keychain_lookups()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_gates():
     """A dry-run or approval from an earlier test must not leak into the next one."""
     from model_selector.gates import configure

@@ -25,7 +25,7 @@ model-selector audit .
 
 On Windows, use PowerShell, type `python` where you see `python3`, activate with `.venv\Scripts\activate`, and set the key with `$env:OPENROUTER_API_KEY="your-key"`.
 
-A first run on our small sample agents took 10 to 15 minutes and cost under $0.50. Larger agents take longer and cost more, and the budget you type caps what it can spend. To open a pull request, you also need the [GitHub CLI](https://cli.github.com/) signed in.
+A first run on two small sample agents, with ten steps between them, took 20 to 40 minutes and cost under $1. Larger agents take longer and cost more, and the budget you type caps what it can spend. To open a pull request, you also need the [GitHub CLI](https://cli.github.com/) signed in.
 
 No key yet? [Try it free, with made-up results](#try-it-free-with-made-up-results).
 
@@ -97,6 +97,12 @@ In PowerShell, use `$env:OPENROUTER_API_KEY="your-key"`. For Anthropic, set `ANT
 model-selector audit path/to/your-agent
 ```
 
+If your agent is spread over several repositories, name the others with `--repo`. A pull request is opened in each repository that has a change:
+
+```bash
+model-selector audit path/to/first-repo --repo path/to/second-repo
+```
+
 **3. Answer the questions.** It asks for your budget and your accuracy and speed targets, shows what it will send and the approximate maximum cost, and asks whether you have your own test cases. Nothing is sent or spent without your yes.
 
 **4. Read the report.** It is saved as `report.html` in `.model-selector/out` in the folder you ran it from. If you choose a pull request, you need the [GitHub CLI](https://cli.github.com/) signed in.
@@ -113,7 +119,8 @@ Before anything is sent to a model, the tool removes emails, phone numbers and s
 - Azure OpenAI and Gemini have not been tried with real accounts.
 - To run without a terminal, put a budget and targets in a settings file.
 - In your own test cases, including ones you edit by hand, full names, emails and phone numbers are removed before anything is sent, whichever service is used. This can miss things: single first names, names in lower case and names with accents get through, and a product name can be taken for a person. Do not put real people's details in test cases.
-- A pull request changes the model and where the request is sent. Each change is tried once with a small paid request first, and a step that cannot be changed safely is left out with the reason.
+- A pull request changes the model and where the request is sent. Each change is tried with a small paid request first, and a step that cannot be changed safely is left out with the reason.
+- Review every pull request and run your tests before merging. A step moved to a decision model is called in a new way, so tests that fake the old call fail until you update them. Set the key the pull request names wherever your code runs.
 - Behind a company proxy, the tool cannot check where a provider's web address leads. It still only contacts approved providers over a secure connection.
 
 See [open issues](https://github.com/nlabhilash29/model-selector/issues) for what is being worked on.

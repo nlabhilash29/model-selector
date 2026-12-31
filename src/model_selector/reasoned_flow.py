@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from model_selector.interactive import progress_work
 from model_selector.pii import scrub
 from model_selector.privacy import restrict_file, safe_write_text
 from model_selector.scanners.scan import CallSite
+from model_selector.screens import chosen
 from model_selector.secrets import redact_text
 
 _SKIP_NAMES = {".env", ".env.local", "id_rsa", "id_ed25519"}
@@ -234,19 +237,26 @@ def approve_flow(
         "file": str(path),
     }
     state = current()
+    announced = False
     if interactive_ok and stdin_is_interactive() and "flow" not in state.flags and groups:
         groups = review_groups(groups, list(sites or []), list(repos or []), cfg or {})
         flow["groups"] = groups
         _write_flow(path, flow)
         state.flags.add("flow")
         summary["_reviewed"] = True
-    require("flow", summary)
-    # Re-read in case the developer edited the file before approving.
-    flow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    flow["approved"] = True
-    _write_flow(path, flow)
-    ids = [str(step.get("id") or "") for step in flow.get("steps") or []]
-    (Path(out_dir) / "saved-flow-ids.json").write_text(json.dumps(ids), encoding="utf-8")
+        # Answer 'y' at once; saving the approval comes after.
+        chosen(f"List accepted: {len(groups)} {'kind' if len(groups) == 1 else 'kinds'} of work")
+        announced = True
+    with progress_work("Saving your list…") if announced else nullcontext():
+        require("flow", summary)
+        # Re-read in case the developer edited the file before approving.
+        flow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        flow["approved"] = True
+        _write_flow(path, flow)
+        ids = [str(step.get("id") or "") for step in flow.get("steps") or []]
+        (Path(out_dir) / "saved-flow-ids.json").write_text(json.dumps(ids), encoding="utf-8")
+    if announced:
+        flow["announced"] = True
     return flow
 
 
