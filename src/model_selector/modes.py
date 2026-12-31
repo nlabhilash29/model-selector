@@ -699,6 +699,7 @@ def audit(
         if (task.custom or {}).get("has_own_cases"):
             for key in (task.id, task.name, task.description):  # Their own cases are tested as they are.
                 (cfg.get("_suggested_cases") or {}).pop(key, None)
+            cases_by_task[task.id] = _without_written_cases(cases_by_task.get(task.id) or [])
     cases_by_task = _apply_suggested_cases(tasks, cases_by_task, cfg)
     cases_by_task = _check_label_cases(tasks, cases_by_task, cfg)
     cases_by_task = _fill_to_cases_per_step(tasks, cases_by_task, cfg)
@@ -1474,7 +1475,7 @@ def _approve_run_plan(
                 # Typed on purpose: a bare Enter never raises what can be spent.
                 from model_selector.callguard import choose_cap
 
-                cfg["budget_usd"] = budget = _new_budget(total)
+                cfg["budget_usd"] = budget = _accepted_budget(total)
                 choose_cap(float(budget))
                 chosen(f"New budget: ${budget:.2f}", file=__import__("sys").stderr)
                 over_cap = False
@@ -1663,7 +1664,9 @@ def _plan_screen_actions(
     over = budget is not None and total > float(budget) + 1e-12
     actions: list[tuple[str, str]] = []
     if over:
-        actions.append(("y", f"accept a new budget of ${_new_budget(total):.2f} and run the test"))
+        new = _accepted_budget(total)
+        already = " (it includes what planning already cost)" if new > _new_budget(total) else ""
+        actions.append(("y", f"accept a new budget of ${new:.2f}{already} and run the test"))
         fit_n, fit_cost, fit_models = _fit_plan(cfg, tasks, test_plan, cases_by_task)
         if fit_n:
             fit_text = f"about ${fit_cost:.2f}" if fit_cost >= 0.01 else "less than $0.01"
@@ -1783,6 +1786,13 @@ def _cost_lines(cfg: dict[str, Any], total: float) -> list[str]:
 def _new_budget(total: float) -> float:
     """The estimate rounded up to the next cent."""
     return math.ceil(total * 100 - 1e-7) / 100
+
+
+def _accepted_budget(total: float) -> float:
+    """The budget covers the whole run, so the planning already paid for is added to the test's cost."""
+    from model_selector.callguard import spent_usd
+
+    return _new_budget(total + spent_usd())
 
 
 def _menu_lines(cfg, tasks, test_plan, cases_by_task, total: float) -> list[str]:
@@ -2514,6 +2524,11 @@ def _mark_steps_with_own_cases(tasks, own: tuple[list, str] | None) -> None:
         if answer in {"n", "no", ""}:
             raise RuntimeError("Stopped. No models were tested.")
         print("Please type w or n.", flush=True)
+
+
+def _without_written_cases(cases: list) -> list:
+    """Leave out the template cases made before the person was asked for their own."""
+    return [case for case in cases if str(case.source or "") not in {"synthetic", "reasoning-model"}]
 
 
 def _add_own_cases(tasks, cases_by_task, own: tuple[list, str] | None):

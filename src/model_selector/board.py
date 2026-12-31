@@ -122,15 +122,17 @@ class StepBoard:
     def __exit__(self, *_exc: Any) -> None:
         if not self.live:
             return
-        self.stop.set()
-        self.worker.join(timeout=1.0)
-        self.running = None
-        self.notes = ["not tested" if note == "waiting" else note for note in self.notes]
-        self.redraw()
-        for stream in (sys.stdout, sys.stderr):
-            if isinstance(stream, _Passthrough) and stream.pending:
-                stream.stream.write(stream.pending)
-        sys.stdout, sys.stderr = self.out, self._err
+        try:
+            self.stop.set()
+            self.worker.join(timeout=1.0)
+            self.running = None
+            self.notes = ["not tested" if note == "waiting" else note for note in self.notes]
+            self.redraw()
+            for stream in (sys.stdout, sys.stderr):
+                if isinstance(stream, _Passthrough) and stream.pending:
+                    stream.stream.write(stream.pending)
+        finally:  # A second Ctrl-C or a closed screen must not leave the output wrapped.
+            sys.stdout, sys.stderr = self.out, self._err
 
     def skip(self, index: int, note: str) -> None:
         self.notes[index], self.finished[index] = note, True

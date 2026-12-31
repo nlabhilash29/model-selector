@@ -290,3 +290,68 @@ def test_accepting_a_new_budget_rounds_up_to_the_cent():
         "This test could cost up to $1.34. Your budget is $1.00.",
         "The estimate is over the budget, so the test cannot start yet.",
     ]
+
+
+def test_the_new_budget_leaves_room_for_the_whole_test(monkeypatch):
+    from model_selector import callguard, modes
+
+    monkeypatch.setattr(callguard, "_SPENT", 0.083)
+    monkeypatch.setattr(modes, "_fit_plan", lambda *a: (0, 0.0, None))
+    monkeypatch.setattr(modes, "_cheaper_plan", lambda *a: None)
+    label = dict(modes._plan_screen_actions({"budget_usd": 0.1}, [], {}, {}, 0.12))["y"]
+    assert label == "accept a new budget of $0.21 (it includes what planning already cost) and run the test"
+    assert modes._accepted_budget(0.12) - 0.083 >= 0.12
+    monkeypatch.setattr(callguard, "_SPENT", 0.0)
+    assert dict(modes._plan_screen_actions({"budget_usd": 0.1}, [], {}, {}, 0.12))["y"] == "accept a new budget of $0.12 and run the test"
+
+
+def test_a_second_ctrl_c_does_not_leave_the_output_wrapped(monkeypatch):
+    import sys
+
+    from model_selector import board
+
+    monkeypatch.setattr(board, "can_redraw", lambda rows: True)
+    before = (sys.stdout, sys.stderr)
+    with pytest.raises(KeyboardInterrupt):
+        with board.StepBoard(["A"]) as live:
+            stop = KeyboardInterrupt()
+            monkeypatch.setattr(live, "redraw", lambda: (_ for _ in ()).throw(stop))
+    kept = (sys.stdout, sys.stderr)
+    sys.stdout, sys.stderr = before
+    assert kept == before
+
+
+def test_a_step_with_its_own_cases_gets_no_template_case(tmp_path, monkeypatch):
+    """The whole run up to the test plan, with a file that covers the only step."""
+    import json
+
+    from model_selector import modes
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(
+        "from openai import OpenAI\n\nclient = OpenAI()\n\n\ndef classify(ticket):\n"
+        '    prompt = "Classify the ticket. Pick one: billing, bug, how_to.\\n\\n" + ticket\n'
+        '    return client.chat.completions.create(model="gpt-4o", messages=[{"role": "user", "content": prompt}])\n',
+        encoding="utf-8",
+    )
+    config = tmp_path / "model-selector.yaml"
+    config.write_text("ranking:\n  priority: accuracy\n  limits: {accuracy: hard, cost: soft, latency: soft}\ntargets:\n  default: {accuracy: 0.8, latency_ms: 2000}\n", encoding="utf-8")
+    own = tmp_path / "mine.jsonl"
+    labels = ["billing", "bug", "how_to"]
+    own.write_text("\n".join(json.dumps({"input": f"my case {n}", "expected": labels[n % 3]}) for n in range(6)), encoding="utf-8")
+    monkeypatch.setattr(modes, "_ask_about_own_cases", lambda evals_dir: (modes._read_golden_cases(own), own.stem))
+    seen = {}
+
+    class Reached(Exception):
+        pass
+
+    def stop(cases_by_task, tasks):
+        seen.update(cases_by_task)
+        raise Reached
+
+    monkeypatch.setattr(modes, "_check_label_cases", lambda tasks, cases, cfg: stop(cases, tasks))
+    with pytest.raises(Reached):
+        modes.audit(repo, out_dir=tmp_path / "out", config_path=config, offline=True, budget=1.0)
+    (cases,) = seen.values()
+    assert [case.source for case in cases] == ["imported"] * 6

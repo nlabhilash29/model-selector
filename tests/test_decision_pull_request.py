@@ -313,3 +313,22 @@ def test_the_report_counts_only_what_the_pull_request_can_offer(tmp_path, sent):
 def test_the_report_promises_no_pull_request_when_the_code_was_not_checked(tmp_path, sent):
     page = render_page({"decisions": [_step(tmp_path, "refund", "app.py", REFUND, "yes_no")]}, title="t")
     assert "Ready for a pull request" not in page and "Recommended changes: 1" in page
+
+
+@pytest.mark.parametrize(
+    ("source", "task_type", "reason"),
+    [
+        (REFUND.replace("Answer Yes or No.", "Answer Yes or No. If you cannot tell, answer ESCALATE."), "yes_no", "full list"),
+        (TICKET.replace("or other.", "or other. If none fit, reply 'needs review'."), "pick_one", "full list"),
+        (REFUND.replace("OpenAI()", "OpenAI(http_client=PROXY)"), "yes_no", "(http_client)"),
+    ],
+)
+def test_an_extra_answer_or_a_company_proxy_is_never_dropped(tmp_path, sent, source, task_type, reason):
+    changes = safe_pr.prepare({"decisions": [_step(tmp_path, "s", "app.py", source, task_type)]}, tmp_path)
+    assert changes.steps[0].status == "left_out" and reason in changes.steps[0].reason
+    assert changes.patch == "" and sent == []
+
+
+def test_naming_an_allowed_answer_again_is_fine(tmp_path, sent):
+    source = REFUND.replace("Answer Yes or No.", "Answer ONLY Yes or No. If the date is missing, answer NO.")
+    assert safe_pr.prepare({"decisions": [_step(tmp_path, "s", "app.py", source, "yes_no")]}, tmp_path).steps[0].status == "works"

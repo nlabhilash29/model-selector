@@ -40,6 +40,12 @@ _PARSERS = {"loads", "literal_eval", "int", "float", "eval", "search", "match", 
 _YES_NO = re.compile(r"\b(yes)\b[\"'`]?\s*(?:/|\bor\b)\s*[\"'`]?\b(no)\b(?![\"'`]?,?\s*(?:/|\bor\b))", re.I)
 _PICK_ONE = re.compile(r"\bPick one:[ \t]*", re.I)
 _THIRD_ANSWER = re.compile(r"\b(?:or|say|answer|reply|respond|return|write|use)\b[^.?!\n]{0,15}\b(?:maybe|unsure|unknown|unclear|n/a)\b", re.I)
+# "answer ESCALATE" or 'reply "needs review"': an answer that may be missing from the list.
+_NAMED_ANSWER = re.compile(
+    r"\b(?:answer|say|reply|respond|return|write|output)\s+(?:with\s+|only\s+|just\s+)*"
+    r"(?:\"([^\"\n]{1,60})\"|'([^'\n]{1,60})'|`([^`\n]{1,60})`|(?!(?:only|just|with|exactly|strictly|either|one|the)\b)(?-i:([A-Z][A-Z_]{2,})))",
+    re.I,
+)
 _EXTRA_OUTPUT = re.compile(
     r"\bjson\b|\bexplain|\bexplanation|\bjustif|\bconfidence|\breasoning\b|\bstep by step\b|\bfollowed by\b"
     r"|\b(?:give|state|include|add|provide|with)\b[^.?!\n]{0,20}\breasons?\b|\band (?:say )?why\b|\b(?:new|next|second|first) line\b",
@@ -84,6 +90,7 @@ def plan_decision(module: Any, item: dict[str, Any], call: Any) -> SiteChange:
     if _EXTRA_OUTPUT.search(searched):
         raise LeaveOut(_WANTS_MORE)
     answers = _answers(module, call, target.decision, searched, item["site"])
+    _check_named_answers(searched, answers)
     options = answers if target.decision == "pick_one" else None
 
     settings = [f"model={_quoted(target.model)}", f"question={_question_code(question, wrap=False)}", f"state={state_code}"]
@@ -125,6 +132,9 @@ def _check_settings(module: Any, call: Any, client: Any) -> Any:
             continue
         if kw.arg not in _DROPPED:
             raise LeaveOut(f"This call has a setting the recommended model does not take ({kw.arg}).")
+    extra = sorted({str(kw.arg) for kw in client.node.keywords} - py.SAFE_CLIENT_SETTINGS - set(py.BASE_NAMES) - set(py.KEY_NAMES))
+    if extra:  # Such as a company proxy, which the new request would not go through.
+        raise LeaveOut(f"The connection has a setting the tool does not know how to carry over ({extra[0]}).")
     limit = py._keyword(call.node, "timeout") or py._keyword(client.node, "timeout")
     if limit is None:
         return None
@@ -418,6 +428,15 @@ def _answers(module: Any, call: Any, kind: str, text: str, site: dict[str, Any])
         if [label.lower() for label in tested] != [piece.lower() for piece in pieces]:
             raise LeaveOut(_NO_LIST)
     return _spelled_as_checked(module, call, [pieces])
+
+
+def _check_named_answers(text: str, answers: list[str]) -> None:
+    """Refuse a prompt that names one more answer elsewhere, such as "if unsure, answer ESCALATE"."""
+    allowed = {answer.lower() for answer in answers}
+    for found in _NAMED_ANSWER.finditer(text):
+        named = next(word for word in found.groups() if word)
+        if named.strip(" .,").lower() not in allowed:
+            raise LeaveOut(_NO_LIST)
 
 
 def _spelled_as_checked(module: Any, call: Any, spellings: list[list[str]]) -> list[str]:
