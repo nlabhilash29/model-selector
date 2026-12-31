@@ -233,6 +233,8 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         lines += [
             f"- **Why:** {plain_report_text(task.get('why'))}",
         ]
+        if evidence.get("code_settings"):
+            lines.append(f"- {evidence['code_settings']}")
         pick_reasons = _pick_reasons(task, pick)
         for reason in pick_reasons:
             lines.append(f"- **Suggested because:** {reason}")

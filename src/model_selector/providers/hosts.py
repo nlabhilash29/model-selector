@@ -134,11 +134,20 @@ class AzurePlugin(HostPlugin):
     def complete(self, candidate, task, case_input, prompt) -> ModelOutput:
         deployment = candidate.model
         url = f"{self._endpoint()}/openai/deployments/{quote(deployment)}/chat/completions?api-version={self._version()}"
-        body = _chat_body(candidate, self._prompt(prompt))
+        from model_selector.providers.code_call import chat_body, send
+
+        added: set[str] = set()
+        if candidate.sent_as:
+            body, added = chat_body(candidate, scrub, host="openai")
+        else:
+            body = _chat_body(candidate, self._prompt(prompt))
         body.pop("model", None)
         started = time.perf_counter()
         try:
-            data = post_json(url, self._headers(), body)
+            if candidate.sent_as:
+                data = send(lambda payload: post_json(url, self._headers(), payload), body, added, candidate)
+            else:
+                data = post_json(url, self._headers(), body)
         except Exception as exc:  # noqa: BLE001
             return ModelOutput(error=redact(str(exc), [env_key("AZURE_OPENAI_API_KEY"), env_key("AZURE_OPENAI_AD_TOKEN")]), latency_ms=(time.perf_counter() - started) * 1000)
         return _from_chat(data, (time.perf_counter() - started) * 1000)
@@ -173,6 +182,8 @@ class AnthropicPlugin(HostPlugin):
         }
         if candidate.temperature is not None:
             body["temperature"] = candidate.temperature
+        if candidate.sent_as:
+            return self._complete_as_code(candidate)
         started = time.perf_counter()
         try:
             from model_selector.providers.params import call_with_param_fallback
@@ -183,6 +194,22 @@ class AnthropicPlugin(HostPlugin):
             )
         except Exception as exc:  # noqa: BLE001
             return ModelOutput(error=redact(str(exc), [env_key("ANTHROPIC_API_KEY")]), latency_ms=(time.perf_counter() - started) * 1000)
+        return self._read(data, started, {"provider": "anthropic"})
+
+    def _complete_as_code(self, candidate: Candidate) -> ModelOutput:
+        """The request the person's own code sends. See code_call."""
+        from model_selector.providers.code_call import messages_body, send
+
+        started = time.perf_counter()
+        try:
+            body, added = messages_body(candidate, scrub, native_model_id(candidate.model, "anthropic"))
+            data = send(lambda payload: post_json("https://api.anthropic.com/v1/messages", self._headers(), payload), body, added, candidate)
+        except Exception as exc:  # noqa: BLE001
+            return ModelOutput(error=redact(str(exc), [env_key("ANTHROPIC_API_KEY")]), latency_ms=(time.perf_counter() - started) * 1000)
+        return self._read(data, started, {"provider": "anthropic", "finish_reason": data.get("stop_reason")})
+
+    @staticmethod
+    def _read(data: dict[str, Any], started: float, raw: dict[str, Any]) -> ModelOutput:
         text = ""
         for block in data.get("content") or []:
             if block.get("type") == "text":
@@ -193,7 +220,7 @@ class AnthropicPlugin(HostPlugin):
             latency_ms=(time.perf_counter() - started) * 1000,
             input_tokens=int(usage.get("input_tokens") or 0),
             output_tokens=int(usage.get("output_tokens") or 0),
-            raw={"provider": "anthropic"},
+            raw=raw,
         )
 
     def list_models(self) -> list[dict[str, Any]]:
@@ -216,6 +243,10 @@ class GeminiPlugin(HostPlugin):
         body = {"contents": [{"role": "user", "parts": [{"text": self._prompt(prompt)}]}]}
         started = time.perf_counter()
         try:
+            if candidate.sent_as:
+                from model_selector.providers.code_call import gemini_body
+
+                body = gemini_body(candidate, scrub)
             data = post_json(url, {"x-goog-api-key": self._key(), "Content-Type": "application/json"}, body)
         except Exception as exc:  # noqa: BLE001
             return ModelOutput(error=redact(str(exc), [self._key()]), latency_ms=(time.perf_counter() - started) * 1000)
@@ -226,7 +257,7 @@ class GeminiPlugin(HostPlugin):
             latency_ms=(time.perf_counter() - started) * 1000,
             input_tokens=int(usage.get("promptTokenCount") or 0),
             output_tokens=int(usage.get("candidatesTokenCount") or 0),
-            raw={"provider": "gemini"},
+            raw={"provider": "gemini", **_gemini_finish(candidate, data)},
         )
 
     def list_models(self) -> list[dict[str, Any]]:
@@ -259,10 +290,14 @@ class VertexPlugin(HostPlugin):
         body = {"contents": [{"role": "user", "parts": [{"text": self._prompt(prompt)}]}]}
         started = time.perf_counter()
         try:
+            if candidate.sent_as:
+                from model_selector.providers.code_call import gemini_body
+
+                body = gemini_body(candidate, scrub)
             data = post_json(url, {"Authorization": f"Bearer {self._token()}", "Content-Type": "application/json"}, body)
         except Exception as exc:  # noqa: BLE001
             return ModelOutput(error=redact(str(exc), [self._token()]), latency_ms=(time.perf_counter() - started) * 1000)
-        return ModelOutput(text=_gemini_text(data), latency_ms=(time.perf_counter() - started) * 1000, raw={"provider": "vertex"})
+        return ModelOutput(text=_gemini_text(data), latency_ms=(time.perf_counter() - started) * 1000, raw={"provider": "vertex", **_gemini_finish(candidate, data)})
 
     def list_models(self) -> list[dict[str, Any]]:
         project = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("VERTEX_PROJECT")
@@ -291,6 +326,10 @@ class BedrockPlugin(HostPlugin):
         }
         started = time.perf_counter()
         try:
+            if candidate.sent_as:
+                from model_selector.providers.code_call import bedrock_body
+
+                body = bedrock_body(candidate, scrub)
             data = _signed_post(url, body, region, "bedrock")
         except Exception as exc:  # noqa: BLE001
             return ModelOutput(error=redact(str(exc), [env_key("AWS_SECRET_ACCESS_KEY")]), latency_ms=(time.perf_counter() - started) * 1000)
@@ -303,7 +342,7 @@ class BedrockPlugin(HostPlugin):
             latency_ms=(time.perf_counter() - started) * 1000,
             input_tokens=int(usage.get("inputTokens") or 0),
             output_tokens=int(usage.get("outputTokens") or 0),
-            raw={"provider": "bedrock"},
+            raw={"provider": "bedrock", **({"finish_reason": data.get("stopReason")} if candidate.sent_as else {})},
         )
 
     def list_models(self) -> list[dict[str, Any]]:
@@ -455,7 +494,25 @@ def _chat_vision(url: str, key: str | None, candidate: Candidate, prompt: str, d
     return _from_chat(data, (time.perf_counter() - started) * 1000)
 
 
+def _chat_as_code(url: str, key: str | None, candidate: Candidate) -> ModelOutput:
+    """The request the person's own code sends. See code_call."""
+    from model_selector.providers.code_call import chat_body, send
+
+    headers = {"Content-Type": "application/json"}
+    if key and key != "unused":
+        headers["Authorization"] = f"Bearer {key}"
+    body, added = chat_body(candidate, scrub, host="openai" if url.startswith("https://api.openai.com/") else "")
+    started = time.perf_counter()
+    try:
+        data = send(lambda payload: post_json(url, headers, payload), body, added, candidate)
+    except Exception as exc:  # noqa: BLE001
+        return ModelOutput(error=redact(str(exc), [key]), latency_ms=(time.perf_counter() - started) * 1000)
+    return _from_chat(data, (time.perf_counter() - started) * 1000)
+
+
 def _chat(url: str, key: str | None, candidate: Candidate, prompt: str, auth: str) -> ModelOutput:
+    if candidate.sent_as:
+        return _chat_as_code(url, key, candidate)
     from model_selector.providers.json_mode import looks_like_json_mode_failure, wants_json_mode, without_json_mode
 
     headers = {"Content-Type": "application/json"}
@@ -470,6 +527,12 @@ def _chat(url: str, key: str | None, candidate: Candidate, prompt: str, auth: st
     except Exception as exc:  # noqa: BLE001
         return ModelOutput(error=redact(str(exc), [key]), latency_ms=(time.perf_counter() - started) * 1000)
     return _from_chat(data, (time.perf_counter() - started) * 1000)
+
+
+def _gemini_finish(candidate: Candidate, data: dict[str, Any]) -> dict[str, Any]:
+    if not candidate.sent_as:
+        return {}
+    return {"finish_reason": next((cand.get("finishReason") for cand in data.get("candidates") or []), None)}
 
 
 def _gemini_text(data: dict[str, Any]) -> str:

@@ -145,7 +145,32 @@ def _litellm_available() -> bool:
         return False
 
 
+def _litellm_as_code(candidate: Candidate) -> ModelOutput:
+    import litellm
+
+    from model_selector.providers.code_call import chat_body, send
+    from model_selector.providers.http_util import request_timeout
+    from model_selector.secrets import redact_text
+
+    limit = request_timeout()
+    body, added = chat_body(candidate, scrub, host="litellm")
+    kept: dict[str, Any] = {}
+
+    def post(payload: dict[str, Any]) -> dict[str, Any]:
+        kept["response"] = litellm.completion(**payload, timeout=limit, request_timeout=limit)
+        return {"choices": True}
+
+    started = time.perf_counter()
+    try:
+        send(post, body, added, candidate)
+    except Exception as exc:  # noqa: BLE001
+        return ModelOutput(error=redact_text(str(exc)), latency_ms=(time.perf_counter() - started) * 1000)
+    return _from_litellm(candidate, kept["response"], (time.perf_counter() - started) * 1000)
+
+
 def _via_litellm(candidate: Candidate, prompt: str) -> ModelOutput:
+    if candidate.sent_as:
+        return _litellm_as_code(candidate)
     import litellm
 
     from model_selector.providers.http_util import request_timeout
@@ -185,7 +210,10 @@ def _via_litellm(candidate: Candidate, prompt: str) -> ModelOutput:
                 return ModelOutput(error=redact_text(str(retry_exc)), latency_ms=(time.perf_counter() - started) * 1000)
         else:
             return ModelOutput(error=redact_text(str(exc)), latency_ms=(time.perf_counter() - started) * 1000)
-    latency = (time.perf_counter() - started) * 1000
+    return _from_litellm(candidate, response, (time.perf_counter() - started) * 1000)
+
+
+def _from_litellm(candidate: Candidate, response: Any, latency: float) -> ModelOutput:
     text = ""
     try:
         text = response.choices[0].message.content or ""
@@ -211,13 +239,24 @@ def _via_litellm(candidate: Candidate, prompt: str) -> ModelOutput:
         output_tokens=out_tok,
         cost_usd=cost,
         cost_reported=cost_reported,
-        raw={"provider": "litellm"},
+        raw={"provider": "litellm", **({"finish_reason": _litellm_finish(response)} if candidate.sent_as else {})},
     )
+
+
+def _litellm_finish(response: Any) -> str:
+    try:
+        return str(response.choices[0].finish_reason or "")
+    except (AttributeError, IndexError, TypeError):
+        return ""
 
 
 def _via_openai_compat(candidate: Candidate, prompt: str, url: str, api_key: str | None) -> ModelOutput:
     if not api_key:
         return ModelOutput(error=f"missing API key for {url}")
+    if candidate.sent_as:
+        from model_selector.providers.hosts import _chat_as_code
+
+        return _chat_as_code(url, api_key, candidate)
     body: dict[str, Any] = {
         "model": candidate.model,
         "messages": [{"role": "user", "content": prompt}],

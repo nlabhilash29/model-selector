@@ -41,9 +41,13 @@ class CallSite:
     config_file: str | None = None
     config_key: str | None = None
     repo: str | None = None
+    request: dict[str, Any] | None = None  # What the call sends, where the code shows it. See code_request.
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if self.request is None:
+            data.pop("request")
+        return data
 
 
 def scan_repo(root: Path) -> list[CallSite]:
@@ -188,6 +192,7 @@ def scan_python(source: str, filename: str = "<stdin>", modules: dict[str, dict[
         return _scan_python_regex(source, filename)
     visitor = _PyVisitor(source, filename)
     visitor.fixed = {**_imported_strings(tree, filename, modules or {}), **_fixed_strings(tree)}
+    visitor.tree = tree
     visitor.visit(tree)
     return visitor.sites
 
@@ -205,6 +210,16 @@ class _PyVisitor(ast.NodeVisitor):
         self._enclosing: list[str] = []
         self.fixed: dict[str, str] = {}
         self._local: list[set[str]] = []
+        self.tree: ast.Module | None = None
+        self._reader: Any = None
+
+    def _request(self, node: ast.Call) -> dict[str, Any] | None:
+        if self.tree is None:
+            return None
+        from model_selector.scanners.request_python import PythonRequests
+
+        self._reader = self._reader or PythonRequests(self.source, self.tree)
+        return self._reader.read(node, self._visible_text())
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._enter(node)
@@ -311,6 +326,7 @@ class _PyVisitor(ast.NodeVisitor):
                     function=func,
                     snippet=snippet,
                     enclosing=self._enclosing[-1] if self._enclosing else None,
+                    request=self._request(node),
                 )
             )
         self.generic_visit(node)
@@ -536,6 +552,9 @@ def scan_js(source: str, filename: str = "<stdin>") -> list[CallSite]:
         source = source[:MAX_SOURCE_BYTES]
         lines = source.splitlines()
     reader = _JsReader(source)
+    from model_selector.scanners.request_js import JsRequests
+
+    requests = JsRequests(source)
     has_sdk_call = any(pattern.search(source) for pattern, name in _JS_PATTERNS if name in {"openai", "anthropic"})
     for i, line in enumerate(lines):
         line = line[:MAX_LINE_CHARS]
@@ -568,6 +587,7 @@ def scan_js(source: str, filename: str = "<stdin>") -> list[CallSite]:
                 prompt=prompt,
                 function=None,
                 snippet=line.strip(),
+                request=requests.read(i + 1),
             )
         )
     return sites

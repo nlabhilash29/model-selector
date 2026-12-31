@@ -72,7 +72,12 @@ def render_prompt(task: TaskSpec, case_input: Any, variant: str = "default") -> 
         header = header + "\nReply with only the answer. No explanation."
     elif variant == "cot":
         header = header + "\nThink briefly, then give the final answer on the last line."
-    type_hint = {
+    return f"{header}\n{answer_hint(task)}\n\nInput:\n{payload}".strip()
+
+
+def answer_hint(task: TaskSpec) -> str:
+    """How each kind of step should be answered, for steps whose own wording is not known."""
+    return {
         "yes_no": "Answer yes or no. If you can, also give P(yes) as a number from 0 to 1.",
         "pick_one": (
             f"Pick exactly one of: {', '.join(task.choices) or 'the given options'}. "
@@ -90,7 +95,6 @@ def render_prompt(task: TaskSpec, case_input: Any, variant: str = "default") -> 
         "writing": "Write the requested text.",
         "code": "Apply the rule and return the result.",
     }.get(task.task_type, "")
-    return f"{header}\n{type_hint}\n\nInput:\n{payload}".strip()
 
 
 def _stringify(value: Any) -> str:

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from model_selector.code_request import fixed_tokens, limit_of, step_requests
 from model_selector.models import Candidate, EvalCase, TaskSpec
 from model_selector.pricing import conservative_estimate
 
@@ -20,6 +21,7 @@ _TASK_TOKENS: dict[str, tuple[int, int]] = {
 }
 _REASONING_OUTPUT = {"low": 80, "medium": 220, "high": 480}
 _RETRY_FACTOR = 1.2
+_TYPICAL_CASE_TOKENS = 200
 _JUDGE_TOKENS = (900, 80)
 _FREE_TEXT = {"summarization", "diagnosis", "writing"}
 # Long answers in real runs reach about 1,100 tokens. Pricing the whole reply limit
@@ -50,9 +52,22 @@ class BudgetPlan:
         return self.estimated_usd <= self.cap_usd + 1e-12
 
 
-def _tokens_for(task: TaskSpec, cand: Candidate, *, typical: bool = False) -> tuple[int, int]:
+def _code_requests(task: TaskSpec, cand: Candidate, *, offline: bool) -> list[dict]:
+    from model_selector.engine import _requests_for
+
+    return [] if offline else _requests_for(cand, step_requests(task))
+
+
+def _tokens_for(task: TaskSpec, cand: Candidate, *, typical: bool = False, offline: bool = False) -> tuple[int, int]:
     inn, out = _TASK_TOKENS.get(task.task_type, (400, 80))
     effort = str(cand.reasoning_effort or "")
+    requests = _code_requests(task, cand, offline=offline)
+    if requests:
+        # The code's own wording, answer layout and reply limit. Its longest call sets the price.
+        inn = max(inn, max(map(fixed_tokens, requests)) + _TYPICAL_CASE_TOKENS)
+        limits = [limit_of(request["settings"]) for request in requests]
+        if all(limits):
+            cand = replace(cand, max_tokens=max(int(limit or 0) for limit in limits))
     # Free-text answers run long, so price a long reply, within the limit.
     if task.task_type in _FREE_TEXT and cand.max_tokens:
         out = max(out, min(int(cand.max_tokens), _TYPICAL_FREE_TEXT_REPLY if typical else _FREE_TEXT_REPLY))
@@ -136,7 +151,7 @@ def estimate_run(
                 task_cands = candidates
         for cand in task_cands:
             calls = len(cases) * max(1, repeats)
-            inn, out = _tokens_for(task, cand, typical=typical)
+            inn, out = _tokens_for(task, cand, typical=typical, offline=offline)
             unit = 0.0 if offline else conservative_estimate(cand, inn, out)
             cost = calls * unit * retry
             billed_calls = calls

@@ -509,16 +509,13 @@ def _try_change(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, fl
 
 def _empty_json(text: str) -> str:
     """Why the code could not use this JSON reply, or an empty string if it can."""
-    cleaned = str(text or "").strip()
-    if cleaned.startswith("```"):
-        return "A test request with the new model wrapped the JSON in other text, which your code does not read."
-    try:
-        value = json.loads(cleaned)
-    except ValueError:
-        return "A test request with the new model did not reply with valid JSON."
-    if value in ({}, [], "", None):
-        return "A test request with the new model returned an empty result with your code's JSON setting."
-    return ""
+    from model_selector.code_request import unusable_json
+
+    return {
+        "wrapped": "A test request with the new model wrapped the JSON in other text, which your code does not read.",
+        "invalid": "A test request with the new model did not reply with valid JSON.",
+        "empty": "A test request with the new model returned an empty result with your code's JSON setting.",
+    }.get(unusable_json(text), "")
 
 
 def _settle(changes: SafeChanges, step: StepChange, site_changes: list[SiteChange]) -> None:
@@ -537,8 +534,9 @@ def _settle(changes: SafeChanges, step: StepChange, site_changes: list[SiteChang
 def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, float]:
     """Send the request the changed code would send. Returns whether it worked, and its cost."""
     from model_selector.callguard import call_estimate, call_purpose, current_purpose, guard_model_call, log_call
+    from model_selector.code_request import SETTINGS
     from model_selector.models import Candidate, ModelOutput
-    from model_selector.providers.http_util import env_key, post_json
+    from model_selector.providers.http_util import env_key, name_settings, post_json
     from model_selector.providers.registry import _charge
 
     provider, model = request["provider"], str(request["body"]["model"])
@@ -572,7 +570,8 @@ def _try_request(request: dict[str, Any], limit_usd: float) -> tuple[_Outcome, f
         except RuntimeError as exc:
             return _Outcome(False, _not_sent_reason(str(exc))), 0.0
         try:
-            data = post_json(request["url"], _headers(request, key), body)
+            with name_settings(SETTINGS):
+                data = post_json(request["url"], _headers(request, key), body)
         except RuntimeError as exc:
             error = str(exc)
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}

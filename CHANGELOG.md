@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Every model is now tested with the request your code sends: its system and user messages, JSON reply, temperature, reply limit and stop text. An empty or unreadable reply counts as wrong, and a model that refuses one of your settings is not recommended.
 - A change to a call that asks for JSON is tried several times, and left out if the new model returns an empty or unreadable result.
 - The report's Why column says why a model was picked or kept, following your order of preference. Speed is shown as a plain number.
 - An audit of several repos now opens one pull request in each repo that has changes, and keeps files and functions with the same name in different repos apart.

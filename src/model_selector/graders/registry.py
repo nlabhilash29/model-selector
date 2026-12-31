@@ -420,37 +420,64 @@ def _expected_ranking(expected: Any, known: list[str] | None = None, case_input:
     return ranking_list(expected, known, case_input=case_input)
 
 
+_YES = re.compile(r"\b(?:yes|true)\b")
+_NO = re.compile(
+    r"\b(?:no|not|false|never|none|cannot|neither|nor|denied|deny|declined?|refused?|rejected?|disallowed|unsupported)\b|n['\u2019]t\b"
+)
+
+
+def _yes_or_no(value: Any) -> str:
+    """"yes", "no", or "" when the reply says neither, which is never right."""
+    if isinstance(value, (dict, list)) or value is None:
+        return ""
+    text = str(value).strip().lower()
+    if text in {"yes", "true", "y", "1"}:
+        return "yes"
+    if text in {"no", "false", "n", "0"}:
+        return "no"
+    if _NO.search(text):
+        return "no"
+    return "yes" if _YES.search(text) else ""
+
+
+def _yes_no_in(parsed: dict[str, Any]) -> str:
+    for name in ("answer", "supported", "verdict", "answered"):
+        if parsed.get(name) is not None:
+            return _yes_or_no(parsed[name])
+    # The code may use a name of its own, such as {"allowed": true, "reason": "..."}.
+    found = [value for value in parsed.values() if isinstance(value, bool) or str(value).strip().lower() in {"yes", "no", "true", "false"}]
+    if len(found) == 1:
+        return _yes_or_no(found[0])
+    words = set(re.findall(r"\b(?:yes|no)\b", " ".join(str(value) for value in parsed.values() if isinstance(value, str)).lower()))
+    return words.pop() if len(words) == 1 else ""
+
+
 def _parse_yes_no(output: ModelOutput) -> tuple[str, float | None, float | None]:
     parsed = output.parsed if isinstance(output.parsed, dict) else _parse_json(output.text)
     p_yes = None
     confidence = output.confidence
+    answer = ""
     if isinstance(parsed, dict):
         if "p_yes" in parsed:
-            p_yes = float(parsed["p_yes"])
-        flag = parsed.get("answer")
-        if flag is None:
-            flag = parsed.get("supported")
-        if flag is None:
-            flag = parsed.get("verdict")
-        if flag is None:
-            flag = parsed.get("answered")
-        if flag is not None:
-            answer = "yes" if str(flag).lower() in {"yes", "true", "1"} else "no"
-            if p_yes is None:
-                p_yes = 0.9 if answer == "yes" else 0.1
-            return answer, p_yes, confidence if confidence is not None else max(p_yes, 1 - p_yes)
-    if output.probabilities.get("yes") is not None:
+            try:
+                p_yes = float(parsed["p_yes"])
+            except (TypeError, ValueError):
+                p_yes = None
+        answer = _yes_no_in(parsed)
+        if not answer and p_yes is not None:
+            answer = "yes" if p_yes >= 0.5 else "no"
+    if not answer and output.probabilities.get("yes") is not None:
         p_yes = float(output.probabilities["yes"])
         answer = "yes" if p_yes >= 0.5 else "no"
-        return answer, p_yes, confidence if confidence is not None else max(p_yes, 1 - p_yes)
-    text = (output.text or "").strip().lower()
-    answer = "yes" if re.search(r"\byes\b", text) and not re.search(r"\bno\b", text) else "no"
-    if text in {"yes", "true", "y"}:
-        answer = "yes"
-    if text in {"no", "false", "n"}:
-        answer = "no"
-    p_yes = 0.9 if answer == "yes" else 0.1
-    return answer, p_yes, confidence if confidence is not None else 0.9
+    if not answer and not isinstance(parsed, dict):
+        answer = _yes_or_no(output.text or "")
+        if answer:
+            return answer, 0.9 if answer == "yes" else 0.1, confidence if confidence is not None else 0.9
+    if not answer:
+        return "", None, None  # Unreadable. "no" would be right by luck about half the time.
+    if p_yes is None:
+        p_yes = 0.9 if answer == "yes" else 0.1
+    return answer, p_yes, confidence if confidence is not None else max(p_yes, 1 - p_yes)
 
 
 def _parse_choice(output: ModelOutput, task: TaskSpec | None = None) -> tuple[str, float | None, dict[str, float]]:
