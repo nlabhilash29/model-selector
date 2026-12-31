@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Iterable, Mapping
 
 from model_selector import safe_pr_python as py
 from model_selector.ask_decision_template import URL, build_request
@@ -114,7 +114,8 @@ def plan_decision(module: Any, item: dict[str, Any], call: Any) -> SiteChange:
         "body": build_request(target.model, "".join(part.value for part in question), state_sample, options),
     }
     return SiteChange(
-        edits, old, target.model, LABELS[route], target.label, [target.key_env], request, decision=KINDS[target.decision]
+        edits, old, target.model, LABELS[route], target.label, [target.key_env], request, decision=KINDS[target.decision],
+        client=(client.name, getattr(client.owner, "name", "")), library=_root_name(client.node.func),
     )
 
 
@@ -670,3 +671,163 @@ def add_helper_import(source: str, repo: Path, rel: str) -> str:
     rows.insert(after, "".join(line + newline for line in lines))
     return "".join(rows)
 
+
+
+# --- the old connection --------------------------------------------------------------------
+
+
+def _root_name(node: ast.AST) -> str:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def remove_old_connections(source: str, changes: Iterable[SiteChange], rel: str, files: Mapping[str, str]) -> tuple[str, bool]:
+    """Take out connections that nothing uses any more, with their import, because making one without its key fails.
+
+    `source` is the changed file. Also returns True when a connection had to stay."""
+    changes = [change for change in changes if change.decision]
+    kept = False
+    for name, owner in dict.fromkeys(change.client for change in changes if change.client[0]):
+        module = _module(source)
+        found = _connection(module, name, owner)
+        if found is None:
+            continue
+        settings = {node.id for node in ast.walk(found.value) if isinstance(node, ast.Name)}  # type: ignore[attr-defined]
+        in_function = isinstance(module.scope(found), (ast.FunctionDef, ast.AsyncFunctionDef)) and not name.startswith("self.")
+        removed = None
+        if not _still_read(module, name, found) and (in_function or not _read_by_other_files(name, rel, files)):
+            removed = _without(module, found)
+        if removed is None:
+            base = py._literal_text(module, py._keyword(found.value, *py.BASE_NAMES))  # type: ignore[attr-defined]
+            kept = kept or not (base and "openrouter.ai" in base)  # On OpenRouter it uses the same key as the new request.
+            continue
+        source = removed
+        for setting in sorted(settings):  # Such as KEY = os.environ["OPENAI_API_KEY"], which fails without the key too.
+            module = _module(source)
+            stores = [n for n in ast.walk(module.tree) if isinstance(n, ast.Name) and n.id == setting and isinstance(n.ctx, ast.Store)]
+            line = module.parents.get(stores[0]) if len(stores) == 1 else None
+            if isinstance(line, (ast.Assign, ast.AnnAssign)) and py._env_read(module, line.value):
+                if not _still_read(module, setting, line) and not _read_by_other_files(setting, rel, files):
+                    source = _without(module, line) or source
+    for library in dict.fromkeys(change.library for change in changes if change.library):
+        source = _without_import(source, library, rel, files)
+    return source, kept
+
+
+def _module(source: str) -> Any:
+    return py._Module(source, ast.parse(source), lambda _name: False, False)
+
+
+def _connection(module: Any, name: str, owner: str) -> ast.stmt | None:
+    """The line that makes the connection."""
+    for node in ast.walk(module.tree):
+        if not py._is_plain_assign(node) or module.dotted(node.value.func) not in py.OPENAI_CLIENTS | py.ANTHROPIC_CLIENTS:
+            continue
+        if ast.unparse(py._targets(node)[0]) != name:
+            continue
+        scope = module.scope(node)
+        while name.startswith("self.") and not isinstance(scope, (ast.ClassDef, ast.Module)):
+            scope = module.scope(scope)
+        if getattr(scope, "name", "") == owner:
+            return node  # type: ignore[no-any-return]
+    return None
+
+
+def _still_read(module: Any, name: str, statement: ast.stmt) -> bool:
+    bare = name.removeprefix("self.")
+    scope = module.scope(statement)
+    inside = scope if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) and bare == name else module.tree
+    for node in ast.walk(inside):
+        if isinstance(node, ast.Name) and node.id == bare and not isinstance(node.ctx, ast.Store) and bare == name:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == bare and not isinstance(node.ctx, ast.Store):
+            return True
+        if isinstance(node, ast.Constant) and node.value == bare:
+            return True  # Named in __all__ or read with getattr.
+        if isinstance(node, (ast.Global, ast.Nonlocal)) and bare in node.names:
+            return True
+    return False
+
+
+def _read_by_other_files(name: str, rel: str, files: Mapping[str, str]) -> bool:
+    """True when another file, a test included, takes this name from the changed file."""
+    bare = name.removeprefix("self.")
+    stem = Path(rel).parent.name if Path(rel).stem == "__init__" else Path(rel).stem
+    words = [re.compile(rf"\b{re.escape(word)}\b") for word in (stem, bare)]
+    for other, text in files.items():
+        if other == rel or not other.endswith(".py") or not all(word.search(text) for word in words):
+            continue
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return True
+        nodes = list(ast.walk(tree))
+        called = {stem}
+        for node in nodes:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                called |= {alias.asname for alias in node.names if alias.asname and alias.name.split(".")[-1] == stem}
+                if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == stem:
+                    if any(alias.name in {bare, "*"} for alias in node.names):
+                        return True
+        extends = any(isinstance(node, ast.ClassDef) and node.bases for node in nodes)
+        for node in nodes:
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if node.value == bare or re.search(rf"\b{re.escape(stem)}\.(?:\w+\.)?{re.escape(bare)}\b", node.value):
+                    return True  # Replaced by a test, or read with getattr.
+            if isinstance(node, ast.Attribute) and node.attr == bare:
+                holder = node.value.attr if isinstance(node.value, ast.Attribute) else getattr(node.value, "id", "")
+                if holder in called or (name != bare and (holder != "self" or extends)):
+                    return True
+    return False
+
+
+def _without(module: Any, statement: ast.AST, instead: str = "") -> str | None:
+    """The source without this statement, or None when it shares its line with other code."""
+    source = module.source
+    start, end = module.starts[statement.lineno - 1], module.starts[statement.end_lineno]  # type: ignore[attr-defined]
+    before = source[start : module.start(statement)]
+    after = source[module.end(statement) : end].strip()
+    if before.strip() or (after and not after.startswith("#")):
+        return None
+    newline = "\r\n" if "\r\n" in source else "\n"
+    parent = module.parents.get(statement)
+    body = next((rows for _, rows in ast.iter_fields(parent) if isinstance(rows, list) and statement in rows), [])
+    if not instead and len(body) == 1 and not isinstance(parent, ast.Module):
+        instead = "pass"
+    if instead:
+        return source[:start] + before + instead + newline + source[end:]
+    head, tail = source[:start], source[end:]
+    if not before:  # Leave no double gap where the line was.
+        above = len(re.search(r"(?:\r?\n)*$", head).group(0).split("\n")) - 2  # type: ignore[union-attr]
+        below = len(re.match(r"(?:\r?\n)*", tail).group(0).split("\n")) - 1  # type: ignore[union-attr]
+        if not head.strip():
+            tail = tail.lstrip("\r\n")
+        elif above > 0 and below > 0:
+            head, tail = head.rstrip("\r\n") + newline * (max(above, below) + 1), tail.lstrip("\r\n")
+    return head + tail  # type: ignore[no-any-return]
+
+
+def _without_import(source: str, name: str, rel: str, files: Mapping[str, str]) -> str:
+    module = _module(source)
+    if any(isinstance(node, ast.Name) and node.id == name for node in ast.walk(module.tree)):
+        return source
+    for node in ast.walk(module.tree):  # Named in __all__ or in an annotation written as text.
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.fullmatch(r"[\w.\[\], |]+", node.value):
+            if re.search(rf"\b{re.escape(name)}\b", node.value) and not isinstance(module.parents.get(node), ast.Expr):
+                return source
+    if _read_by_other_files(name, rel, files):
+        return source
+    for node in ast.walk(module.tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        rest = [alias for alias in node.names if (alias.asname or alias.name) != name]
+        if len(rest) == len(node.names):
+            continue
+        if not rest:
+            return _without(module, node) or source
+        if "#" in module.text(node):
+            return source
+        node.names = rest
+        return _without(module, node, instead=ast.unparse(node)) or source
+    return source

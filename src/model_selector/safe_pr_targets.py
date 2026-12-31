@@ -81,6 +81,8 @@ class SiteChange:
     env_vars: list[str]
     request: dict[str, Any] = field(default_factory=dict)
     decision: str = ""  # "yes/no" or "pick-one" when the call becomes a question to a decision model.
+    client: tuple[str, str] = ("", "")  # The connection such a call no longer uses: "client" or "self.client", and the function or class it is in.
+    library: str = ""  # The name that connection was made with, such as "OpenAI".
 
 
 def target_for(pick: dict[str, Any], task_type: str = "") -> Target:

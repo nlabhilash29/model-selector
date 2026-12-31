@@ -74,6 +74,7 @@ class SafeChanges:
         self.steps: list[StepChange] = []
         self.patch = ""
         self.new_files: list[str] = []
+        self.still_connected: list[str] = []  # Files that ask a decision model but keep their old connection.
         self._tasks = tasks
         self._outcomes: dict[str, _Outcome] = {}
         self._costs: dict[str, float] = {}
@@ -246,7 +247,7 @@ def _sites(task: dict[str, Any]) -> list[dict[str, Any]]:
 def _plan_until_stable(changes: SafeChanges, targets: dict[str, Target], by_id: dict[str, StepChange]) -> dict[str, list[SiteChange]]:
     """Plan the steps together. Dropping one can change how the others must be edited, so repeat."""
     while True:
-        planned, reasons, patch, new_files = _plan(changes, targets)
+        planned, reasons, patch, new_files, still_connected = _plan(changes, targets)
         if not reasons:
             break
         for step_id, reason in reasons.items():
@@ -254,6 +255,7 @@ def _plan_until_stable(changes: SafeChanges, targets: dict[str, Target], by_id: 
             targets.pop(step_id, None)
     changes.patch = patch
     changes.new_files = new_files
+    changes.still_connected = still_connected
     for step_id, site_changes in planned.items():
         step = by_id[step_id]
         step.old_model = site_changes[0].old_model
@@ -265,9 +267,9 @@ def _plan_until_stable(changes: SafeChanges, targets: dict[str, Target], by_id: 
     return planned
 
 
-def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, list[SiteChange]], dict[str, str], str, list[str]]:
+def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, list[SiteChange]], dict[str, str], str, list[str], list[str]]:
     from model_selector.pathsafety import PathEscape, inside
-    from model_selector.safe_pr_decision import NEW_FILE_REASON, add_helper_import, helper_path, helper_source, helper_state
+    from model_selector.safe_pr_decision import NEW_FILE_REASON, add_helper_import, helper_path, helper_source, helper_state, remove_old_connections
     from model_selector.safe_pr_js import finish_js, plan_js
     from model_selector.safe_pr_python import finish_python, plan_python
 
@@ -290,6 +292,7 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
     planned: dict[str, list[SiteChange]] = {}
     patches = []
     new_files: list[str] = []
+    still_connected: list[str] = []
     files = _RepoText(repo)
     for rel, items in sorted(by_file.items()):
         try:
@@ -315,6 +318,7 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
         edits: list[Edit] = []
         helper = helper_state(repo, rel) if any(item["target"].decision for item in items) else ""
         asks = False
+        moved: list[SiteChange] = []
         for item, result in zip(items, results):
             if helper == "taken" and isinstance(result, SiteChange) and result.decision:
                 result = LeaveOut(NEW_FILE_REASON)
@@ -325,11 +329,13 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
                 continue
             planned.setdefault(item["step"], []).append(result)
             edits += result.edits
+            moved.append(result)
             asks = asks or bool(result.decision)
         try:
             updated = _apply_edits(source, edits)
             if asks:
                 updated = add_helper_import(updated, repo, rel)
+                updated, kept = remove_old_connections(updated, moved, rel, files.files())
             updated = finish_python(updated) if suffix == ".py" else finish_js(updated)
         except Exception:  # noqa: BLE001 — never offer code that may not run
             for item in items:
@@ -337,6 +343,8 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
             continue
         if updated != source:
             patches.append(_diff(rel, source, updated))
+        if asks and kept:
+            still_connected.append(rel)
         if asks and helper == "missing" and helper_path(rel) not in new_files:
             new_files.append(helper_path(rel))
     patches += [_new_file(name, helper_source()) for name in new_files]
@@ -347,7 +355,7 @@ def _plan(changes: SafeChanges, targets: dict[str, Target]) -> tuple[dict[str, l
             reasons[step_id] = "The tool did not find the call for this step in this repository."
         elif not any(change.edits for change in planned[step_id]):
             reasons[step_id] = "Your code already uses this model."
-    return planned, reasons, "".join(patches), new_files
+    return planned, reasons, "".join(patches), new_files, still_connected
 
 
 def _apply_edits(source: str, edits: list[Edit]) -> str:
@@ -755,8 +763,9 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
             "It uses only Python's standard library, and it raises an error if there is no clear answer.",
             "",
         ]
-    if any(step.question for step in changes.offered):
-        lines += ["The connection to the old service may still be set up in the changed files. Remove it if nothing else uses it.", ""]
+    if changes.still_connected:
+        named = ", ".join(f"`{name}`" for name in changes.still_connected)
+        lines += [f"The connection to the old service stays in {named}, because other code uses it or may use it. Keep its key set where the app runs.", ""]
     if changes.env_vars:
         lines += ["## Before you merge", "", "Set these where the app runs. No key is stored in the code.", ""]
         services = {env: name for name, env in KEYS.items()}

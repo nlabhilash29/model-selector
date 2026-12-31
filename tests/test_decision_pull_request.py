@@ -332,3 +332,97 @@ def test_an_extra_answer_or_a_company_proxy_is_never_dropped(tmp_path, sent, sou
 def test_naming_an_allowed_answer_again_is_fine(tmp_path, sent):
     source = REFUND.replace("Answer Yes or No.", "Answer ONLY Yes or No. If the date is missing, answer NO.")
     assert safe_pr.prepare({"decisions": [_step(tmp_path, "s", "app.py", source, "yes_no")]}, tmp_path).steps[0].status == "works"
+
+
+def _offered(repo, source, sent, task_type="yes_no", file="app.py"):
+    run = {"decisions": [_step(repo, "s", file, source, task_type)]}
+    changes = safe_pr.prepare(run, repo)
+    assert changes.steps[0].status == "works", changes.steps[0].reason
+    _apply(repo, changes.patch)
+    return (repo / file).read_text(encoding="utf-8"), safe_pr.pull_request_body(changes, run)
+
+
+SELF = """from openai import OpenAI
+
+
+class Desk:
+    def __init__(self):
+        self.client = OpenAI()
+
+    def allowed(self, case):
+        reply = self.client.chat.completions.create(
+            model="gpt-4o", messages=[{"role": "user", "content": "Is it allowed? Answer yes or no: " + case}]
+        )
+        return reply.choices[0].message.content
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "task_type", "use"),
+    [
+        (REFUND, "yes_no", "app.refund_allowed('x')"),
+        (REFUND.replace("from openai import OpenAI", "import openai").replace("OpenAI()", "openai.OpenAI()"), "yes_no", "app.refund_allowed('x')"),
+        (
+            REFUND.replace("from openai", "import os\nfrom openai").replace(
+                "client = OpenAI()", 'KEY = os.environ["OPENAI_API_KEY"]\nclient = OpenAI(api_key=KEY)  # shared'
+            ),
+            "yes_no",
+            "app.refund_allowed('x')",
+        ),
+        (TICKET, "pick_one", "app.classify({'tier': 'a', 'body': 'b'})"),
+        (SELF, "yes_no", "app.Desk().allowed('x')"),
+        (REFUND.replace("client = OpenAI()\n\n\n", "").replace("    response =", "    client = OpenAI()\n    response ="), "yes_no", "app.refund_allowed('x')"),
+        (REFUND.replace("client = OpenAI()\n\n\n", "").replace("client.chat", "OpenAI().chat"), "yes_no", "app.refund_allowed('x')"),
+    ],
+)
+def test_the_changed_file_loads_without_the_old_key_or_library(tmp_path, sent, source, task_type, use):
+    # A sibling with its own connection must not keep this one alive.
+    (tmp_path / "main.py").write_text("from openai import OpenAI\nimport app\n\nclient = OpenAI()\n", encoding="utf-8")
+    updated, body = _offered(tmp_path, source, sent, task_type)
+    assert "OpenAI" not in updated and "anthropic" not in updated.lower() and "OPENAI_API_KEY" not in updated
+    assert "old service" not in body and "\n\n\n\n" not in updated
+    code = (
+        "import sys\nsys.modules['openai'] = sys.modules['anthropic'] = None\n"  # Any import of either one now fails.
+        "import ask_decision\nask_decision.ask_decision = lambda **k: (k.get('options') or ['', 'ok'])[1]\n"
+        f"import app\nassert {use}\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env={"PATH": "", "PYTHONPATH": str(tmp_path)}, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("extra", "other"),
+    [
+        ('\n\ndef names():\n    return client.models.list()\n', ""),
+        ("", "from app import client\n"),
+        ("", "import app\n\nprint(app.client)\n"),
+        ("", "import app as a\n\nprint(a.client)\n"),
+        ('\n\n__all__ = ["client"]\n', ""),
+        ("", 'from unittest.mock import patch\n\n\n@patch("app.client")\ndef test_x(fake):\n    pass\n'),
+    ],
+)
+def test_a_connection_that_is_used_elsewhere_stays(tmp_path, sent, extra, other):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_other.py").write_text(other, encoding="utf-8")
+    updated, body = _offered(tmp_path, REFUND + extra, sent)
+    assert "from openai import OpenAI\n" in updated and "client = OpenAI()\n" in updated
+    assert "The connection to the old service stays in `app.py`" in body
+
+
+def test_only_the_unused_name_leaves_the_import(tmp_path, sent):
+    source = REFUND.replace("import OpenAI", "import OpenAI, NOT_GIVEN") + "\n\nEMPTY = NOT_GIVEN\n"
+    updated, _body = _offered(tmp_path, source, sent)
+    assert "from openai import NOT_GIVEN\n" in updated and "OpenAI()" not in updated
+
+
+def test_a_shared_connection_goes_only_when_both_calls_moved(tmp_path, sent):
+    second = REFUND.split("client = OpenAI()")[1].replace("refund_allowed", "exchange_allowed")
+    source = REFUND + second
+    one = _step(tmp_path, "one", "app.py", source, "yes_no")
+    sites = one["evidence"]["call_sites"]
+    two = {**one, "task_id": "two", "evidence": {"call_sites": sites[1:]}}
+    one["evidence"] = {"call_sites": sites[:1]}
+    changes = safe_pr.prepare({"decisions": [one, two]}, tmp_path)
+    assert "-client = OpenAI()" in changes.patch and changes.still_connected == []
+    left = changes.without({"two"})
+    assert "-client = OpenAI()" not in left.patch and left.still_connected == ["app.py"]
