@@ -7,6 +7,7 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
+from model_selector.repos import match_repo, repo_labels
 from model_selector.scanners.scan import CallSite, scan_repo
 from model_selector.screens import CHOICE_PROMPT, print_next_steps
 
@@ -27,7 +28,7 @@ def agent_name(site: CallSite, repos: list[Path], cfg: dict[str, Any] | None = N
         if key in overrides and str(overrides[key]).strip():
             return str(overrides[key]).strip()
     if len(repos) > 1 and repo is not None:
-        return _title(repo.name)
+        return _title(repo_labels(repos).get(repo) or repo.name)
     if module and module not in {Path(site.file).name, ""} and not module.endswith((".py", ".ts", ".js")):
         return _title(module)
     if repo is not None:
@@ -56,30 +57,76 @@ def group_calls(
 ) -> list[dict[str, Any]]:
     """Build groups. A drafted list from the reasoning model wins when it names the calls."""
     cfg = cfg or {}
-    by_key = {site_key(site): site for site in sites}
+    by_key: dict[str, dict[str, CallSite]] = {}
+    for site in sites:
+        by_key.setdefault(site_key(site), {})[str(site.repo or "")] = site
+    prompts = {_place(site): _asks(site) for site in sites}
     groups: list[dict[str, Any]] = []
-    used: set[str] = set()
+    used: set[tuple[str, str]] = set()
     for row in drafted or []:
         calls = []
         for item in row.get("calls") or row.get("call_sites") or []:
             key = site_key(item) if isinstance(item, dict) else str(item)
-            site = by_key.get(key)
-            if site is None:
-                continue
-            calls.append(_call_row(site, repos, cfg))
-            used.add(key)
+            for site in _meant(by_key.get(key) or {}, item, repos, used):
+                calls.append(_call_row(site, repos, cfg))
+                used.add(_place(site))
         if not calls:
             continue
-        groups.extend(_split_group(str(row.get("name") or row.get("purpose") or "Model call"), calls))
+        groups.extend(_split_group(str(row.get("name") or row.get("purpose") or "Model call"), calls, prompts))
     leftovers: dict[str, list[dict[str, Any]]] = {}
     for site in sites:
-        key = site_key(site)
-        if key in used:
+        if _place(site) in used:
             continue
         label = _kind_name(site)
         leftovers.setdefault(label, []).append(_call_row(site, repos, cfg))
     for label, calls in leftovers.items():
-        groups.extend(_split_group(label, calls))
+        groups.extend(_split_group(label, calls, prompts))
+    return _name_apart(groups, repos)
+
+
+def _place(site: CallSite | dict[str, Any]) -> tuple[str, str]:
+    """Which call this is. Two repositories may have the same file, function and line."""
+    repo = site.get("repo") if isinstance(site, dict) else site.repo
+    return str(repo or ""), site_key(site)
+
+
+def _asks(site: CallSite) -> str:
+    return " ".join(str(site.prompt or site.snippet or "").split())
+
+
+def _meant(found: dict[str, CallSite], item: Any, repos: list[Path], used: set[tuple[str, str]]) -> list[CallSite]:
+    """The calls a drafted row names. The draft may leave out which repository it means."""
+    if len(found) <= 1:
+        return list(found.values())
+    home = match_repo(item.get("repo"), repos) if isinstance(item, dict) else None
+    if home is not None and str(home) in found:
+        return [found[str(home)]]
+    return [site for site in found.values() if _place(site) not in used]
+
+
+def _by_what_repos_ask(calls: list[dict[str, Any]], prompts: dict[tuple[str, str], str]) -> list[list[dict[str, Any]]]:
+    """Functions with the same name in two repositories are one step only when they ask the same thing."""
+    asked: dict[str, set[str]] = {}
+    for call in calls:
+        asked.setdefault(str(call.get("repo") or ""), set()).add(prompts.get(_place(call), ""))
+    if len(asked) <= 1:
+        return [calls]
+    parts: dict[frozenset[str], list[dict[str, Any]]] = {}
+    for call in calls:
+        parts.setdefault(frozenset(asked[str(call.get("repo") or "")]), []).append(call)
+    return list(parts.values())
+
+
+def _name_apart(groups: list[dict[str, Any]], repos: list[Path]) -> list[dict[str, Any]]:
+    """Steps from different repositories with the same name also show whose they are."""
+    if len(repos) <= 1:
+        return groups
+    labels = {str(repo): label for repo, label in repo_labels(repos).items()}
+    names = [group["name"] for group in groups]
+    for group in groups:
+        homes = list(dict.fromkeys(str(call.get("repo") or "") for call in group["calls"]))
+        if names.count(group["name"]) > 1:
+            group["name"] += f" ({', '.join(labels.get(home, home) for home in homes)})"
     return groups
 
 
@@ -99,14 +146,15 @@ _PURPOSES = {
 }
 
 
-def _split_group(name: str, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _split_group(name: str, calls: list[dict[str, Any]], prompts: dict[tuple[str, str], str]) -> list[dict[str, Any]]:
     by_job: dict[str, list[dict[str, Any]]] = {}
     for call in calls:
         job = str(call.get("function") or name)
         by_job.setdefault(job, []).append(call)
     groups = []
     for job, job_calls in by_job.items():
-        groups.append(_finish_group(_sentence_name(job, name), job_calls))
+        for part in _by_what_repos_ask(job_calls, prompts):
+            groups.append(_finish_group(_sentence_name(job, name), part))
     return groups
 
 
@@ -190,7 +238,9 @@ def review_lines(groups: list[dict[str, Any]], *, call_count: int, agent_count: 
             for index, group in unique:
                 agents = list(group.get("agents") or [])
                 prefix = f"  {index}. {group.get('name')}"
-                if len(agents) == 1:
+                if len(agents) == 1 and _title(str(group.get("name") or "").rpartition(" (")[2].rstrip(")")) == agents[0]:
+                    lines.append(prefix)  # The name already says whose it is.
+                elif len(agents) == 1:
                     lines.append(f"{prefix} ({agents[0]})")
                 else:
                     lines.extend(agent_suffix(agents, width=width, prefix=prefix))
@@ -295,7 +345,8 @@ def _code_view(call: dict[str, Any], repos: list[Path]) -> list[str]:
         if candidate.exists():
             path = candidate
             break
-    lines = [f"  {file_name}"]
+    name = repo_labels(repos).get(repo) if repo is not None and len(repos) > 1 else None
+    lines = [f"  {name}/{file_name}" if name else f"  {file_name}"]
     if path is None or line_no <= 0:
         return lines
     source = path.read_text(encoding="utf-8").splitlines()
@@ -369,10 +420,17 @@ def _move_call(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     wanted = ask("Which call should move? Type file:function:line: ", optional=True).strip()
     target = ask("Move it to which group number, or type a new group name: ", optional=True).strip()
     moving = None
+    places = list(dict.fromkeys(str(call.get("repo") or "") for group in groups for call in group.get("calls") or [] if site_key(call) == wanted))
+    if len(places) > 1:
+        print("That call is in more than one repository:", flush=True)
+        for index, place in enumerate(places, start=1):
+            print(f"  {index}. {place}", flush=True)
+        picked = ask("Type the number of the one to move: ", optional=True).strip()
+        places = [places[int(picked) - 1]] if picked.isdigit() and 1 <= int(picked) <= len(places) else []
     for group in groups:
         kept = []
         for call in group.get("calls") or []:
-            if site_key(call) == wanted and moving is None:
+            if site_key(call) == wanted and str(call.get("repo") or "") in places and moving is None:
                 moving = call
             else:
                 kept.append(call)

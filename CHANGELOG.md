@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An audit of several repos now opens one pull request in each repo that has changes, and keeps files and functions with the same name in different repos apart.
 - New report page: the recommendation first, then each step's models and test cases.
 - Each setup question and section is separated, options read "Type ... to ...", and a ranking order can be typed.
 - One screen shows which services are connected and lets you add others.

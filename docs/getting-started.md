@@ -27,7 +27,13 @@ Also set `judge_model`, `generator_model`, and the candidate list in your config
 
 ## Several repos
 
-Pass `--repo` once for each repository, or set `repos` in the config. Call sites remember which repo they came from. Apply writes one patch and one review file per repo. With `--open-pr`, each repo that has changes gets its own pull request. If `gh` is missing, that repo keeps the local branch and says so. A step that matches no call site is listed as a warning. The run continues.
+Pass `--repo` once for each repository, or set `repos` in the config. Call sites remember which repo they came from.
+
+After an audit, the pull request screen lists the changes under each repo, and typing `y` opens one pull request in each repo that has changes. Each pull request holds only that repo's changes, keys and new files, so you can merge them separately. A step that is called in two repos appears under both. If one repo fails, the others still go ahead, and the ending shows the commands to finish that one yourself. A folder that is not a git repository is listed, but gets no pull request. The patch and pull request text for each repo are saved in `repos/<repo name>/pr` in the output folder.
+
+Functions with the same name in two repos are tested as one step when they ask the same thing, and as separate steps when they do not. Repos with the same folder name are shown with the folder above it, such as `team-a/service`.
+
+Apply writes one patch and one review file per repo. With `--open-pr`, each repo that has changes gets its own pull request. If `gh` is missing, that repo keeps the local branch and says so. A step that matches no call site is listed as a warning. The run continues.
 
 ## Reasoned flow
 

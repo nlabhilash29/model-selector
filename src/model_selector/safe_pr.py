@@ -68,8 +68,9 @@ class _Outcome:
 class SafeChanges:
     """Every step with its status, and the patch for the steps that are offered."""
 
-    def __init__(self, repo: Path, tasks: list[dict[str, Any]], *, offline: bool, practice: bool) -> None:
+    def __init__(self, repo: Path, tasks: list[dict[str, Any]], *, offline: bool, practice: bool, blocked: dict[str, str] | None = None) -> None:
         self.repo = repo
+        self.blocked = blocked or {}  # Steps to leave out for a reason found before the code was read.
         self.offline = offline
         self.practice = practice  # Pretend models only: names are changed, nothing is redirected or tried.
         self.steps: list[StepChange] = []
@@ -98,7 +99,7 @@ class SafeChanges:
 
     def without(self, step_ids: Iterable[str]) -> "SafeChanges":
         """The same result with these steps left out. Requests already sent are not sent again."""
-        other = SafeChanges(self.repo, self._tasks, offline=self.offline, practice=self.practice)
+        other = SafeChanges(self.repo, self._tasks, offline=self.offline, practice=self.practice, blocked=self.blocked)
         other._outcomes = dict(self._outcomes)
         other._costs = dict(self._costs)
         _build(other, exclude={str(item) for item in step_ids}, check=False)
@@ -154,16 +155,26 @@ def _pretend(pick: dict[str, Any]) -> bool:
     return str(pick.get("provider") or "") == "mock" or str(pick.get("model") or "").startswith("mock-")
 
 
+def plan_tasks(changes: SafeChanges, *, check: bool) -> None:
+    """Plan the steps already placed in this repository, for a run with several repositories."""
+    _build(changes, exclude=set(), check=check and not changes.offline)
+
+
 def _tasks(run: dict[str, Any], repo: Path, decisions_path: Path | None) -> list[dict[str, Any]]:
-    from model_selector.decisions import read_decisions
     from model_selector.mapping import attach_call_sites
+
+    return attach_call_sites({"tasks": read_rows(run, decisions_path)}, repo)["tasks"]
+
+
+def read_rows(run: dict[str, Any], decisions_path: Path | None) -> list[dict[str, Any]]:
+    from model_selector.decisions import read_decisions
 
     rows = [dict(row) for row in run.get("decisions") or run.get("tasks") or []]
     if decisions_path:
         # The file keeps the calls that were found for each step; the run keeps their names and answers.
         known = {str(row.get("task_id")): row for row in rows}
         rows = [{**known.get(str(row.get("task_id")), {}), **row} for row in read_decisions(Path(decisions_path))["tasks"]]
-    return attach_call_sites({"tasks": rows}, repo)["tasks"]
+    return rows
 
 
 def step_name(task: dict[str, Any]) -> str:
@@ -195,6 +206,8 @@ def _build(changes: SafeChanges, *, exclude: set[str], check: bool, on_step=None
                 raise LeaveOut(_no_pick_reason(task))
             if same_model(step.old_model, pick.get("model")):
                 raise LeaveOut("The best model is the one it already uses, so nothing changes.")
+            if step.step_id in changes.blocked:
+                raise LeaveOut(changes.blocked[step.step_id])
             if changes.practice:
                 continue
             if _pretend(pick):
