@@ -6,7 +6,7 @@ An AI agent often does several jobs: sort a request, look something up, write a 
 
 It runs on your own computer. It asks before it spends money, and it never changes your live agent by itself.
 
-> **Alpha release.** Tried with OpenRouter, Anthropic and a LiteLLM proxy. Azure OpenAI and Gemini are experimental.
+> **Alpha release.** Runs on macOS, Linux and Windows. Tried with OpenRouter, Anthropic and a LiteLLM proxy. OpenAI directly is supported but not yet tried with a real account. Azure OpenAI and Gemini are experimental.
 
 ## Quick start
 
