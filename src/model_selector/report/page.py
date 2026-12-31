@@ -98,13 +98,14 @@ def verdict(task: dict[str, Any]) -> dict[str, str]:
         return {"use": _model(model, pick.get("tier")), "why": why, "tag": tag, "kind": "good"}
     if r._answers_varied(task):
         score = f"Scored {best * 100:.0f}%, but gave" if best is not None else "A model scored well but gave"
-        return {"use": "No pick yet", "why": f"{score} different answers to the same question.", "tag": "Check by hand", "kind": "warn"}
+        return {"use": "No pick yet", "why": f"{score} different answers to the same question.", "tag": "Needs your review", "kind": "warn"}
     if best is not None and target is not None:
         why = f"Best model got {best * 100:.0f}%; you asked for {target * 100:.0f}%"
     else:
         why = "No model met your targets."
     if _gone(task):
-        return {"use": "No pick", "why": why, "tag": "Replace", "kind": "warn"}
+        reached = f"No model reached {target * 100:.0f}%" if target is not None else "No model met your targets"
+        return {"use": f"{reached}. Choose a model yourself; the current one is retired.", "why": why, "tag": "Needs your review", "kind": "warn"}
     return {"use": "No pick", "why": why, "tag": "No change suggested", "kind": "none"}
 
 

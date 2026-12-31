@@ -355,3 +355,15 @@ def test_a_step_with_its_own_cases_gets_no_template_case(tmp_path, monkeypatch):
         modes.audit(repo, out_dir=tmp_path / "out", config_path=config, offline=True, budget=1.0)
     (cases,) = seen.values()
     assert [case.source for case in cases] == ["imported"] * 6
+
+
+def test_a_retired_model_with_no_pick_asks_the_person_to_review():
+    from model_selector.report.page import verdict
+
+    task = {
+        "pick": {},
+        "evidence": {"quality_bar": 0.8, "candidates": [{"quality": 0.73}], "call_sites": [{"model": "anthropic/claude-sonnet-4"}]},
+    }
+    shown = verdict(task)
+    assert shown["use"] == "No model reached 80%. Choose a model yourself; the current one is retired."
+    assert shown["tag"] == "Needs your review"
