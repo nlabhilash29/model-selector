@@ -23,7 +23,7 @@ cd path/to/your-app
 model-selector audit .
 ```
 
-On Windows PowerShell, activate with `.venv\Scripts\activate` and set the key with `$env:OPENROUTER_API_KEY="your-key"`.
+On Windows, use PowerShell, type `python` where you see `python3`, activate with `.venv\Scripts\activate`, and set the key with `$env:OPENROUTER_API_KEY="your-key"`.
 
 A first run on our small sample apps took 10 to 15 minutes and cost under $0.50. Larger apps take longer and cost more, and the budget you type caps what it can spend. To open a pull request, you also need the [GitHub CLI](https://cli.github.com/) signed in.
 
@@ -73,9 +73,9 @@ model-selector plan examples/support-ticket-bot/design.md \
 On Windows, use PowerShell and run this instead:
 
 ```powershell
-python3 -m venv .venv
+python -m venv .venv
 .venv\Scripts\activate
-python3 -m pip install .
+python -m pip install .
 model-selector plan examples/support-ticket-bot/design.md --offline --config examples/support-ticket-bot/model-selector.yaml --out .model-selector/plan
 ```
 
