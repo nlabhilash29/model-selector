@@ -61,5 +61,5 @@ def _start():
 
 try:
     _start()
-except Exception:  # noqa: BLE001 - watching must never break the program
+except Exception:  # noqa: BLE001  # nosec B110 - watching must never break the program
     pass
