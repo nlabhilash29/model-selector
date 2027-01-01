@@ -22,6 +22,8 @@ What is planned next. These are ideas and improvements, not promises, and the or
 ## Pull requests
 
 - Update the tests that fake the old call when a step moves to a decision model
+- Make decision model changes in JavaScript and TypeScript code. Today this works for Python only, and those steps are left for you to change yourself
+- Try JavaScript and TypeScript model changes all the way through a pull request
 
 ## More providers
 
