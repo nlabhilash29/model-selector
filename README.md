@@ -23,7 +23,9 @@ cd path/to/your-agent
 model-selector audit .
 ```
 
-On Windows, use PowerShell, type `python` where you see `python3`, activate with `.venv\Scripts\activate`, and set the key with `$env:OPENROUTER_API_KEY="your-key"`.
+On Windows, use PowerShell, type `python` where you see `python3`, activate with `.venv\Scripts\activate`, and set the key with `$env:OPENROUTER_API_KEY="your-key"`. If activation is blocked, run `Set-ExecutionPolicy -Scope Process RemoteSigned` first.
+
+On Ubuntu or Debian, first run `sudo apt install python3-venv`.
 
 A first run on two small sample agents, with ten steps between them, took 20 to 40 minutes and cost under $1. Larger agents take longer and cost more, and the budget you type caps what it can spend. To open a pull request, you also need the [GitHub CLI](https://cli.github.com/) signed in.
 
