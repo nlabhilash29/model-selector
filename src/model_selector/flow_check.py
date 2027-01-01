@@ -69,6 +69,7 @@ class Outcome:
     dropped: list[str]  # step ids whose change lowered the final result
     unchecked: list[str] = field(default_factory=list)  # step ids not reached when the money ran out
     untried: list[str] = field(default_factory=list)  # dropped without any of its models being run
+    fell: dict[str, Score] = field(default_factory=dict)  # a dropped step's best result with a new model
 
 
 def holds(new: Score, today: Score) -> bool:
@@ -85,32 +86,73 @@ def close(new: Score, today: Score) -> bool:
     return bool(new.total) and not holds(new, today) and (today.good * new.total - new.good * today.total) <= today.total
 
 
-def search(steps: list[Step], evaluate: Callable[[dict[str, dict[str, Any]]], Score | None]) -> Outcome:
+class Quiet:
+    """Told what the search is doing, so it can be shown. This one shows nothing."""
+
+    def start(self, mix: dict[str, dict[str, Any]], step: Step | None, again: bool) -> None:
+        pass
+
+    def done(self, score: Score, result: str) -> None:
+        pass
+
+    def confirming(self, mix: dict[str, dict[str, Any]]) -> None:
+        pass
+
+    def reused(self, mix: dict[str, dict[str, Any]], step: Step, score: Score, holding: bool) -> None:
+        pass
+
+
+def search(
+    steps: list[Step],
+    evaluate: Callable[[dict[str, dict[str, Any]]], Score | None],
+    say: Any = None,
+    today: Score | None = None,
+) -> Outcome:
     """Find the changes that keep the final result. `evaluate` returns None when the money runs out.
 
-    All changes first. If that is worse, start from today's models and add one change at a time,
-    trying the step's next model before giving up on it. What is returned was always run together.
+    Today's models are run twice and that score is reused. All changes are tried first. If that is
+    worse, start from today's models and add one change at a time, trying the step's next model
+    before giving up on it. A result one answer short is run again, as that could be chance. The
+    mix that is returned has been run twice, so it is compared with today's over as many answers.
     """
-    today = evaluate({})
+    say = say or Quiet()
+    if today is None:
+        first_run, second_run = evaluate({}), None
+        if first_run is not None:
+            second_run = evaluate({})
+        today = _added(first_run, second_run) if first_run is not None and second_run is not None else None
     if today is None:
         raise FlowStopped("The budget does not cover the check.")
     if not today.good:
         raise FlowStopped("Your flow gave no good answer with the models you use today, so there is nothing to compare with.")
 
-    def judged(mix: dict[str, dict[str, Any]]) -> Score | None:
+    def judged(mix: dict[str, dict[str, Any]], step: Step | None) -> Score | None:
+        whole = step is None
+        say.start(mix, step, False)
         score = evaluate(mix)
-        if score is not None and close(score, today):
-            again, base = evaluate(mix), evaluate({})
-            if again is None or base is None:
+        if score is None:
+            return None
+        if not score.total:
+            say.done(score, "cannot")
+            return score
+        kept = "all kept" if whole else "kept"
+        lost = "all worse" if whole else "not kept"
+        if close(score, today) or (whole and holds(score, today)):
+            say.done(score, "confirm" if holds(score, today) else "close")
+            say.start(mix, step, True)
+            again = evaluate(mix)
+            if again is None:
                 return None  # Not settled, so it counts as not checked.
             if not again.total:
+                say.done(again, "cannot")
                 return again  # It failed the second time, which the first result must not hide.
             score = _added(score, again)
-            score.verdict = holds(score, _added(today, base))
+            score.verdict = holds(score, today)
+        say.done(score, kept if holds(score, today) else lost)
         return score
 
     everything = {step.id: step.options[0] for step in steps}
-    first = judged(everything)
+    first = judged(everything, None)
     if first is None:
         return Outcome(today, Score(0, 0), today, {}, [], [step.id for step in steps])
     if holds(first, today):
@@ -119,22 +161,48 @@ def search(steps: list[Step], evaluate: Callable[[dict[str, dict[str, Any]]], Sc
     mix = today
     dropped: list[str] = []
     untried: list[str] = []
+    fell: dict[str, Score] = {}
+    added: list[tuple[Step, Score]] = []  # Each change kept, with the score before it.
     for number, step in enumerate(steps):
         ran = False
         for option in step.options:
             trial = {**chosen, step.id: option}
-            score = first if trial == everything else judged(trial)
+            if trial == everything:  # Already run, at the start.
+                score = first
+                say.reused(trial, step, first, holds(first, today))
+            else:
+                score = judged(trial, step)
             if score is None:
-                return Outcome(today, first, mix, chosen, dropped, [item.id for item in steps[number:]], untried)
+                return Outcome(today, first, mix, chosen, dropped, [item.id for item in steps[number:]], untried, fell)
             ran = ran or bool(score.total)
             if holds(score, today):
+                added.append((step, mix))
                 chosen, mix = trial, score
                 break
+            if score.total and (step.id not in fell or score.good * fell[step.id].total > fell[step.id].good * score.total):
+                fell[step.id] = score
         else:
             dropped.append(step.id)
             if not ran:
                 untried.append(step.id)
-    return Outcome(today, first, mix, chosen, dropped, [], untried)
+    # The mix on offer is run once more. If it does not hold, the last change added comes out.
+    while added and mix.total < today.total:
+        say.confirming(chosen)
+        again = evaluate(chosen)
+        if again is None:
+            break  # No money left for it. Its one run stands.
+        score = _added(mix, again) if again.total else again
+        score.verdict = bool(again.total) and holds(_added(mix, again), today)
+        say.done(score, "confirmed" if score.verdict else "not confirmed")
+        if score.verdict:
+            mix = score
+            break
+        step, mix = added.pop()
+        chosen = {key: value for key, value in chosen.items() if key != step.id}
+        dropped.append(step.id)
+        if score.total:
+            fell[step.id] = score
+    return Outcome(today, first, mix, chosen, dropped, [], untried, fell)
 
 
 def _added(one: Score, two: Score) -> Score:
@@ -485,6 +553,8 @@ class Flow:
 
     label = ""  # How the flow was started, for the pull request.
     today_ran: set[tuple[int, str, str]] = set()
+    on_short: Callable[[float], bool] | None = None  # Asks for a bigger budget. True when it was given.
+    running = "  Running your flow…"
 
     def __init__(self, changes: list[Any], file: Path, function: str, python: str, folder: Path, cfg: dict[str, Any]) -> None:
         self.changes, self.repos = changes, [item.repo for item in changes]
@@ -570,19 +640,25 @@ class Flow:
         """Run and judge one mix. None when the budget does not cover it."""
         from model_selector import callguard
         from model_selector.interactive import progress_work
+        from model_selector.screens import tick
 
         patches = self.patch(mix)
         too_dear = bool(mix) and self.limit is not None and self.per_run(mix) > self.limit
         if patches is None or too_dear or not self.passes_checks(mix):
             return Score(0, 0, verdict=False)  # It cannot be offered, so it is not run.
-        if not callguard.room_for(self.estimate(mix)):
-            return None
-        before = callguard.spent_usd()
-        with_what = "today's models" if not mix else f"{len(mix)} {'change' if len(mix) == 1 else 'changes'}"
-        with progress_work(f"Running your flow with {with_what}…"):
-            score = self._evaluate(mix, patches)
-        self.spent += callguard.spent_usd() - before
-        return score
+        while True:
+            needed = self.estimate(mix)
+            if not callguard.room_for(needed):
+                if self.on_short and self.on_short(needed):
+                    continue
+                return None
+            before = callguard.spent_usd()
+            with progress_work(self.running, done_text=f"  {tick()} Ran it"):
+                score = self._evaluate(mix, patches)
+            self.spent += callguard.spent_usd() - before
+            if score is None and self.on_short and self.on_short(needed):
+                continue  # The judge was refused for money partway.
+            return score
 
     def execute(self, patches: list[str], inputs: list[str]) -> dict[str, Any]:
         """Run the program on copies with these changes, RUNS times for each input."""
