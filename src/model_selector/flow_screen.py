@@ -41,13 +41,18 @@ def _usable(changes: Any) -> bool:
     return bool(not changes.offline and not changes.practice and changes.offered and any(str(step.file).endswith(".py") for step in changes.offered))
 
 
-def _start(parts: list[Any], folder: Path) -> tuple[Any, str, str, str] | None:
-    """Ask which function starts the flow, until it can be loaded or the person skips."""
+def _start(parts: list[Any], folder: Path) -> tuple[Any, ...] | None:
+    """Ask how the flow runs, until it can be started or the person skips."""
     from model_selector.interactive import ask
 
     model = str(flows._SETTINGS.get("reasoning_model"))
+    print("\nHow does your flow run?", flush=True)
+    from model_selector.screens import bullet
+
+    print("")
+    for line in ("Type the function that starts it, like 'app.py:handle'", "Type 'd' if it runs with Docker Compose", "Type 's' to skip"):
+        print(f"  {bullet()} {line}", flush=True)
     print(
-        "\nType the function that starts your flow, like 'app.py:handle'. Type 's' to skip.\n"
         "If your flow uses more than one repository, name the file that calls them.\n"
         "This runs your code on this computer. Use a test setup: anything it does,\n"
         "such as sending email or issuing refunds, really happens.\n"
@@ -57,10 +62,12 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, str, str, str] | None:
     )
     repos = [part.repo for part in parts]
     while True:
-        typed = ask("Flow starts at: ", optional=True).strip()
+        typed = ask("Your choice: ", optional=True).strip()
         if typed.lower() in {"", "s", "skip", "n"}:
             return None
         try:
+            if typed.lower() in {"d", "docker"}:
+                return _start_compose(repos)
             file, function = flows.find_entry(typed, repos)
             try:
                 python = flows.find_python(repos, file, function, folder)
@@ -72,41 +79,64 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, str, str, str] | None:
                 if chosen.lower() in {"", "s", "skip"}:
                     return None
                 python = flows.find_python(repos, file, function, folder, chosen)
-            return file, function, python
+            return "function", file, function, python
         except flows.FlowStopped as exc:
             print(str(exc), flush=True)
+
+
+def _start_compose(repos: list[Path]) -> tuple[Any, ...]:
+    from model_selector import flow_compose as compose
+    from model_selector.interactive import ask
+
+    file = compose.find_compose(ask("Compose file: ", optional=True), repos)
+    url = compose.local_address(ask("Address to send each input to: ", optional=True))
+    field = ask("Field that holds the input (Enter to send plain text): ", optional=True).strip()
+    return "compose", file, url, field
 
 
 def _check(run: dict[str, Any], parts: list[Any], folder: Path) -> bool:
     from model_selector import callguard
 
-    clash = flows.shared_names([part.repo for part in parts])
-    if clash:
-        named = ", ".join(f"'{name}'" for name in clash)
-        raise flows.FlowStopped(f"Your repositories both have {named}, so one could be run in place of the other.")
     started = _start(parts, folder)
     if started is None:
         return True
-    file, function, python = started
+    if started[0] == "function":
+        # Only here do the repositories share one Python, where one's module could stand in for the other's.
+        clash = flows.shared_names([part.repo for part in parts])
+        if clash:
+            named = ", ".join(f"'{name}'" for name in clash)
+            raise flows.FlowStopped(f"Your repositories both have {named}, so one could be run in place of the other.")
     before, checked = callguard.spent_usd(), _test_costs(parts)
     try:
-        return _run(run, parts, file, function, python, folder)
+        return _run(run, parts, started, folder)
     finally:
         # Backup test requests are counted with the changes, so they are left out here.
         run["flow_spent_usd"] = float(run.get("flow_spent_usd") or 0.0) + callguard.spent_usd() - before - (_test_costs(parts) - checked)
 
 
-def _run(run: dict[str, Any], parts: list[Any], file: Path, function: str, python: str, folder: Path) -> bool:
+def _run(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder: Path) -> bool:
     from model_selector import callguard
     from model_selector.interactive import ask, progress_work
 
-    flow = flows.Flow([part.changes for part in parts], file, function, python, folder, flows._SETTINGS)
+    changes = [part.changes for part in parts]
+    if started[0] == "compose":
+        from model_selector import flow_compose as compose
+
+        _kind, file, url, field = started
+        flow: Any = compose.ComposeFlow(changes, file, url, field, folder, flows._SETTINGS)
+        function, label = "", f"{file.name} → {compose.shown_address(url)}"
+        flow.check_file()
+        about = f"The program is a set of services. A request to it is one piece of text{f' in the field {field!r}' if field else ''}."
+    else:
+        _kind, file, function, python = started
+        flow = flows.Flow(changes, file, function, python, folder, flows._SETTINGS)
+        label, about = f"{file.name}:{function}", file.read_text(encoding="utf-8", errors="replace")
     flow.steps = flows.candidates(flow.changes, flows.ranking_order(run.get("ranking")))
     flow.limit = flows.run_limit(flows._SETTINGS, run.get("ranking"))
     callguard.record_approval("flow-check", {"file": str(file), "function": function})
     prompts = [str(site.get("prompt") or "") for step in flow.steps for site in step.task.get("call_sites") or [] if site.get("prompt")]
     with progress_work("Writing inputs for your flow…"):
-        flow.cases = flows.write_inputs(file.read_text(encoding="utf-8", errors="replace"), prompts, flows._SETTINGS)
+        flow.cases = flows.write_inputs(about, prompts, flows._SETTINGS)
     while True:
         best = {step.id: step.options[0] for step in flow.steps}
         needed = flow.estimate({}) + flow.estimate(best)
@@ -138,7 +168,8 @@ def _run(run: dict[str, Any], parts: list[Any], file: Path, function: str, pytho
     if flow.routed:
         print("  Your current models are reached through OpenRouter for this check, as their own key is not set.", flush=True)
     if not flow.steps:
-        raise flows.FlowStopped(f"'{function}' did not reach any step that has a change, so there is nothing to compare.")
+        raise flows.FlowStopped("Your flow did not reach any step that has a change, so there is nothing to compare.")
+    flow.label = label
     first = [today]
     outcome = flows.search(flow.steps, lambda mix: first.pop() if not mix and first else flow.evaluate(mix))
     return _results(run, parts, flow, outcome, outside)
@@ -264,7 +295,7 @@ def _results(run: dict[str, Any], parts: list[Any], flow: Any, outcome: Any, out
             }
             for part in parts
         },
-        "start": f"{flow.file.name}:{flow.function}",
+        "start": flow.label,
         "inputs": len(flow.cases),
         "today": [outcome.today.good, outcome.today.total],
         "mix": [outcome.mix.good, outcome.mix.total],
