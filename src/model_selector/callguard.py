@@ -30,6 +30,7 @@ PURPOSE_GATES = {
     "watch rerun": {"watch"},
     # Writing inputs, running the person's flow and judging the answers, before a pull request.
     "flow check": {"flow-check"},
+    "flow judge": {"flow-check"},
 }
 PURPOSE_ALSO = {
     "benchmark": {"spend"},
@@ -213,7 +214,7 @@ def authorize_call(*, model: str, provider: str, purpose: str | None = None) -> 
         )
     estimate = _PENDING_ESTIMATE.get()
     over = _CAP is not None and estimate is not None and _SPENT + float(estimate) > _CAP + 1e-12
-    if over and not (wanted not in {"benchmark", "judge", "change check"} and _offer_to_raise(float(estimate))):
+    if over and not (wanted not in {"benchmark", "judge", "change check", "flow judge"} and _offer_to_raise(float(estimate))):
         raise RuntimeError(
             f"This call would cost about ${float(estimate):.4f}, more than the "
             f"${max(0.0, _CAP - _SPENT):.4f} left in the budget. Nothing was sent."

@@ -515,7 +515,7 @@ def test_each_run_says_what_it_tries_how_it_did_and_why_it_goes_on(capsys, monke
     assert "Iteration 1 of at most 10 · all 2 suggested changes" in out and ", again" in out
     assert "one answer short. Running it again to rule out chance." in out
     assert "Adding the changes one at a time" in out and "Already kept" in out and "Sort message" in out
-    assert "already run at the start" in out and "Trying the backup." in out and "(backup model)" in out
+    assert "already tried at the start" in out and "Trying the backup." in out and "(backup model)" in out
     assert "the recommended change" in out and "once more" in out
     assert "Why the check ends here: every change has been tried." in out
     assert "of $1.50" in out
@@ -574,3 +574,68 @@ def test_a_mix_that_fails_its_second_run_loses_the_last_change():
     # c is rejected when tried; a+b fails its second run, so b comes out and a is then run again.
     assert set(outcome.chosen) == {"a"} and outcome.dropped == ["c", "b"]
     assert (outcome.mix.good, outcome.mix.total) == (28, 30) and seen.count(["a"]) == 2
+
+
+# --- when the money runs out, or a model cannot run: only what happened is said --------
+
+
+def _screen(outcome, steps):
+    from model_selector import flow_screen
+
+    return "\n".join(flow_screen.result_lines([], _FlowStub(steps), outcome, [])[0])
+
+
+def test_a_mix_run_once_is_said_to_be_run_once(capsys):
+    from model_selector import flow_screen
+
+    steps = [_named("a", "Sort message", "x")]
+    results = iter([15, None])
+
+    def evaluate(mix):
+        if not mix:
+            return flows.Score(14, 15)
+        return flows.Score(5, 15) if len(mix) == 2 else (lambda n: None if n is None else flows.Score(n, 15))(next(results))
+
+    steps = [_named("a", "Sort message", "x"), _named("b", "Draft reply", "y")]
+    outcome = flows.search(steps, evaluate)
+    assert outcome.unconfirmed
+    text = _screen(outcome, steps)
+    assert "run once only" in text
+    say = flow_screen.Narrator(_FlowStub(steps))
+    say.steps = steps
+    say.finish(outcome)
+    assert "your budget was reached" in capsys.readouterr().out
+
+
+def test_changes_the_money_never_reached_are_not_called_worthless():
+    steps = [_named("a", "Sort message", "x"), _named("b", "Draft reply", "y")]
+    runs = iter([flows.Score(14, 15), flows.Score(14, 15), flows.Score(15, 15), None])
+    outcome = flows.search(steps, lambda mix: next(runs))
+    text = _screen(outcome, steps)
+    assert "could be decided" in text and "worth making" not in text and "100%  (15 of 15)" in text
+    assert "After the recommended changes" not in text
+
+
+def test_a_model_that_never_ran_is_not_said_to_have_lowered_anything(capsys):
+    from model_selector import flow_screen
+
+    steps = [_named("a", "Sort message", "x")]
+    say = flow_screen.Narrator(_FlowStub(steps))
+    today = flows.Score(28, 30)
+    say.begin(steps, today)
+    outcome = flows.search(steps, lambda mix: flows.Score(0, 0, verdict=False), say, today)
+    say.finish(outcome)
+    out = capsys.readouterr().out
+    assert "lowered" not in out and "the results dropped" not in out and "could not be tried" in out
+
+
+def test_the_counts_follow_the_number_of_inputs(capsys):
+    from model_selector import flow_screen
+
+    steps = [_named("a", "Sort message", "x")]
+    say = flow_screen.Narrator(_FlowStub(steps))
+    today = flows.Score(120, 120)
+    say.begin(steps, today)
+    flows.search(steps, lambda mix: flows.Score(60, 60), say, today)
+    out = capsys.readouterr().out
+    assert "compared on 120 answers" in out and "30 answers" not in out
