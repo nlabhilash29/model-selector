@@ -114,6 +114,8 @@ model-selector audit path/to/first-repo --repo path/to/second-repo
 
 ## Your data
 
+To find the steps in your agent, the parts of your code around each model call are sent to a model you approve, through your own provider. It asks before sending, and you can see the list of files first.
+
 Before anything is sent to a model, the tool removes emails, phone numbers and similar details. This can miss things, so do not test with sensitive data you could not afford to share. Reports contain your test examples and the models' answers. Read one before you pass it on.
 
 ## Good to know
