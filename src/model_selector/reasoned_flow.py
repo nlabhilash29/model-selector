@@ -212,13 +212,16 @@ def approve_flow(
 
     flow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     current_ids = [str(step.get("id") or "") for step in flow.get("steps") or []]
-    if previous is not None and previous == current_ids:
-        flow["approved"] = True
-        _write_flow(path, flow)
-        return flow
     from model_selector.call_groups import group_calls, review_groups
     from model_selector.gates import current
     from model_selector.interactive import stdin_is_interactive
+
+    same = previous is not None and previous == current_ids
+    # A list accepted before is still shown, so it can be checked or changed. With no one to ask, it stands.
+    if same and not (interactive_ok and stdin_is_interactive() and "flow" not in current().flags and (flow.get("groups") or sites)):
+        flow["approved"] = True
+        _write_flow(path, flow)
+        return flow
 
     groups = flow.get("groups") if isinstance(flow.get("groups"), list) else None
     if not groups:
@@ -239,7 +242,8 @@ def approve_flow(
     state = current()
     announced = False
     if interactive_ok and stdin_is_interactive() and "flow" not in state.flags and groups:
-        groups = review_groups(groups, list(sites or []), list(repos or []), cfg or {})
+        note = "These are the same steps you accepted last time." if same else ""
+        groups = review_groups(groups, list(sites or []), list(repos or []), cfg or {}, note=note)
         flow["groups"] = groups
         _write_flow(path, flow)
         state.flags.add("flow")
