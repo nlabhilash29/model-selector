@@ -49,10 +49,13 @@ Each choice comes with its score, cost and speed. If no model is good enough, th
 
 ## How it works
 
-1. **You say what matters.** Accuracy, speed or cost, and the most you are willing to spend on testing.
-2. **It gets test examples.** Use your own, or let it write some for you.
-3. **It asks before spending.** You see the models it will try and the estimated cost.
-4. **It tests and reports.** You decide what to do with the result.
+1. **You point it at your agent.** One repository or several.
+2. **You say what matters.** Your accuracy and speed targets, how to rank accuracy, cost and speed, and the most you are willing to spend on testing.
+3. **It finds the steps that call a model.** It asks before sending your code anywhere, and you check the list it found.
+4. **It gets test cases.** Bring your own (JSONL, DeepEval, Promptfoo or Braintrust), have them written for you, or combine both. It uses up to 10 per step unless you ask for more.
+5. **It tests a shortlist of models on each step.** You see the models and the estimated cost first. Each test case is run three times, and a model that clearly cannot pass is stopped early.
+6. **It reports and suggests.** For each step you see the recommended model, a backup, and their accuracy, cost and speed. If no model is good enough, it says so.
+7. **It can open pull requests.** One in each repository with a change, for you to review and merge.
 
 If it writes the examples, **read them before trusting the scores**. An AI can write a wrong "correct answer". The report flags cases where every model disagrees with the expected answer, but it cannot catch every mistake.
 
