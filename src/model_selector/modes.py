@@ -748,6 +748,9 @@ def audit(
     save_run(out_dir, run)
     _print_terminal_report(run, reports)
     choice = _offer_next_round(run, cfg, tasks=tasks, cases_by_task=cases_by_task, test_plan=test_plan, out_dir=out_dir, offline=offline)
+    from model_selector import flow_check
+
+    flow_check.use_settings(cfg)  # Used if the person asks for the whole flow to be checked.
     if choice == "pr":
         from model_selector.pr_screen import offer
 

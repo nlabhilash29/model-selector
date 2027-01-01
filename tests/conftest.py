@@ -20,6 +20,15 @@ def _forget_keychain_lookups():
 
 
 @pytest.fixture(autouse=True)
+def _forget_flow_settings():
+    from model_selector.flow_check import use_settings
+
+    use_settings({})
+    yield
+    use_settings({})
+
+
+@pytest.fixture(autouse=True)
 def _reset_gates():
     """A dry-run or approval from an earlier test must not leak into the next one."""
     from model_selector.gates import configure

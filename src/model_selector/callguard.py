@@ -28,6 +28,8 @@ PURPOSE_GATES = {
     # One small request per changed step, before a pull request offers it.
     "change check": {"plan", "pr"},
     "watch rerun": {"watch"},
+    # Writing inputs, running the person's flow and judging the answers, before a pull request.
+    "flow check": {"flow-check"},
 }
 PURPOSE_ALSO = {
     "benchmark": {"spend"},
@@ -250,6 +252,16 @@ def log_call(
             f"This call brought spend to ${_SPENT:.4f}, over the cap of ${_CAP:.4f}. "
             "No further model call was sent."
         )
+
+
+def room_for(estimate: float) -> bool:
+    """True when this much more fits the budget."""
+    return _CAP is None or _SPENT + float(estimate) <= _CAP + 1e-12
+
+
+def offer_to_raise(estimate: float) -> bool:
+    """Ask for a bigger budget. True only when the person types one that covers the estimate."""
+    return _offer_to_raise(estimate)
 
 
 def spent_usd() -> float:

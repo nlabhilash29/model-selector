@@ -21,8 +21,9 @@ What is planned next. These are ideas and improvements, not promises, and the or
 
 ## Quality across connected steps
 
-- Check that the whole flow is still as good after model changes. Today each step is tested on its own. The plan: run the connected steps with your current models and then with the new ones, compare the final results, and leave out any change that makes them worse
-- Start with steps connected within one repository, then steps connected across repositories
+- The whole-flow check runs a function you name, over one or more repositories. Still to do: suggest the starting function for you
+- Check flows where separate services call each other over the network
+- Check flows written in JavaScript and TypeScript
 
 ## Pull requests
 
