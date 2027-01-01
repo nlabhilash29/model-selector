@@ -836,6 +836,8 @@ def _flow_lines(changes: SafeChanges, flow: dict[str, Any]) -> list[str]:
             f"`{flow['start']}` was run on {flow['inputs']} inputs. Good final answers: {good} of {total} with the models used before, "
             f"{new_good} of {new_total} with these changes{together}."
         )
+        if flow.get("run_once"):
+            lines.append("These changes were run once only: the budget ran out before they could be run again.")
     elif here["tested"]:
         lines.append("The changes here are not the mix that the whole-flow check ran, so its result does not apply to them.")
     not_run = [step.name for step in changes.offered if step.step_id in outside]
@@ -872,7 +874,7 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
         if found.get("pick_quality") is not None:
             lines.append(
                 f"- Test result: score {found.get('pick_quality')} (target {found.get('quality_bar')}), "
-                f"typical time {found.get('pick_latency_p50_ms')} ms, cost {_money_plain(found.get('pick_cost_usd'))}"
+                f"median time {found.get('pick_latency_p50_ms')} ms, cost {_money_plain(found.get('pick_cost_usd'))}"
             )
         lines.append(f"- {_checked_text(changes, step)}")
         lines.append("")

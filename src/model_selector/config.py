@@ -210,6 +210,15 @@ def validate_config(cfg: dict[str, Any]) -> None:
                 errors.append("targets.default.latency_ms must be greater than 0")
         except (TypeError, ValueError):
             errors.append("targets.default.latency_ms must be a number")
+    flow = cfg.get("flow_check")
+    if flow is not None:
+        if not isinstance(flow, dict):
+            errors.append("flow_check must be a list of settings, such as all_combinations_up_to: 3")
+        else:
+            for name, least, most in (("all_combinations_up_to", 0, 12), ("models_per_step", 1, 3)):
+                value = flow.get(name)
+                if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not least <= value <= most):
+                    errors.append(f"flow_check.{name} must be a whole number from {least} to {most}")
     if cfg.get("per_run_cost_limit_usd") is not None:
         try:
             if float(cfg.get("per_run_cost_limit_usd")) <= 0:
