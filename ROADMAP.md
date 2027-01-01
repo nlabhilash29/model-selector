@@ -19,6 +19,11 @@ What is planned next. These are ideas and improvements, not promises, and the or
 - Let you make speed a must-have, not only a preference
 - Flag retired models from more model families
 
+## Quality across connected steps
+
+- Check that the whole flow is still as good after model changes. Today each step is tested on its own. The plan: run the connected steps with your current models and then with the new ones, compare the final results, and leave out any change that makes them worse
+- Start with steps connected within one repository, then steps connected across repositories
+
 ## Pull requests
 
 - Update the tests that fake the old call when a step moves to a decision model
