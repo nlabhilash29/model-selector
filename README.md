@@ -120,6 +120,7 @@ Before anything is sent to a model, the tool removes emails, phone numbers and s
 - To run without a terminal, put a budget and targets in a settings file.
 - In your own test cases, including ones you edit by hand, full names, emails and phone numbers are removed before anything is sent, whichever service is used. This can miss things: single first names, names in lower case and names with accents get through, and a product name can be taken for a person. Do not put real people's details in test cases.
 - A pull request changes the model and where the request is sent. Each change is tried with a small paid request first, and a step that cannot be changed safely is left out with the reason.
+- Decision models (small models that answer yes or no, or pick one from a list) can be put into **Python code only**. In JavaScript and TypeScript, the pull request makes ordinary model changes, and a step whose best model is a decision model is left out for you to change yourself.
 - Review every pull request and run your tests before merging. A step moved to a decision model is called in a new way, so tests that fake the old call fail until you update them. Set the key the pull request names wherever your code runs.
 - Behind a company proxy, the tool cannot check where a provider's web address leads. It still only contacts approved providers over a secure connection.
 
