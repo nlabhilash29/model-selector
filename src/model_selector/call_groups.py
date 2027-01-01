@@ -213,12 +213,14 @@ def agent_suffix(agents: list[str], *, width: int, prefix: str) -> list[str]:
     return lines
 
 
-def review_lines(groups: list[dict[str, Any]], *, call_count: int, agent_count: int, width: int | None = None) -> list[str]:
+def review_lines(
+    groups: list[dict[str, Any]], *, call_count: int, agent_count: int, width: int | None = None, note: str = ""
+) -> list[str]:
     width = width or shutil.get_terminal_size((80, 24)).columns
     multi = agent_count > 1
     from model_selector.screens import section_lines
 
-    lines = section_lines("Question 6 of 8: Did I find all your model calls?") + [""]
+    lines = section_lines("Question 6 of 8: Did I find all your model calls?") + ([note] if note else []) + [""]
     if multi:
         lines.append(f"I found {call_count} model calls across {agent_count} agents and grouped them into {len(groups)} kinds of work.")
     else:
@@ -257,6 +259,8 @@ def review_groups(
     sites: list[CallSite],
     repos: list[Path],
     cfg: dict[str, Any],
+    *,
+    note: str = "",
 ) -> list[dict[str, Any]]:
     """Show the grouped list until the user accepts it or stops."""
     from model_selector.interactive import ask
@@ -264,7 +268,7 @@ def review_groups(
     while True:
         agents = {call.get("agent") for group in groups for call in group.get("calls") or []}
         call_count = sum(len(group.get("calls") or []) for group in groups)
-        for line in review_lines(groups, call_count=call_count, agent_count=len(agents)):
+        for line in review_lines(groups, call_count=call_count, agent_count=len(agents), note=note):
             print(line, flush=True)
         print_next_steps(
             [
