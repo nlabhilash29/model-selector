@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import tempfile
+import textwrap
+import time
 from pathlib import Path
 from typing import Any
 
 from model_selector import flow_check as flows
-from model_selector.screens import print_next_steps, print_section
+from model_selector.screens import bullet, print_next_steps, print_section, tick
 
 
 def offer(run: dict[str, Any], parts: list[Any]) -> bool:
@@ -45,16 +47,19 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, str, str, str] | None:
     """Ask which function starts the flow, until it can be loaded or the person skips."""
     from model_selector.interactive import ask
 
-    model = str(flows._SETTINGS.get("reasoning_model"))
+    model = str(flows._SETTINGS.get("reasoning_model")).split("/")[-1]
+    print_section("Where does your flow start?")
+    if len(parts) > 1:
+        print("\n  Name the file that calls your repositories.", flush=True)
     print(
-        "\nType the function that starts your flow, like 'app.py:handle'. Type 's' to skip.\n"
-        "If your flow uses more than one repository, name the file that calls them.\n"
-        "This runs your code on this computer. Use a test setup: anything it does,\n"
-        "such as sending email or issuing refunds, really happens.\n"
-        f"The file you name and your steps' prompts are sent to {model} to write inputs.\n"
-        "The final answers, and any inputs of your own, are sent to it to be judged.",
+        "\n  ! Your code really runs, so use a test setup.\n"
+        f"  ! Your code file, prompts, inputs and answers are sent to {model}.\n",
         flush=True,
     )
+    mark = bullet()
+    print(f"  {mark} Type the file and function where your flow starts, for example 'app.py:handle'", flush=True)
+    print("    (app.py is the file, handle is the function that calls your steps)", flush=True)
+    print(f"  {mark} Type 's' to skip\n", flush=True)
     repos = [part.repo for part in parts]
     while True:
         typed = ask("Flow starts at: ", optional=True).strip()
@@ -105,13 +110,16 @@ def _run(run: dict[str, Any], parts: list[Any], file: Path, function: str, pytho
     flow.limit = flows.run_limit(flows._SETTINGS, run.get("ranking"))
     callguard.record_approval("flow-check", {"file": str(file), "function": function})
     prompts = [str(site.get("prompt") or "") for step in flow.steps for site in step.task.get("call_sites") or [] if site.get("prompt")]
-    with progress_work("Writing inputs for your flow…"):
+    print("")
+    with progress_work("Writing inputs for your flow…", done_text=f"{tick()} Inputs written"):
         flow.cases = flows.write_inputs(file.read_text(encoding="utf-8", errors="replace"), prompts, flows._SETTINGS)
     while True:
         best = {step.id: step.options[0] for step in flow.steps}
-        needed = flow.estimate({}) + flow.estimate(best)
-        print(f"\nWhole-flow check · {len(flow.cases)} inputs, {flows.RUNS} runs each · about ${needed:.2f}", flush=True)
-        print("If the results drop, it tries changes one at a time, which costs more. It stops at your budget.", flush=True)
+        needed = 2 * flow.estimate({}) + 2 * flow.estimate(best)
+        print_section(f"Whole-flow check · {len(flow.cases)} inputs, {flows.RUNS} runs each")
+        cap = callguard.spend_cap()
+        limit = f"up to your budget of ${cap:.2f}" if cap is not None else "it costs more"
+        print(f"\n  Likely about ${needed:.2f}. If results drop, {limit}.", flush=True)
         print_next_steps([("y", "run it"), ("v", "see the inputs"), ("f", "use your own inputs"), ("n", "skip the check")])
         answer = ask("Your choice: ", optional=True).strip().lower()
         if answer == "v":
@@ -129,38 +137,222 @@ def _run(run: dict[str, Any], parts: list[Any], file: Path, function: str, pytho
                 break
         elif answer in {"", "n", "no", "s"}:
             return True
-    today = flow.evaluate({})
-    if today is None:
-        raise flows.FlowStopped("The budget does not cover the check.")
+
+    say = Narrator(flow)
+    flow.on_short = say.ask_for_more
+    runs = []
+    for number in (1, 2):
+        say.today_starts(number)
+        score = flow.evaluate({})
+        if score is None:
+            raise flows.FlowStopped("The budget does not cover the check.")
+        say.today_done(score)
+        runs.append(score)
+        if number == 1 and flow.routed:
+            print("  Your current models are reached through OpenRouter for this check, as their own key is not set.", flush=True)
+    today = flows._added(runs[0], runs[1])
     changing = flow.steps
     flow.steps = [step for step in changing if flow.in_flow(step)]
     outside = [step for step in changing if step not in flow.steps]
-    if flow.routed:
-        print("  Your current models are reached through OpenRouter for this check, as their own key is not set.", flush=True)
     if not flow.steps:
-        raise flows.FlowStopped(f"'{function}' did not reach any step that has a change, so there is nothing to compare.")
-    first = [today]
-    outcome = flows.search(flow.steps, lambda mix: first.pop() if not mix and first else flow.evaluate(mix))
+        raise flows.FlowStopped("Your flow did not reach any step that has a change, so there is nothing to compare.")
+    say.begin(flow.steps, today)
+    outcome = flows.search(flow.steps, flow.evaluate, say, today)
+    say.finish(outcome)
     return _results(run, parts, flow, outcome, outside)
 
 
-def _names(step: Any, pick: dict[str, Any] | None) -> tuple[str, str]:
+def _plain(model: Any) -> str:
     from model_selector.report.render import plain_model_name
 
-    old = plain_model_name(step.old_model) if step.old_model else "your model"
-    return old, plain_model_name(pick["model"]) if pick else old
+    return plain_model_name(str(model)) if model else "your model"
+
+
+class Narrator:
+    """Says, for each run of the flow, what is being tried, how it did, and what happens next."""
+
+    def __init__(self, flow: Any) -> None:
+        self.flow = flow
+        self.steps: list[Any] = []
+        self.today: Any = None
+        self.number = 0
+        self.most = 0
+        self.mix: dict[str, Any] = {}
+        self.step: Any = None
+        self.earlier: Any = None  # This mix's first run, when it is run again.
+        self.decided: dict[str, bool] = {}
+        self.last_run = False
+        self.started = time.monotonic()
+        self.took: list[float] = []
+        self.run_began = self.started
+
+    def _status(self, low: int, high: int) -> str:
+        from model_selector import callguard
+
+        parts = [f"Elapsed {int((time.monotonic() - self.started) // 60)} min"]
+        if self.took:
+            each = sum(self.took) / len(self.took) / 60
+            least, most = max(1, round(low * each)), max(1, round(high * each))
+            parts.append(f"about {least} min left" if least == most else f"about {least} to {most} min left")
+        cap = callguard.spend_cap()
+        parts.append(f"${callguard.spent_usd():.2f} of ${cap:.2f}" if cap is not None else f"${callguard.spent_usd():.2f} spent")
+        return " · ".join(parts)
+
+    def today_starts(self, number: int) -> None:
+        print_section("Today's models, " + ("first run" if number == 1 else "second run, to steady the score"))
+        print(self._status(2, 6), flush=True)
+        self.run_began = time.monotonic()
+
+    def today_done(self, score: Any) -> None:
+        self.took.append(time.monotonic() - self.run_began)
+        print(f"  Today's models     {score.good} of {score.total} good", flush=True)
+
+    def begin(self, steps: list[Any], today: Any) -> None:
+        self.steps, self.today = steps, today
+        # Every model of every step, and the first run of all of them, each possibly run twice.
+        self.most = 2 * (1 + sum(len(step.options) for step in steps)) + len(steps)
+
+    def _left(self) -> int:
+        return sum(1 for step in self.steps if step.id not in self.decided)
+
+    def _changed(self) -> list[str]:
+        lines = []
+        shown = [self.step] if self.step else [step for step in self.steps if step.id in self.mix]
+        for step in shown:
+            lines.append(f"    {step.name:<22} {_plain(step.old_model)} → {_plain(self.mix[step.id]['model'])}")
+        kept = [step.name for step in self.steps if self.step and step.id in self.mix and step is not self.step]
+        if kept:
+            lines.append(f"    Already kept           {', '.join(kept)}")
+        return lines
+
+    def confirming(self, mix: dict[str, Any]) -> None:
+        self.last_run = True
+        self.start(mix, None, True)
+
+    def start(self, mix: dict[str, Any], step: Any, again: bool) -> None:
+        self.number += 1
+        self.mix, self.step = mix, step
+        if not again:
+            self.earlier = None
+        if self.last_run:
+            what = "the recommended " + ("changes" if len(mix) > 1 else "change")
+        elif step is None:
+            what = f"all {len(mix)} suggested changes" if len(mix) > 1 else "the suggested change"
+        else:
+            backup = " (backup model)" if mix[step.id]["model"] != step.options[0]["model"] else ""
+            what = f"{step.name}{backup}"
+        more = ", once more" if self.last_run else ", again" if again else ""
+        print_section(f"Iteration {self.number} of at most {self.most} · {what}{more}")
+        print(self._status(1, max(2, 2 * self._left())), flush=True)
+        print("\n".join(self._changed()), flush=True)
+
+        self.run_began = time.monotonic()
+
+    def done(self, score: Any, result: str) -> None:
+        self.took.append(time.monotonic() - self.run_began)
+        if score.total:
+            print(f"  Today's models     {self.today.good} of {self.today.total} good (from the start)", flush=True)
+            print(f"  Suggested models   {score.good} of {score.total} good", flush=True)
+        several = self.step is None and len(self.mix) > 1
+        these = "these changes are" if several else "this change is"
+        backup_left = self.step is not None and self.mix[self.step.id]["model"] != self.step.options[-1]["model"]
+        words = {
+            "close": "one answer short. Running it again to rule out chance.",
+            "confirm": "as good as today. Running it again, so both are compared on 30 answers.",
+            "confirmed": "as good as today over 30 answers, so this is what is recommended.",
+            "not confirmed": "the results dropped on the second run, so the last change added is taken out.",
+            "all kept": f"as good as today, so {these} kept.",
+            "kept": "as good as today, so this change is kept.",
+            "all worse": "the results dropped. Adding the changes one at a time, to find the cause.",
+            "not kept": "the results dropped, so this model is not kept. "
+            + ("Trying the backup." if backup_left else "This step stays on today's model."),
+            "cannot": "this could not be run, so it is not kept.",
+        }[result]
+        print(f"  Result: {words}", flush=True)
+        if self.step is not None and result in {"kept", "not kept", "cannot"} and (result == "kept" or not backup_left):
+            self.decided[self.step.id] = result == "kept"
+
+    def reused(self, mix: dict[str, Any], step: Any, score: Any, holding: bool) -> None:
+        backup_left = mix[step.id]["model"] != step.options[-1]["model"]
+        print(f"\n  {step.name} → {_plain(mix[step.id]['model'])}: this mix was already run at the start.", flush=True)
+        if not holding:
+            after = "Trying the backup." if backup_left else "This step stays on today's model."
+            print(f"  Result: the results dropped, so this model is not kept. {after}", flush=True)
+            if not backup_left:
+                self.decided[step.id] = False
+        else:
+            self.decided[step.id] = True
+
+    def ask_for_more(self, needed: float) -> bool:
+        """The budget does not cover the next run. Ask, rather than stop without saying."""
+        from model_selector import callguard
+        from model_selector.interactive import ask, pause_progress
+
+        pause_progress()
+        spent, cap = callguard.spent_usd(), callguard.spend_cap() or 0.0
+        waiting = [step.name for step in self.steps if step.id not in self.decided]
+        least = spent + needed + 0.005
+        print_section("Budget reached during the whole-flow check")
+        print(f"\n  Spent so far     ${spent:.2f} of ${cap:.2f}", flush=True)
+        if self.steps:
+            print(f"  Checked          {len(self.steps) - len(waiting)} of {len(self.steps)} changes", flush=True)
+            print(f"  Still to check   {', '.join(waiting)}", flush=True)
+        print(f"  To finish        about ${needed * max(1, len(waiting)):.2f} more\n", flush=True)
+        mark = bullet()
+        print(f"  {mark} Type a new total budget of at least ${least:.2f} to continue", flush=True)
+        print(f"  {mark} Type 'n' to stop and keep only what was checked\n", flush=True)
+        raw = ask("New budget: ", optional=True).strip().lstrip("$")
+        try:
+            value = float(raw)
+        except ValueError:
+            return False
+        if not spent + needed <= value < float("inf"):
+            return False
+        callguard.choose_cap(value)
+        return True
+
+    def finish(self, outcome: Any) -> None:
+        if outcome.unchecked:
+            why = "your budget was reached."
+        elif outcome.mix is outcome.everything and outcome.chosen:
+            why = "the results held up."
+        else:
+            why = "every change has been tried."
+        kept = [step.name for step in self.steps if step.id in outcome.chosen]
+        stays = [step.name for step in self.steps if step.id in outcome.dropped]
+        print_section("Final result")
+        print(f"  Why the check ends here: {why}", flush=True)
+        if kept:
+            print(textwrap.fill(", ".join(kept), 78, initial_indent="  Keep the new model for    ", subsequent_indent=" " * 28), flush=True)
+        if stays:
+            print(textwrap.fill(f"{', '.join(stays)} (it lowered the results)", 78, initial_indent="  Stay on today's for       ", subsequent_indent=" " * 28), flush=True)
+
+
+def _names(step: Any, pick: dict[str, Any] | None) -> tuple[str, str]:
+    old = _plain(step.old_model)
+    return old, _plain(pick["model"]) if pick else old
 
 
 def _verdict(score: Any, today: Any) -> str:
     if not score.total:
         return ""
-    if score.verdict is not None:
-        return "As good as today" if score.verdict else "Worse"
-    if score.good * today.total == today.good * score.total:
-        return "Same as today"
-    if not flows.holds(score, today):
+    if score.verdict is False or (score.verdict is None and not flows.holds(score, today)):
         return "Worse"
-    return "Better than today" if score.good * today.total > today.good * score.total else "As good as today"
+    return "Better" if score.good * today.total > today.good * score.total else "As good"
+
+
+def _share(score: Any) -> str:
+    if not score.total:
+        return "not run"
+    return f"{round(100 * score.good / score.total)}%  ({score.good} of {score.total})"
+
+
+def _row(label: str, under: str, score: Any, verdict: str = "") -> list[str]:
+    """A line of the first table. Text under a label wraps inside the first column."""
+    lines = [f"  {label:<34} {_share(score):<18} {verdict}".rstrip()]
+    if under:
+        lines += [f"  {part}" for part in textwrap.wrap(under, 32)]
+    return [*lines, ""]
 
 
 def result_lines(parts: list[Any], flow: Any, outcome: Any, outside: list[Any]) -> tuple[list[str], int]:
@@ -170,50 +362,63 @@ def result_lines(parts: list[Any], flow: Any, outcome: Any, outside: list[Any]) 
     changed = [step for step in flow.steps if step.id in outcome.chosen]
     offered = len(changed) + len(outside)
     suggested = len(flow.steps)
-    noun = "change" if suggested == 1 else "changes"
-    lines = [f"You had {suggested} suggested {noun} in this flow. After running the whole flow, {len(changed)} {'remains' if len(changed) == 1 else 'remain'}.", "", "  Good final answers"]
-    rows = [("Your models today", outcome.today, "")]
-    rows.append((f"All {suggested} {noun}", outcome.everything, _verdict(outcome.everything, outcome.today)))
-    if changed and len(changed) != suggested:
-        rows.append((f"Only these {len(changed)}", outcome.mix, _verdict(outcome.mix, outcome.today)))
-    for label, score, verdict in rows:
-        count = f"{score.good} of {score.total}" if score.total else "not run"
-        lines.append(f"    {label:<24} {count:<10} {verdict}".rstrip())
-    if outcome.today.good * 2 < outcome.today.total:
-        lines += ["", "  Fewer than half of today's answers were good, so this comparison says little.", "  Read them with 'v' before relying on it."]
-    lines += ["", f"  Flow cost per 1,000 runs   ${outcome.today.cost * 1000:.2f} → ${outcome.mix.cost * 1000:.2f}",
-              f"  Typical time               {outcome.today.seconds:.1f} s → {outcome.mix.seconds:.1f} s"]
+    if not changed:
+        headline = f"None of your {suggested} suggested {'change is' if suggested == 1 else 'changes are'} worth making."
+    else:
+        headline = f"{len(changed)} of your {suggested} suggested {'change' if suggested == 1 else 'changes'} {'is' if len(changed) == 1 else 'are'} worth making."
+    lines = [headline, "", f"{'Final results':<36} Correct answers", ""]
+    lines += _row("Models today", "", outcome.today)
+    lines += _row("Suggested models", f"({suggested} new {'model' if suggested == 1 else 'models'})", outcome.everything, _verdict(outcome.everything, outcome.today))
     if changed:
-        lines += ["", f"CHANGE ({len(changed)})", f"  {'Step':<28} {'Now':<20} Change to"]
+        named = " and ".join([", ".join(step.name for step in changed[:-1]), changed[-1].name] if len(changed) > 1 else [changed[0].name])
+        under = f"({len(changed)} new {'model for the step' if len(changed) == 1 else 'models for the steps'}: {named})"
+        lines += _row("Recommended changes", under, outcome.mix, _verdict(outcome.mix, outcome.today))
+    if len({score.total for score in (outcome.today, outcome.everything, outcome.mix) if score.total}) > 1:
+        lines += ["  15 answers means that mix was clearly worse, so it was not run a second time.", ""]
+    if outcome.today.good * 2 < outcome.today.total:
+        lines += ["  Fewer than half of today's answers were good, so this comparison says little.", "  Read them with 'v' before relying on it.", ""]
+    lines += [
+        f"{'After the recommended changes':<37}{'Today':<9}After",
+        "",
+        f"  {'Cost per 1,000 customer messages':<35}{f'${outcome.today.cost * 1000:.2f}':<9}${outcome.mix.cost * 1000:.2f}",
+        f"  {'Time to answer 1 message':<35}{f'{outcome.today.seconds:.1f} s':<9}{outcome.mix.seconds:.1f} s",
+    ]
+    if changed:
+        lines += ["", f"CHANGE ({len(changed)})"]
         for step in changed:
             old, new = _names(step, outcome.chosen[step.id])
-            backup = "" if outcome.chosen[step.id]["model"] == step.options[0]["model"] else "  (backup: the first pick lowered quality)"
-            lines.append(f"  {step.name:<28} {old:<20} {new}{backup}")
+            lines.append(f"  {step.name:<22} {old} → {new}")
+            if outcome.chosen[step.id]["model"] != step.options[0]["model"]:
+                lines += ["    The first suggestion gave fewer correct answers,", "    so its backup is used."]
             if flow.partly(step):
-                lines.append("      One of this step's calls did not run in the flow.")
-    keep = [
-        (step.name, _names(step, None)[0], "New model could not be tried" if step.id in outcome.untried else "Change lowered the final result", step.old_model)
-        for step in flow.steps
-        if step.id in outcome.dropped
-    ]
-    keep += [(step.name, _names(step, None)[0], "Not checked: the budget ran out", step.old_model) for step in flow.steps if step.id in outcome.unchecked]
+                lines.append("    One of this step's calls did not run in the flow.")
+    keep: list[tuple[str, str, str, str]] = []
+    for step in flow.steps:
+        if step.id in outcome.untried:
+            why = "Its new model could not be tried."
+        elif step.id in outcome.dropped:
+            worse = outcome.fell.get(step.id)
+            why = f"With the new model, correct answers fell to {round(100 * worse.good / worse.total)}%." if worse else "The new model lowered the results."
+        elif step.id in outcome.unchecked:
+            why = "Not checked: the budget ran out."
+        else:
+            continue
+        keep.append((step.name, _names(step, None)[0], why, step.old_model))
     known = {step.id for step in flow.steps} | {step.id for step in outside}
     for step in [step for part in parts for step in part.changes.steps]:
         if step.step_id not in known:
             known.add(step.step_id)
-            old = _names(flows.Step(step.step_id, step.name, {}, step.old_model, []), None)[0]
-            keep.append((step.name, old, step.reason, step.old_model))
+            keep.append((step.name, _plain(step.old_model), step.reason, step.old_model))
     if keep:
-        lines += ["", f"KEEP AS IS ({len(keep)})", f"  {'Step':<28} {'Stays on':<20} Why"]
+        lines += ["", f"KEEP AS IS ({len(keep)})"]
         for name, model, why, raw in keep:
-            if raw and is_retired(raw):
-                why += " (retired: replace it)"
-            lines.append(f"  {name:<28} {model:<20} {why}")
+            lines.append(f"  {name:<22} stays on {model}" + (" (retired: replace it)" if raw and is_retired(raw) else ""))
+            lines.append(f"    {why}")
     if outside:
         lines += ["", f"NOT CHECKED AS A FLOW ({len(outside)})", "  These steps did not run in it. Their changes rest on their own test."]
         for step in outside:
             old, new = _names(step, step.options[0])
-            lines.append(f"  {step.name:<28} {old:<20} {new}")
+            lines.append(f"  {step.name:<22} {old} → {new}")
     return lines, offered
 
 

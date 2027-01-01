@@ -259,6 +259,10 @@ def room_for(estimate: float) -> bool:
     return _CAP is None or _SPENT + float(estimate) <= _CAP + 1e-12
 
 
+def spend_cap() -> float | None:
+    return _CAP
+
+
 def offer_to_raise(estimate: float) -> bool:
     """Ask for a bigger budget. True only when the person types one that covers the estimate."""
     return _offer_to_raise(estimate)
