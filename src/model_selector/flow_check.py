@@ -9,6 +9,7 @@ The person's code really runs, on a temporary copy, and only after they agree.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -23,6 +24,9 @@ from typing import Any, Callable
 
 RUNS = 3  # Each input is run this many times.
 CASES = 5
+ALL_UP_TO = 3  # Steps for which every combination is tried.
+MOST_MIXES = 1023  # Past this, changes are added one at a time whatever the setting says.
+MOST_FINALS = 4  # Runs once more, looking for a best mix that holds.
 TIMEOUT_S = 1800
 UNKNOWN_CALL_USD = 0.002  # Used when a call's cost was never measured, so it is not counted as free.
 JUDGE_USD = 0.05  # For each batch of 15 answers.
@@ -63,14 +67,17 @@ class Score:
 @dataclass
 class Outcome:
     today: Score
-    everything: Score
+    everything: Score  # every step on its first suggestion
     mix: Score
-    chosen: dict[str, dict[str, Any]]  # step id -> the pick that stays in the mix
-    dropped: list[str]  # step ids whose change lowered the final result
+    chosen: dict[str, dict[str, Any]]  # step id -> the pick that is in the recommended mix
+    dropped: list[str]  # step ids whose new model is not in it, though it was run
     unchecked: list[str] = field(default_factory=list)  # step ids not reached when the money ran out
-    untried: list[str] = field(default_factory=list)  # dropped without any of its models being run
-    fell: dict[str, Score] = field(default_factory=dict)  # a dropped step's best result with a new model
+    untried: list[str] = field(default_factory=list)  # left out without any of its models being run
     unconfirmed: bool = False  # the mix on offer was run once: the money ran out before its second run
+    every: bool = False  # every combination was the plan, not one change at a time
+    planned: int = 0  # how many combinations that was
+    skipped: int = 0  # how many of them the budget did not reach
+    tried: list[tuple[dict[str, dict[str, Any]], Score]] = field(default_factory=list)
 
 
 def holds(new: Score, today: Score) -> bool:
@@ -83,24 +90,79 @@ def holds(new: Score, today: Score) -> bool:
 
 
 def close(new: Score, today: Score) -> bool:
-    """One answer short could be chance."""
-    return bool(new.total) and not holds(new, today) and (today.good * new.total - new.good * today.total) <= today.total
+    """One answer short could be chance, if a perfect second run would make up for it."""
+    if not new.total or holds(new, today):
+        return False
+    short = today.good * new.total - new.good * today.total <= today.total
+    return short and (new.good + new.total) * today.total >= today.good * 2 * new.total
 
 
 class Quiet:
-    """Told what the search is doing, so it can be shown. This one shows nothing."""
+    """Told what the search is doing, so it can be shown. This one shows nothing.
 
-    def start(self, mix: dict[str, dict[str, Any]], step: Step | None, again: bool) -> None:
+    Stage 2 tries combinations; stage 3 runs the best ones once more.
+    """
+
+    def planned(self, mixes: list[dict[str, dict[str, Any]]]) -> None:
         pass
 
-    def done(self, score: Score, result: str) -> None:
+    def running(self, mix: dict[str, dict[str, Any]], stage: int) -> None:
         pass
 
-    def confirming(self, mix: dict[str, dict[str, Any]]) -> None:
+    def ran(self, mix: dict[str, dict[str, Any]], score: Score, stage: int) -> None:
         pass
 
-    def reused(self, mix: dict[str, dict[str, Any]], step: Step, score: Score, holding: bool) -> None:
-        pass
+
+def limits(cfg: dict[str, Any]) -> tuple[int, int]:
+    """The two settings: try every combination up to this many steps, with this many models for each."""
+    found = (cfg or {}).get("flow_check")
+    found = found if isinstance(found, dict) else {}
+
+    def number(name: str, default: int, least: int, most: int) -> int:
+        value = found.get(name, default)
+        return min(most, max(least, value)) if isinstance(value, int) and not isinstance(value, bool) else default
+
+    return number("all_combinations_up_to", ALL_UP_TO, 0, 12), number("models_per_step", 1, 1, 3)
+
+
+def mix_key(mix: dict[str, dict[str, Any]]) -> tuple[tuple[str, str], ...]:
+    return tuple(sorted((step_id, str(pick["model"])) for step_id, pick in mix.items()))
+
+
+def combinations(steps: list[Step], per_step: int) -> list[dict[str, dict[str, Any]]]:
+    """Every mix of today's model and the first `per_step` suggestions, except today's own.
+
+    All first suggestions together come first, then one change, then two, and so on.
+    """
+    choices = [[None, *step.options[:per_step]] for step in steps]
+    mixes = [{step.id: pick for step, pick in zip(steps, picks) if pick is not None} for picks in itertools.product(*choices)]
+    everything = {step.id: step.options[0] for step in steps}
+    place = {step.id: number for number, step in enumerate(steps)}
+    rest = [mix for mix in mixes if mix and mix_key(mix) != mix_key(everything)]
+    rest.sort(key=lambda mix: (len(mix), [place[key] for key in mix], [pick["model"] != steps[place[key]].options[0]["model"] for key, pick in mix.items()]))
+    return [everything, *rest]
+
+
+def every_combination(steps: list[Step], all_up_to: int, per_step: int) -> bool:
+    """Whether every combination is tried for these steps, rather than one change at a time."""
+    if len(steps) > all_up_to:
+        return False
+    mixes = 1
+    for step in steps:
+        mixes *= 1 + min(per_step, len(step.options))
+    return mixes - 1 <= MOST_MIXES
+
+
+def preference(order: list[str]) -> Callable[[tuple[dict[str, Any], Score]], tuple[float, ...]]:
+    """Best first: the most correct answers, then the person's own order of cost and speed, then fewer changes."""
+    others = [name for name in order or ["accuracy", "cost", "speed"] if name in {"cost", "speed", "latency"}] or ["cost", "speed"]
+
+    def key(found: tuple[dict[str, Any], Score]) -> tuple[float, ...]:
+        mix, score = found
+        rest = [score.cost if name == "cost" else score.seconds for name in others]
+        return (-(score.good / score.total if score.total else -1.0), *rest, float(len(mix)))
+
+    return key
 
 
 def search(
@@ -108,13 +170,17 @@ def search(
     evaluate: Callable[[dict[str, dict[str, Any]]], Score | None],
     say: Any = None,
     today: Score | None = None,
+    *,
+    all_up_to: int = ALL_UP_TO,
+    per_step: int = 1,
+    order: list[str] | None = None,
 ) -> Outcome:
-    """Find the changes that keep the final result. `evaluate` returns None when the money runs out.
+    """Find the mix of models with the best final result. `evaluate` returns None when the money runs out.
 
-    Today's models are run twice and that score is reused. All changes are tried first. If that is
-    worse, start from today's models and add one change at a time, trying the step's next model
-    before giving up on it. A result one answer short is run again, as that could be chance. The
-    mix that is returned has been run twice, so it is compared with today's over as many answers.
+    Today's models are run twice and that score is what every mix has to match. With up to
+    `all_up_to` steps every combination is tried. With more, changes are added one at a time and
+    none may lower the best score so far. Either way the mix that is recommended has been run
+    twice, unless the money ran out first, which `unconfirmed` says.
     """
     say = say or Quiet()
     if today is None:
@@ -126,92 +192,193 @@ def search(
         raise FlowStopped("The budget does not cover the check.")
     if not today.good:
         raise FlowStopped("Your flow gave no good answer with the models you use today, so there is nothing to compare with.")
+    run = _every_combination if every_combination(steps, all_up_to, per_step) else _one_at_a_time
+    return run(steps, evaluate, say, today, per_step, preference(order or []))
 
-    seen_once: list[Score] = []  # The first run of all changes, even if its second was never paid for.
 
-    def judged(mix: dict[str, dict[str, Any]], step: Step | None) -> Score | None:
-        whole = step is None
-        say.start(mix, step, False)
+def _outcome(steps: list[Step], today: Score, found: dict, chosen: dict, score: Score, ran: set[str], **more: Any) -> Outcome:
+    """Say for each step left out whether its new model was run, could not run, or was never reached."""
+    everything = mix_key({step.id: step.options[0] for step in steps})
+    out = [step.id for step in steps if step.id not in chosen]
+    reached = {step_id for mix, _score in found.values() for step_id in mix}
+    unchecked = [step_id for step_id in out if step_id not in reached]
+    return Outcome(
+        today,
+        found[everything][1] if everything in found else Score(0, 0),
+        score,
+        chosen,
+        [step_id for step_id in out if step_id in reached],
+        unchecked,
+        [step_id for step_id in out if step_id in reached and step_id not in ran],
+        tried=list(found.values()),
+        **more,
+    )
+
+
+def _every_combination(
+    steps: list[Step], evaluate: Callable, say: Any, today: Score, per_step: int, best: Callable
+) -> Outcome:
+    mixes = combinations(steps, per_step)
+    say.planned(mixes)
+    found: dict[tuple, tuple[dict[str, Any], Score]] = {}
+    ran: set[str] = set()
+    short = False
+
+    def attempt(mix: dict[str, dict[str, Any]]) -> Score | None:
+        say.running(mix, 2)
         score = evaluate(mix)
-        if score is None:
-            return None
-        if not score.total:
-            say.done(score, "cannot")
-            return score
-        if whole:
-            seen_once.append(score)
-        kept = "all kept" if whole else "kept"
-        lost = "all worse" if whole else "not kept"
-        if close(score, today) or (whole and holds(score, today)):
-            say.done(score, "confirm" if holds(score, today) else "close")
-            say.start(mix, step, True)
-            again = evaluate(mix)
-            if again is None:
-                return None  # Not settled, so it counts as not checked.
-            if not again.total:
-                say.done(again, "cannot")
-                return again  # It failed the second time, which the first result must not hide.
-            score = _added(score, again)
-            score.verdict = holds(score, today)
-        say.done(score, kept if holds(score, today) else lost)
+        if score is not None:
+            found[mix_key(mix)] = (mix, score)
+            ran.update(mix if score.total else ())
+            say.ran(mix, score, 2)
         return score
 
+    for mix in mixes:
+        if attempt(mix) is None:
+            short = True
+            break
+    skipped = sum(1 for mix in mixes if mix_key(mix) not in found)
+
+    def promising(score: Score) -> bool:
+        return holds(score, today) or close(score, today)
+
+    # A step whose suggestions never helped gets its next model, added to the best mix found without it.
+    for step in steps:
+        if short or len(step.options) <= per_step:
+            continue
+        first = {pick["model"] for pick in step.options[:per_step]}
+        if any(promising(score) and step.id in mix and mix[step.id]["model"] in first for mix, score in found.values()):
+            continue
+        good = sorted((item for item in found.values() if holds(item[1], today) and step.id not in item[0]), key=best)
+        base = good[0][0] if good else {}
+        for option in step.options[per_step:]:
+            score = attempt({**base, step.id: option})
+            if score is None:
+                short = True
+                break
+            if promising(score):
+                break
+
+    # The best ones are run once more: two, and then on until one holds, up to a limit.
+    confirmed: list[tuple[dict[str, Any], Score]] = []
+    waiting = sorted((item for item in found.values() if item[1].total and promising(item[1])), key=best)
+    once: list[tuple[dict[str, Any], Score]] = []
+    for number, (mix, first) in enumerate(waiting):
+        if number >= MOST_FINALS or (number >= 2 and any(holds(score, today) for _mix, score in confirmed)):
+            break
+        again = None
+        if not short:
+            say.running(mix, 3)
+            again = evaluate(mix)
+        if again is None:
+            short = True
+            once.append((mix, first))
+            continue
+        score = _added(first, again) if again.total else again  # Failing the second time is not hidden by the first.
+        found[mix_key(mix)] = (mix, score)
+        say.ran(mix, score, 3)
+        if score.total:
+            confirmed.append((mix, score))
+
+    offer = sorted((item for item in confirmed if holds(item[1], today)), key=best)
+    unconfirmed = False
+    if not offer and short:
+        offer = sorted((item for item in once if holds(item[1], today)), key=best)
+        unconfirmed = bool(offer)
+    chosen, score = offer[0] if offer else ({}, today)
+    return _outcome(
+        steps, today, found, chosen, score, ran, unconfirmed=unconfirmed, every=True, planned=len(mixes), skipped=skipped
+    )
+
+
+def _at_least(score: Score, other: Score) -> bool:
+    return bool(score.total) and score.good * other.total >= other.good * score.total
+
+
+def _one_at_a_time(
+    steps: list[Step], evaluate: Callable, say: Any, today: Score, per_step: int, best: Callable
+) -> Outcome:
     everything = {step.id: step.options[0] for step in steps}
-    first = judged(everything, None)
-    if first is None:
-        return Outcome(today, seen_once[0] if seen_once else Score(0, 0), today, {}, [], [step.id for step in steps])
-    if holds(first, today):
-        return Outcome(today, first, first, everything, [])
+    say.planned([everything])
+    found: dict[tuple, tuple[dict[str, Any], Score]] = {}
+    ran: set[str] = set()
+    tried_alone: set[str] = set()  # Steps whose change was tried as a step of its own.
+    added: list[str] = []  # The changes kept, in the order they went in.
     chosen: dict[str, dict[str, Any]] = {}
-    mix = today
-    dropped: list[str] = []
-    untried: list[str] = []
-    fell: dict[str, Score] = {}
-    added: list[tuple[Step, Score]] = []  # Each change kept, with the score before it.
-    for number, step in enumerate(steps):
-        ran = False
+
+    def run(mix: dict[str, dict[str, Any]], stage: int) -> Score | None:
+        """One more run of this mix, added to any it already had."""
+        say.running(mix, stage)
+        again = evaluate(mix)
+        if again is None:
+            return None
+        earlier = found.get(mix_key(mix))
+        score = _added(earlier[1], again) if earlier and again.total else again
+        found[mix_key(mix)] = (mix, score)
+        ran.update(mix if again.total else ())
+        say.ran(mix, score, stage)
+        return score
+
+    def score_of(mix: dict[str, dict[str, Any]]) -> Score:
+        return found[mix_key(mix)][1] if mix else today
+
+    def finish(money: bool) -> Outcome:
+        """Offer the kept changes only if they hold, taking the last one out until they do."""
+        nonlocal chosen
+        unconfirmed = False
+        while chosen:
+            score = score_of(chosen)
+            if holds(score, today) and score.total >= today.total:
+                break
+            if holds(score, today):
+                if money and run(chosen, 3) is not None:
+                    continue
+                money, unconfirmed = False, True  # Its one run stands, and is said to be one.
+                break
+            step_id = added.pop()
+            chosen = {key: value for key, value in chosen.items() if key != step_id}
+        outcome = _outcome(steps, today, found, chosen, score_of(chosen), ran, unconfirmed=unconfirmed)
+        if not money:
+            left = [step.id for step in steps if step.id not in chosen and step.id not in tried_alone]
+            outcome.unchecked = left
+            outcome.dropped = [step_id for step_id in outcome.dropped if step_id not in left]
+            outcome.untried = [step_id for step_id in outcome.untried if step_id not in left]
+        return outcome
+
+    first = run(everything, 2)
+    if first is None:
+        return finish(False)
+    if holds(first, today):
+        second = run(everything, 3)
+        if second is None or holds(second, today):
+            chosen, added = dict(everything), [step.id for step in steps]
+            if second is None:
+                outcome = _outcome(steps, today, found, chosen, first, ran, unconfirmed=True)
+                return outcome
+            return finish(True)
+
+    mix_score = today  # The best so far.
+    for step in steps:
         for option in step.options:
             trial = {**chosen, step.id: option}
-            if trial == everything:  # Already run, at the start.
-                score = first
-                say.reused(trial, step, first, holds(first, today))
-            else:
-                score = judged(trial, step)
+            earlier = found.get(mix_key(trial))
+            score = earlier[1] if earlier else run(trial, 2)
             if score is None:
-                return Outcome(today, first, mix, chosen, dropped, [item.id for item in steps[number:]], untried, fell)
-            ran = ran or bool(score.total)
-            if holds(score, today):
-                added.append((step, mix))
-                chosen, mix = trial, score
+                return finish(False)
+            tried_alone.add(step.id)
+            if score.total and not _at_least(score, mix_score) and close(score, mix_score) and score.total < today.total:
+                # One answer short of the best so far: both are run again, as that could be chance.
+                score = run(trial, 2)
+                if score is not None and chosen and score_of(chosen).total < today.total:
+                    run(chosen, 2)
+                if score is None:
+                    return finish(False)
+                mix_score = score_of(chosen)
+            if _at_least(score, mix_score) and holds(score, today):
+                added.append(step.id)
+                chosen, mix_score = trial, score
                 break
-            if score.total and (step.id not in fell or score.good * fell[step.id].total > fell[step.id].good * score.total):
-                fell[step.id] = score
-        else:
-            dropped.append(step.id)
-            if not ran:
-                untried.append(step.id)
-    # The mix on offer is run once more. If it does not hold, the last change added comes out.
-    unconfirmed = False
-    while added and mix.total < today.total:
-        say.confirming(chosen)
-        again = evaluate(chosen)
-        if again is None:
-            unconfirmed = True  # No money left for it. Its one run stands, and is said to be one.
-            break
-        score = _added(mix, again) if again.total else again
-        score.verdict = bool(again.total) and holds(_added(mix, again), today)
-        say.done(score, "confirmed" if score.verdict else "not confirmed" if again.total else "cannot")
-        if score.verdict:
-            mix = score
-            break
-        step, mix = added.pop()
-        chosen = {key: value for key, value in chosen.items() if key != step.id}
-        dropped.append(step.id)
-        if score.total:
-            fell[step.id] = score
-        else:
-            untried.append(step.id)
-    return Outcome(today, first, mix, chosen, dropped, [], untried, fell, unconfirmed)
+    return finish(True)
 
 
 def _added(one: Score, two: Score) -> Score:
@@ -564,6 +731,8 @@ class Flow:
     label = ""  # How the flow was started, for the pull request.
     today_ran: set[tuple[int, str, str]] = set()
     on_short: Callable[[float], bool] | None = None  # Asks for a bigger budget. True when it was given.
+    on_start: Callable[[], None] | None = None  # Told when the running line is about to be shown.
+    on_print: Callable[[], None] | None = None  # Told when something else was printed.
     running = "  Running your flow…"
 
     def __init__(self, changes: list[Any], file: Path, function: str, python: str, folder: Path, cfg: dict[str, Any]) -> None:
@@ -666,6 +835,8 @@ class Flow:
         if not self.passes_checks(mix):
             return Score(0, 0, verdict=False)
         before = callguard.spent_usd()
+        if self.on_start:
+            self.on_start()
         with progress_work(self.running, done_text=f"  {tick()} Ran it"):
             score = self._evaluate(mix, patches)
         self.spent += callguard.spent_usd() - before
@@ -809,9 +980,14 @@ def with_mix(changes: Any, outcome: Outcome, notes: dict[str, str] | None = None
 
     tasks = _with_picks(changes, outcome.chosen)
     blocked = dict(changes.blocked)
-    blocked.update({step_id: "It lowered the final result in the whole-flow check." for step_id in outcome.dropped})
+    left_out = "It lowered the final result in the whole-flow check."
+    if outcome.every:
+        left_out = "The best combination in the whole-flow check does not include its new model."
+        if outcome.skipped:
+            left_out = "The whole-flow check ran out of budget before trying every combination."
+    blocked.update({step_id: left_out for step_id in outcome.dropped})
     blocked.update({step_id: "Its new model could not be tried in the whole-flow check." for step_id in outcome.untried})
-    blocked.update({step_id: "The whole-flow check ran out of budget before reaching it." for step_id in outcome.unchecked})
+    blocked.update({step_id: "The whole-flow check ran out of budget before checking it on its own." for step_id in outcome.unchecked})
     result = SafeChanges(changes.repo, tasks, offline=changes.offline, practice=changes.practice, blocked=blocked)
     result._outcomes, result._costs = changes._outcomes, changes._costs
     result.notes = dict(notes or {})

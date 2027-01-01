@@ -242,7 +242,7 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
             lines += [
                 f"- **Score:** {evidence.get('pick_quality')}",
                 f"- **Cost:** {_money(evidence.get('pick_cost_usd'))}",
-                f"- **Typical time:** {evidence.get('pick_latency_p50_ms')} ms",
+                f"- **Median time:** {evidence.get('pick_latency_p50_ms')} ms",
             ]
         if evidence.get("pick_error_rate"):
             lines.append("- **Failed calls:** some calls failed.")
@@ -258,7 +258,7 @@ def render_markdown(run: dict[str, Any], *, title: str) -> str:
         cands = evidence.get("candidates") or []
         if cands:
             lines += [
-                "| Model | Score | Cases scored | Failed calls | Cost | Typical ms | Met the target |",
+                "| Model | Score | Cases scored | Failed calls | Cost | Median ms | Met the target |",
                 "| --- | --- | --- | --- | --- | --- | --- |",
             ]
             for c in cands:

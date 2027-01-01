@@ -569,6 +569,8 @@ class ComposeFlow(flows.Flow):
             failed = True
         if failed:
             print(f"The test services may still be running. Remove them with: docker compose -p {self.project} down --volumes", flush=True)
+            if self.on_print:
+                self.on_print()
 
     def _wait_for_address(self) -> None:
         """A container can be up before its server listens."""

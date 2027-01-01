@@ -3753,6 +3753,21 @@ def _save_answers(out_dir: Path, run: dict[str, Any]) -> None:
     restrict_file(path)
 
 
+def _pick_figures(task: dict[str, Any], evidence: dict[str, Any]) -> list[str]:
+    """The recommended model's accuracy and median time, as tested on this step."""
+    from model_selector.report.page import _speed
+
+    lines = []
+    quality = evidence.get("pick_quality")
+    if quality is not None:
+        lines.append(f"  Accuracy: {round(float(quality) * 100)}%")
+    median = evidence.get("pick_latency_p50_ms")
+    if median:
+        limit = evidence.get("latency_budget_ms") or task.get("max_latency_ms")
+        lines.append(f"  Median time: {_speed(median)}" + (f"   (your limit: {_speed(limit)})" if limit else ""))
+    return lines
+
+
 def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None:
     print_section("Results")
     for number, task in enumerate(run.get("decisions") or [], start=1):
@@ -3787,6 +3802,8 @@ def _print_terminal_report(run: dict[str, Any], reports: dict[str, Any]) -> None
                 f"  Secondary model: {plain_model_name(fb_model, fallback.get('tier'), fallback.get('provider')) if fb_model else 'No second model met your targets'}",
                 flush=True,
             )
+            for line in _pick_figures(task, evidence):
+                print(line, flush=True)
         else:
             print(f"  {task.get('why') or 'No model met the targets.'}", flush=True)
             failed = []
@@ -4207,7 +4224,7 @@ def _pull_request_body(run: dict[str, Any], report_path: Path) -> str:
         lines.append(
             f"- {name}: use {plain_model_name(pick)}. "
             f"Score {evidence.get('pick_quality')} against the accuracy target {evidence.get('quality_bar')}. "
-            f"Typical time {evidence.get('pick_latency_p50_ms')} ms against the speed target {evidence.get('latency_budget_ms')} ms. "
+            f"Median time {evidence.get('pick_latency_p50_ms')} ms against the speed target {evidence.get('latency_budget_ms')} ms. "
             f"Cost {_money_plain(evidence.get('pick_cost_usd'))}."
         )
     lines += ["", "The full report is saved with this run.", ""]

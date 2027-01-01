@@ -29,7 +29,7 @@ def _scores(rule):
 
 def test_all_changes_are_kept_when_the_result_holds():
     evaluate, asked = _scores(lambda mix: 14)
-    outcome = flows.search([_step("a", "x"), _step("b", "y")], evaluate)
+    outcome = flows.search([_step("a", "x"), _step("b", "y")], evaluate, all_up_to=0)
     assert set(outcome.chosen) == {"a", "b"} and not outcome.dropped
     both = {"a": "x", "b": "y"}
     assert asked == [{}, {}, both, both] and outcome.mix.total == outcome.today.total  # Each side twice.
@@ -37,15 +37,14 @@ def test_all_changes_are_kept_when_the_result_holds():
 
 def test_the_step_that_lowers_the_result_is_dropped():
     evaluate, _asked = _scores(lambda mix: 9 if mix.get("b") else 14)
-    outcome = flows.search([_step("a", "x"), _step("b", "y"), _step("c", "z")], evaluate)
+    outcome = flows.search([_step("a", "x"), _step("b", "y"), _step("c", "z")], evaluate, all_up_to=0)
     assert set(outcome.chosen) == {"a", "c"} and outcome.dropped == ["b"]
     assert (outcome.everything.good, outcome.mix.good, outcome.mix.total, outcome.today.total) == (9, 28, 30, 30)
-    assert (outcome.fell["b"].good, outcome.fell["b"].total) == (9, 15)
 
 
 def test_the_backup_is_used_when_it_holds():
     evaluate, _asked = _scores(lambda mix: 9 if mix.get("b") == "y" else 14)
-    outcome = flows.search([_step("a", "x"), _step("b", "y", "y2")], evaluate)
+    outcome = flows.search([_step("a", "x"), _step("b", "y", "y2")], evaluate, all_up_to=0)
     assert outcome.chosen["b"]["model"] == "y2" and not outcome.dropped
 
 
@@ -86,8 +85,8 @@ def test_money_running_out_offers_only_what_was_checked():
             return None
         return flows.Score(9 if mix.get("b") else 14, 15)
 
-    outcome = flows.search([_step("a", "x"), _step("b", "y"), _step("c", "z")], evaluate)
-    assert set(outcome.chosen) == {"a"} and outcome.unchecked == ["b", "c"]
+    outcome = flows.search([_step("a", "x"), _step("b", "y"), _step("c", "z")], evaluate, all_up_to=0)
+    assert set(outcome.chosen) == {"a"} and outcome.unchecked == ["b", "c"] and outcome.unconfirmed
 
 
 def test_a_flow_with_no_good_answer_today_is_not_compared():
@@ -488,54 +487,240 @@ def test_only_ordinary_mounts_are_allowed(tmp_path):
 # --- what is shown while it runs and afterwards ---------------------------------------
 
 
+# --- one change at a time: nothing may lower the best score so far ------------------------
+
+
+def test_a_change_that_lowers_the_best_score_so_far_is_not_kept():
+    def evaluate(mix):
+        if not mix:
+            return flows.Score(6, 15)  # Today: 40%.
+        if "c" in mix and len(mix) == 3:
+            return flows.Score(3, 15)  # All together is worse, so they are added one at a time.
+        if len(mix) == 2:
+            return flows.Score(8, 15)  # Above today, but below a alone.
+        return flows.Score(11 if "a" in mix else 3, 15)
+
+    outcome = flows.search([_step("a", "x"), _step("b", "y"), _step("c", "z")], evaluate, all_up_to=0)
+    assert set(outcome.chosen) == {"a"} and outcome.mix.total == 30
+
+
+# --- every combination ------------------------------------------------------------------
+
+
+def _steps(*names):
+    return [_step(name, f"{name}-new") for name in names]
+
+
+def _table(scores, today=14):
+    """An evaluator that answers from a table keyed by the changed steps, such as "ac"."""
+    asked = []
+
+    def evaluate(mix):
+        name = "".join(sorted(mix))
+        asked.append(name)
+        if not mix:
+            return flows.Score(today, 15)
+        found = scores.get(name, 0)
+        if isinstance(found, list):
+            found = found.pop(0) if len(found) > 1 else found[0]
+        return None if found is None else flows.Score(found, 15)
+
+    return evaluate, asked
+
+
+def test_every_combination_is_tried_and_the_best_two_run_again():
+    evaluate, asked = _table({"a": 15, "ac": 15, "c": 14, "abc": 5, "b": 5, "ab": 5, "bc": 5})
+    outcome = flows.search(_steps("a", "b", "c"), evaluate)
+    assert asked == ["", "", "abc", "a", "b", "c", "ab", "ac", "bc", "a", "ac"]
+    assert set(outcome.chosen) == {"a"} and outcome.every and outcome.planned == 7 and not outcome.skipped
+    assert outcome.mix.total == 30 and outcome.dropped == ["b", "c"]
+
+
+def test_the_best_may_be_a_mix_one_at_a_time_would_miss():
+    evaluate, _asked = _table({"c": 15, "a": 14, "abc": 5, "b": 5, "ab": 5, "ac": 5, "bc": 5})
+    assert set(flows.search(_steps("a", "b", "c"), evaluate).chosen) == {"c"}
+
+
+def test_when_neither_of_the_best_two_holds_again_the_next_is_run():
+    evaluate, asked = _table({"a": [15, 5], "b": [15, 5], "ab": [14, 14]})
+    outcome = flows.search(_steps("a", "b"), evaluate)
+    assert set(outcome.chosen) == {"a", "b"} and asked[-3:] == ["a", "b", "ab"]
+
+
+def test_nothing_is_offered_when_no_combination_holds():
+    evaluate, asked = _table({})
+    outcome = flows.search(_steps("a", "b"), evaluate)
+    assert outcome.chosen == {} and outcome.dropped == ["a", "b"] and outcome.mix is outcome.today
+    assert asked == ["", "", "ab", "a", "b"]  # Nothing was worth a second run.
+
+
+def test_the_second_model_is_tried_only_for_a_step_that_never_helped():
+    def evaluate(mix):
+        if not mix:
+            return flows.Score(14, 15)
+        asked.append({key: pick["model"] for key, pick in mix.items()})
+        return flows.Score({"bad": 5, "fine": 15}.get(mix.get("b", {}).get("model"), 14), 15)
+
+    asked = []
+    outcome = flows.search([_step("a", "x", "x2"), _step("b", "bad", "fine")], evaluate)
+    assert not any("x2" in mix.values() for mix in asked)
+    assert {"a": "x", "b": "fine"} in asked
+    assert outcome.chosen["b"]["model"] == "fine" and outcome.chosen["a"]["model"] == "x"
+
+
+def test_two_models_for_each_step_can_be_asked_for():
+    steps = [_step("a", "x", "x2"), _step("b", "y", "y2")]
+    assert len(flows.combinations(steps, 1)) == 3 and len(flows.combinations(steps, 2)) == 8
+    assert flows.combinations(steps, 2)[0] == {"a": {"model": "x"}, "b": {"model": "y"}}
+
+
+@pytest.mark.parametrize(
+    "cfg,found",
+    [
+        ({}, (3, 1)),
+        ({"flow_check": {"all_combinations_up_to": 5, "models_per_step": 2}}, (5, 2)),
+        ({"flow_check": {"all_combinations_up_to": "many", "models_per_step": 9}}, (3, 3)),
+        ({"flow_check": None}, (3, 1)),
+    ],
+)
+def test_the_two_settings(cfg, found):
+    assert flows.limits(cfg) == found
+
+
+def test_money_running_out_part_way_says_what_was_not_tried():
+    evaluate, _asked = _table({"abc": 5, "a": 15, "b": [None]})
+    outcome = flows.search(_steps("a", "b", "c"), evaluate)
+    assert set(outcome.chosen) == {"a"} and outcome.unconfirmed and outcome.skipped == 5
+
+
+def test_a_model_that_cannot_run_is_not_said_to_have_lowered_anything():
+    def evaluate(mix):
+        return flows.Score(0, 0, verdict=False) if mix else flows.Score(14, 15)
+
+    outcome = flows.search([_step("a", "x")], evaluate)
+    assert outcome.chosen == {} and outcome.untried == ["a"]
+
+
+# --- what is shown ----------------------------------------------------------------------
+
+
 class _FlowStub:
     def __init__(self, steps):
-        self.steps = steps
+        self.steps, self.cases = steps, [{"input": "hi", "good": "ok"}] * 5
 
     def partly(self, step):
         return False
+
+    def estimate(self, mix):
+        return 0.1
 
 
 def _named(step_id, name, *models):
     return flows.Step(step_id, name, {}, "openai/gpt-4o", [{"model": model} for model in models])
 
 
-def test_each_run_says_what_it_tries_how_it_did_and_why_it_goes_on(capsys, monkeypatch):
+def _three():
+    return [_named("a", "Sort message", "x/sort"), _named("b", "Diagnose the root cause", "x/why"), _named("c", "Draft reply", "x/reply")]
+
+
+def test_the_plan_lists_every_combination_before_anything_runs(capsys, monkeypatch):
     from model_selector import callguard, flow_screen
 
-    monkeypatch.setattr(callguard, "spend_cap", lambda: 1.5)
-    steps = [_named("a", "Sort message", "x/sort"), _named("b", "Order details", "x/order", "x/backup")]
-    results = iter([13, 12, 14, 14, 14])
-    say = flow_screen.Narrator(_FlowStub(steps))
-    today = flows.Score(28, 30)
-    say.begin(steps, today)
-    outcome = flows.search(steps, lambda mix: flows.Score(next(results) if mix else 14, 15), say, today)
-    say.finish(outcome)
+    monkeypatch.setattr(callguard, "spend_cap", lambda: 1.77)
+    needed = flow_screen._plan(_FlowStub(_three()), 3, 1)
     out = capsys.readouterr().out
-    assert "Iteration 1 of at most 10 · all 2 suggested changes" in out and ", again" in out
-    assert "one answer short. Running it again to rule out chance." in out
-    assert "Adding the changes one at a time" in out and "Already kept" in out and "Sort message" in out
-    assert "already tried at the start" in out and "Trying the backup." in out and "(backup model)" in out
-    assert "the recommended change" in out and "once more" in out
-    assert "Why the check ends here: every change has been tried." in out
-    assert "of $1.50" in out
+    assert "How the check will go" in out and "The top recommendation for each step is shown below." in out
+    assert "This is the test plan." in out and "this is the score to match or beat" in out
+    assert "The other 7 combinations: every mix of old and new," in out
+    for stage in ("Stage 1", "Stage 2", "Stage 3"):
+        assert stage in out
+    assert "About 11 runs · likely about $1.10 · your budget is $1.77" in out and needed == pytest.approx(1.1)
+    assert "             8       old    NEW    NEW" in out
 
 
-def test_the_results_name_the_steps_and_wrap_inside_the_first_column():
+def test_the_plan_for_many_steps_says_one_change_at_a_time(capsys):
     from model_selector import flow_screen
 
-    steps = [_named("a", "Refund allowed", "g/gemma", "g/other"), _named("b", "Draft reply", "o/luna"), _named("c", "Sort message", "m/mini")]
-    today, every, mix = flows.Score(20, 30, 6.4, 0.00164), flows.Score(15, 30), flows.Score(12, 15, 6.7, 0.00081)
-    chosen = {"a": {"model": "g/other"}, "b": {"model": "o/luna"}}
-    outcome = flows.Outcome(today, every, mix, chosen, ["c"], fell={"c": flows.Score(8, 15)})
+    flow_screen._plan(_FlowStub(_three()), 2, 1)
+    out = capsys.readouterr().out
+    assert "at a time" in out and "At least 4 runs" in out and "combinations" not in out
+
+
+def _drive(monkeypatch, steps, evaluate, **settings):
+    from model_selector import callguard, flow_screen
+
+    monkeypatch.setattr(callguard, "spend_cap", lambda: 1.77)
+    monkeypatch.setattr(callguard, "spent_usd", lambda: 0.72)
+    board = flow_screen.Board(steps, 1)
+    today = flows.Score(13, 30)
+    board.today_running()
+    board.today_ran(today, done=True)
+    board.steps_are(steps, every=True)
+    outcome = flows.search(steps, evaluate, board, today, **settings)
+    board.close()
+    return outcome
+
+
+def test_a_log_gets_each_line_once_as_it_finishes(capsys, monkeypatch):
+    evaluate, _asked = _table({"a": 11, "c": 8, "ac": 12}, today=6)
+    _drive(monkeypatch, _three(), evaluate)
+    out = capsys.readouterr().out
+    assert out.count("Checking your whole flow") == 1 and "\x1b" not in out
+    assert out.count("score to match or beat") == 1
+    for row in ("All new", "Only A", "A and C", "B and C"):
+        finished = [line for line in out.splitlines() if row in line and "%" in line and "again" not in line]
+        assert len(finished) == 1, row
+    assert "A and C, again" in out and "best so far" in out
+    assert "Time to finish shown after this run · $0.72 of $1.77 used" in out
+    assert "min to finish · $0.72 of $1.77 used" in out
+    assert "Elapsed" not in out and "Iteration" not in out
+
+
+def test_a_terminal_redraws_the_list_where_it_is(monkeypatch):
+    import io
+
+    from model_selector import flow_screen
+
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    screen = Terminal()
+    monkeypatch.setattr(flow_screen.sys, "stdout", screen)
+    monkeypatch.setattr(flow_screen.shutil, "get_terminal_size", lambda *_a: __import__("os").terminal_size((120, 60)))
+    evaluate, _asked = _table({"a": 15})
+    _drive(monkeypatch, _three(), evaluate)
+    assert "\x1b[" in screen.getvalue()
+
+
+def test_the_result_names_the_mix_and_shows_today_beside_after(monkeypatch):
+    from model_selector import flow_screen
+
+    monkeypatch.setattr(flows, "_SETTINGS", {})
+    evaluate, _asked = _table({"a": 11, "ac": 12}, today=6)
+    steps = _three()
+    outcome = flows.search(steps, evaluate)
     lines, offered = flow_screen.result_lines([], _FlowStub(steps), outcome, [])
     text = "\n".join(lines)
-    assert offered == 2 and "2 of your 3 suggested changes are worth making." in text
-    assert "Models today" in text and "67%  (20 of 30)" in text and "80%  (12 of 15)" in text and "Worse" in text
-    assert "correct answers fell to 53%" in text and "so its backup is used." in text
-    assert "$1.64" in text and "$0.81" in text and "Time to answer 1 message" in text
-    wrapped = [line for line in lines if line.startswith("  (") or line.startswith("  Refund allowed and") or "Draft reply)" in line]
-    assert wrapped and all(len(line) <= 36 for line in wrapped)
+    assert offered == 2 and "Best of all 8 combinations of today's and the top models" in text
+    assert "Recommended" in text and "Next best" in text and "Today's models" in text
+    assert "Change  Sort message: GPT-4o" in text and "Keep    Diagnose the root cause on" in text
+    assert "After the recommended changes" in text
+    for row in ("Accuracy", "Cost per 1,000 customer messages", "Median time to answer 1 message"):
+        assert row in text
+    assert "clearly worse" not in text and "says little" not in text
+
+
+def test_a_result_with_nothing_to_change_has_no_after_table(monkeypatch):
+    from model_selector import flow_screen
+
+    monkeypatch.setattr(flows, "_SETTINGS", {})
+    evaluate, _asked = _table({})
+    steps = _three()
+    lines, offered = flow_screen.result_lines([], _FlowStub(steps), flows.search(steps, evaluate), [])
+    text = "\n".join(lines)
+    assert offered == 0 and "No combination did as well as today's models." in text
+    assert "After the recommended changes" not in text
 
 
 @pytest.mark.parametrize("typed,more", [("2.00", True), ("1.40", False), ("n", False), ("", False)])
@@ -547,95 +732,126 @@ def test_running_out_of_budget_asks_for_more(capsys, monkeypatch, typed, more):
     monkeypatch.setattr(callguard, "spent_usd", lambda: 1.48)
     monkeypatch.setattr(callguard, "choose_cap", asked.append)
     monkeypatch.setattr(interactive, "ask", lambda *a, **k: typed)
-    say = flow_screen.Narrator(_FlowStub([]))
-    say.steps = [_named("a", "Sort message", "x"), _named("b", "Draft reply", "y")]
-    say.decided = {"a": True}
-    assert say.ask_for_more(0.2) is more
+    board = flow_screen.Board(_three(), 1)
+    board.planned(flows.combinations(_three(), 1))
+    for row in board.rows[:3]:
+        row["state"] = "done"
+    assert board.ask_for_more(0.2) is more
     out = capsys.readouterr().out
-    assert "Budget reached during the whole-flow check" in out and "1 of 2 changes" in out and "Still to check   Draft reply" in out
-    assert "at least $1.69" in out or "at least $1.68" in out
+    assert "Budget reached during the whole-flow check" in out and "3 of 7 combinations" in out
+    assert "at least $0.80 more" in out
     assert asked == ([2.0] if more else [])
 
 
-def test_a_mix_that_fails_its_second_run_loses_the_last_change():
-    seen = []
-
-    def evaluate(mix):
-        seen.append(sorted(mix))
-        if not mix:
-            return flows.Score(14, 15)
-        if len(mix) == 3:
-            return flows.Score(9, 15)
-        if sorted(mix) == ["a", "b"]:  # Holds the first time, not the second.
-            return flows.Score(14 if seen.count(["a", "b"]) == 1 else 9, 15)
-        return flows.Score(14, 15)
-
-    outcome = flows.search([_step("a", "x"), _step("b", "y"), _step("c", "z")], evaluate)
-    # c is rejected when tried; a+b fails its second run, so b comes out and a is then run again.
-    assert set(outcome.chosen) == {"a"} and outcome.dropped == ["c", "b"]
-    assert (outcome.mix.good, outcome.mix.total) == (28, 30) and seen.count(["a"]) == 2
+# --- why a request was turned down, and what each step shows -----------------------------
 
 
-# --- when the money runs out, or a model cannot run: only what happened is said --------
+class _Refused:
+    def __init__(self, code, text):
+        self.status_code, self.text = code, text
 
 
-def _screen(outcome, steps):
+@pytest.mark.parametrize(
+    "code,text,reason",
+    [
+        (403, '{"error":{"message":"Key limit exceeded (total limit)"}}', "your API key has reached its spending limit"),
+        (402, '{"error":{"message":"Insufficient credits"}}', "your account is out of credit"),
+        (401, "", "your API key was not accepted"),
+        (403, "forbidden", "provider error"),
+    ],
+)
+def test_a_refusal_says_why_without_copying_the_response(code, text, reason):
+    from model_selector.engine import _error_reason
+    from model_selector.providers.http_util import _refusal_hint
+
+    message = f"provider returned HTTP {code}{_refusal_hint(_Refused(code, text))}"
+    assert _error_reason(message) == reason
+    assert "total limit" not in message and "forbidden" not in message
+
+
+def test_each_step_shows_its_accuracy_and_median_time():
+    from model_selector.modes import _pick_figures
+
+    lines = _pick_figures({}, {"pick_quality": 0.95, "pick_latency_p50_ms": 640, "latency_budget_ms": 200})
+    assert lines == ["  Accuracy: 95%", "  Median time: 640 ms   (your limit: 200 ms)"]
+    assert _pick_figures({}, {"pick_quality": 1.0, "pick_latency_p50_ms": 1500}) == ["  Accuracy: 100%", "  Median time: 1.5 s"]
+
+
+def test_a_setting_that_makes_no_sense_is_refused(tmp_path):
+    from model_selector.config import load_config
+
+    path = tmp_path / "model-selector.yaml"
+    path.write_text("flow_check:\n  models_per_step: 7\n", encoding="utf-8")
+    with pytest.raises(Exception, match="models_per_step"):
+        load_config(path)
+
+
+# --- whatever the scores, what is offered holds ------------------------------------------
+
+
+@pytest.mark.parametrize("count,all_up_to", [(1, 3), (2, 3), (3, 3), (2, 0), (4, 3), (5, 3)])
+def test_what_is_offered_holds_was_run_and_says_if_only_once(count, all_up_to):
+    import random
+
+    for seed in range(1500):
+        pick = random.Random(seed)
+        today_good = pick.choice([6, 12, 14, 15])
+        money = pick.choice([None, None, pick.randint(3, 20)])
+        seen, calls = [], []
+        steps = [_step(chr(97 + number), "x", "y") for number in range(count)]
+
+        def evaluate(mix):
+            calls.append(1)
+            if money is not None and len(calls) > money:
+                return None
+            if not mix:
+                return flows.Score(today_good, 15)
+            seen.append(flows.mix_key(mix))
+            if pick.random() < 0.05:
+                return flows.Score(0, 0, verdict=False)
+            return flows.Score(pick.choice([3, today_good - 1, today_good, 15, pick.randint(0, 15)]) % 16, 15)
+
+        try:
+            outcome = flows.search(steps, evaluate, all_up_to=all_up_to)
+        except flows.FlowStopped:
+            continue
+        assert len(calls) <= 60, seed
+        if outcome.chosen:
+            assert flows.holds(outcome.mix, outcome.today), seed
+            assert flows.mix_key(outcome.chosen) in seen, seed
+            assert outcome.mix.total >= outcome.today.total or outcome.unconfirmed, seed
+        else:
+            assert outcome.mix is outcome.today and not outcome.unconfirmed, seed
+        left = [*outcome.dropped, *outcome.unchecked]
+        assert sorted([*outcome.chosen, *left]) == [step.id for step in steps], seed
+
+
+def test_a_mix_is_not_run_again_when_that_cannot_help():
+    assert not flows.close(flows.Score(14, 15), flows.Score(30, 30))
+    assert flows.close(flows.Score(13, 15), flows.Score(28, 30))
+
+
+def test_too_many_combinations_are_tried_one_change_at_a_time():
+    steps = [_step(str(number), "x", "y", "z") for number in range(12)]
+    assert not flows.every_combination(steps, 12, 3) and flows.every_combination(steps[:3], 3, 1)
+
+
+def test_money_running_out_leaves_no_row_still_running(capsys, monkeypatch):
+    evaluate, _asked = _table({"abc": [None]})
+    _drive(monkeypatch, _three(), evaluate)
+    last = capsys.readouterr().out.split("$0.72 of $1.77 used")[-2]
+    assert "not run" in last
+
+
+def test_the_list_is_redrawn_without_eating_what_is_above_it(monkeypatch):
+    import io
+
     from model_selector import flow_screen
 
-    return "\n".join(flow_screen.result_lines([], _FlowStub(steps), outcome, [])[0])
-
-
-def test_a_mix_run_once_is_said_to_be_run_once(capsys):
-    from model_selector import flow_screen
-
-    steps = [_named("a", "Sort message", "x")]
-    results = iter([15, None])
-
-    def evaluate(mix):
-        if not mix:
-            return flows.Score(14, 15)
-        return flows.Score(5, 15) if len(mix) == 2 else (lambda n: None if n is None else flows.Score(n, 15))(next(results))
-
-    steps = [_named("a", "Sort message", "x"), _named("b", "Draft reply", "y")]
-    outcome = flows.search(steps, evaluate)
-    assert outcome.unconfirmed
-    text = _screen(outcome, steps)
-    assert "run once only" in text
-    say = flow_screen.Narrator(_FlowStub(steps))
-    say.steps = steps
-    say.finish(outcome)
-    assert "your budget was reached" in capsys.readouterr().out
-
-
-def test_changes_the_money_never_reached_are_not_called_worthless():
-    steps = [_named("a", "Sort message", "x"), _named("b", "Draft reply", "y")]
-    runs = iter([flows.Score(14, 15), flows.Score(14, 15), flows.Score(15, 15), None])
-    outcome = flows.search(steps, lambda mix: next(runs))
-    text = _screen(outcome, steps)
-    assert "could be decided" in text and "worth making" not in text and "100%  (15 of 15)" in text
-    assert "After the recommended changes" not in text
-
-
-def test_a_model_that_never_ran_is_not_said_to_have_lowered_anything(capsys):
-    from model_selector import flow_screen
-
-    steps = [_named("a", "Sort message", "x")]
-    say = flow_screen.Narrator(_FlowStub(steps))
-    today = flows.Score(28, 30)
-    say.begin(steps, today)
-    outcome = flows.search(steps, lambda mix: flows.Score(0, 0, verdict=False), say, today)
-    say.finish(outcome)
-    out = capsys.readouterr().out
-    assert "lowered" not in out and "the results dropped" not in out and "could not be tried" in out
-
-
-def test_the_counts_follow_the_number_of_inputs(capsys):
-    from model_selector import flow_screen
-
-    steps = [_named("a", "Sort message", "x")]
-    say = flow_screen.Narrator(_FlowStub(steps))
-    today = flows.Score(120, 120)
-    say.begin(steps, today)
-    flows.search(steps, lambda mix: flows.Score(60, 60), say, today)
-    out = capsys.readouterr().out
-    assert "compared on 120 answers" in out and "30 answers" not in out
+    board = flow_screen.Board(_three(), 1)
+    board.drawn = 10
+    board.line_started()
+    assert board.drawn == 11  # Only a running line that was shown is gone over.
+    board.printed_below()
+    board.line_started()
+    assert board.drawn == 0
