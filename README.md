@@ -123,7 +123,9 @@ Before anything is sent to a model, the tool removes emails, phone numbers and s
 - Review every pull request and run your tests before merging. A step moved to a decision model is called in a new way, so tests that fake the old call fail until you update them. Set the key the pull request names wherever your code runs.
 - Behind a company proxy, the tool cannot check where a provider's web address leads. It still only contacts approved providers over a secure connection.
 
-See [open issues](https://github.com/nlabhilash29/model-selector/issues) for what is being worked on.
+## Coming next
+
+See the [roadmap](ROADMAP.md) for what is planned, and [open issues](https://github.com/nlabhilash29/model-selector/issues) for known problems.
 
 ## Learn more
 
