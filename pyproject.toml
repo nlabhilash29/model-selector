@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "model-selector"
-version = "0.1.1"
+version = "0.1.4"
 description = "Decide which model to use for each model call, against your own quality bar and cost/latency weights."
 readme = "README.md"
 requires-python = ">=3.10"
