@@ -2381,6 +2381,7 @@ def _attach_tested_with(run: dict[str, Any], tasks: list[TaskSpec], cases_by_tas
                             "model": result.get("model") or result.get("candidate_id"),
                             "answer": match.get("answer"),
                             "passed": "sometimes" if len(passes) > 1 else passes.pop(),
+                            "tries": len(tries),
                             "error": match.get("error"),
                         }
                     )

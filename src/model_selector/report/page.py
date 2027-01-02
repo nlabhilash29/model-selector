@@ -422,6 +422,25 @@ def _cases(task: dict[str, Any], *, opened: bool) -> str:
     )
 
 
+def _warning(task: dict[str, Any], switching: bool) -> str:
+    """Said under the step's heading when the recommended model gets a case wrong every time."""
+    from model_selector.safe_pr import repeat_failures
+
+    pick = task.get("pick") or {}
+    if not pick.get("model"):
+        return ""
+    failed, _answered, tries = repeat_failures(task, str(pick["model"]))
+    if not failed:
+        return ""
+    numbers = [str(number) for number, _text in failed]
+    named = numbers[0] if len(numbers) == 1 else ", ".join(numbers[:-1]) + f" and {numbers[-1]}"
+    advice = f" Check {'it' if len(numbers) == 1 else 'them'} before you switch." if switching else ""
+    return (
+        f"<p class='warn'>⚠ {_e(_model(pick['model'], pick.get('tier')))} failed test case{'' if len(numbers) == 1 else 's'} "
+        f"{named} on all {tries} tries.{advice}</p>"
+    )
+
+
 def _step(number: int, task: dict[str, Any], speed_must: bool = False, order: list[str] | None = None) -> str:
     v = verdict(task, speed_must, order)
     evidence = task.get("evidence") or {}
@@ -457,7 +476,7 @@ def _step(number: int, task: dict[str, Any], speed_must: bool = False, order: li
     tested = f"<p>{_e(evidence['code_settings'])}</p>" if evidence.get("code_settings") else ""
     return (
         f"<section><h3>{number}. {_e(step_name(task))} <span class='tag {v['kind']}'>{_e(v['tag'])}</span></h3>"
-        f"<p>{_e(why)}.</p>{tested}{handover}{table}{r._html_call_problems(evidence.get('candidates') or [])}"
+        f"{_warning(task, v['kind'] == 'switch')}<p>{_e(why)}.</p>{tested}{handover}{table}{r._html_call_problems(evidence.get('candidates') or [])}"
         f"{_cases(task, opened=number == 1)}</section>"
     )
 
@@ -502,6 +521,7 @@ small {{ color: #6b7079; }}
 .good {{ background: #d9f2df; color: #14612a; }} .warn {{ background: #fdeec2; color: #7a5200; }} .none {{ background: #e9e9e6; color: #444; }}
 .slow {{ color: #a65300; white-space: nowrap; }} .ok {{ white-space: nowrap; }}
 tr.win {{ background: #eef6f0; }}
+p.warn {{ color: #7a5200; background: #fef7e0; padding: 8px 12px; border-radius: 8px; }}
 td.y {{ color: #14612a; }} td.n {{ color: #a3261b; background: #fdf0ee; }} td.m {{ color: #7a5200; background: #fef7e0; }}
 .cases {{ font-size: 13px; margin-top: 10px; }} .cases td.given {{ min-width: 220px; }} .wide {{ overflow-x: auto; }}
 summary {{ cursor: pointer; color: #1b5fc1; margin-top: 12px; }}

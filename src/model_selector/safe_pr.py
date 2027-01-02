@@ -182,6 +182,47 @@ def read_rows(run: dict[str, Any], decisions_path: Path | None) -> list[dict[str
     return rows
 
 
+def repeat_failures(task: dict[str, Any], model: str) -> tuple[list[tuple[int, str]], int, int]:
+    """Test cases this model got wrong on every try.
+
+    An average can pass while one case always fails, which is not luck. Returns each such case's
+    number and input, how many cases the model answered, and the tries each one had. A single try
+    says nothing about "every time", and a call that errored is not the model's answer.
+    """
+    from model_selector.current_models import same_model
+
+    rows = (task.get("evidence") or {}).get("candidates") or []
+    names = [model] + [row.get("candidate_id") for row in rows if same_model(row.get("model"), model)]
+    failed: list[tuple[int, str]] = []
+    answered, tries = 0, 0
+    for number, case in enumerate(task.get("tested_with") or [], start=1):
+        answer = next(
+            (item for item in case.get("answers") or [] if any(name and same_model(item.get("model"), name) for name in names)), None
+        )
+        if not answer:
+            continue
+        answered += 1
+        if answer.get("passed") is False and not answer.get("error") and int(answer.get("tries") or 0) > 1:
+            failed.append((number, str(case.get("input") or "")))
+            tries = int(answer["tries"])
+    return failed, answered, tries
+
+
+def _failure_lines(task: dict[str, Any], model: str) -> list[str]:
+    """The warning for the pull request. The inputs are kept short, and as code so that nothing in them notifies or links."""
+    failed, answered, _tries = repeat_failures(task, model)
+    if not failed:
+        return []
+    lines = [f"- ⚠ Failed every time on {len(failed)} of {answered} test case{'' if answered == 1 else 's'}:"]
+    for _number, text in failed[:3]:
+        short = " ".join(text.split()).replace("`", "'")
+        short = short if len(short) <= 120 else short[:117].rstrip() + "..."
+        lines.append(f'  `"{short}"`')
+    if len(failed) > 3:
+        lines.append(f"  and {len(failed) - 3} more. See the report.")
+    return [line + ("  " if number < len(lines) - 1 else "") for number, line in enumerate(lines)]
+
+
 def step_name(task: dict[str, Any]) -> str:
     from model_selector.report.render import plain_step_name
 
@@ -853,6 +894,7 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
     from model_selector.modes import _money_plain
 
     evidence = {str(task.get("task_id") or ""): task.get("evidence") or {} for task in changes._tasks}
+    tasks = {str(task.get("task_id") or ""): task for task in changes._tasks}
     lines = ["This pull request changes which model each step below uses, and where its request is sent.", "", "## What changes", ""]
     for step in changes.offered:
         lines.append(f"### {step.name}")
@@ -876,6 +918,7 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
                 f"- Test result: score {found.get('pick_quality')} (target {found.get('quality_bar')}), "
                 f"median time {found.get('pick_latency_p50_ms')} ms, cost {_money_plain(found.get('pick_cost_usd'))}"
             )
+        lines += _failure_lines(tasks.get(step.step_id) or {}, step.new_model)
         lines.append(f"- {_checked_text(changes, step)}")
         lines.append("")
     if changes.new_files:
