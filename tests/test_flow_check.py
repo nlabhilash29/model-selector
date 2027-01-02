@@ -865,12 +865,12 @@ def test_docker_is_found_in_its_usual_folder(tmp_path, monkeypatch):
 
     from model_selector import flow_compose as compose
 
-    tool = tmp_path / "docker"
+    tool = tmp_path / ("docker.exe" if os.name == "nt" else "docker")  # Windows finds a command by its extension.
     tool.write_text("#!/bin/sh\n", encoding="utf-8")
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.setattr(compose, "_usual_folders", lambda: [tmp_path])
-    assert compose._docker() == str(tool)
+    assert os.path.normcase(compose._docker()) == os.path.normcase(str(tool))
     assert os.environ["PATH"].split(os.pathsep)[-1] == str(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     monkeypatch.setattr(compose, "_usual_folders", lambda: [])
@@ -928,3 +928,122 @@ def test_a_flow_that_cannot_start_is_asked_for_again(capsys, monkeypatch, tmp_pa
     assert flow_screen._check({}, [], tmp_path) is True
     assert len(kept) == 2 and kept[0] is kept[1]  # Inputs already written are kept.
     assert "did not build" in capsys.readouterr().out
+
+
+# --- other fields and a login header -------------------------------------------------------
+
+
+def test_the_other_fields_and_login_header_reach_the_service_and_nothing_else_sees_the_value():
+    import json as _json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from model_selector import flow_compose as compose
+
+    got = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            got.append((_json.loads(body), self.headers.get("Authorization"), self.headers.get("Content-Type")))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"you sent tok-secret-123")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/x"
+        flow = compose.ComposeFlow([], __import__("pathlib").Path("c.yml"), url, "message", None, {}, {"channel": "web"}, ("Authorization", "Bearer tok-secret-123"))
+        row, _said = compose._try_input(url, "message", "hi", lambda: [], **flow.request)
+    finally:
+        server.shutdown()
+    assert got == [({"channel": "web", "message": "hi"}, "Bearer tok-secret-123", "application/json")]
+    assert row["output"] == "you sent [hidden]"
+
+
+def _compose_answers(monkeypatch, typed, secret=""):
+    from model_selector import flow_compose as compose
+    from model_selector import flow_screen, interactive
+
+    answers = iter(typed)
+    monkeypatch.setattr(compose, "check_docker", lambda: None)
+    monkeypatch.setattr(compose, "find_compose", lambda text, repos: text)
+    monkeypatch.setattr(compose.ComposeFlow, "check_file", lambda self: None)
+    monkeypatch.setattr(interactive, "ask", lambda *_a, **_k: next(answers))
+    monkeypatch.setattr(flow_screen, "_read_hidden", lambda *_a: secret.pop(0) if isinstance(secret, list) else secret)
+    return flow_screen._start_compose([], None)
+
+
+def test_each_new_question_says_what_to_type_and_shows_an_example(capsys, monkeypatch):
+    found = _compose_answers(
+        monkeypatch, ["c.yml", "localhost:8000/h", "message", '{"a": }', "[1]", '{"message": 1}', '{"id": "t"}', "Authorization: Bearer x", "Authorization"], "Bearer abc123"
+    )
+    assert found == ("compose", "c.yml", "http://localhost:8000/h", "message", {"id": "t"}, ("Authorization", "Bearer abc123"))
+    out = capsys.readouterr().out
+    for said in ("Example: message", 'Example: {"customer_id": "test-1", "channel": "web"}', "Example: Authorization", "Example: Bearer my-test-token"):
+        assert said in out
+    assert "not valid JSON" in out and "inside { }" in out and "already holds the input" in out and "only the header's name" in out
+    assert "abc123" not in out
+
+
+def test_enter_skips_what_is_not_needed(monkeypatch):
+    assert _compose_answers(monkeypatch, ["c.yml", "localhost:8000/h", "message", "", ""])[3:] == ("message", {}, None)
+    # Plain text has no room for other fields, so they are not asked for.
+    assert _compose_answers(monkeypatch, ["c.yml", "localhost:8000/h", "", ""])[3:] == ("", {}, None)
+
+
+@pytest.mark.parametrize(
+    "value,echo",
+    [
+        ("Bearer abcdefgh12:SECRETtail", "x" * 250 + " Bearer abcdefgh12:SECRETtail"),
+        ("session=SECRETsess123; theme=dark", "hello session SECRETsess123"),
+        ('Digest k="SECRETq1value"', '{"got": "Digest k=\\"SECRETq1value\\""}'),
+        ("Basic dXNlcjpTRUNSRVRwYXNz", "user SECRETpass"),
+        ("SECRET" + "z" * 3000, "NotFoundError " + "y" * 500 + " SECRET" + "z" * 3000),
+    ],
+)
+def test_no_part_of_a_login_value_is_left_to_show(value, echo):
+    from model_selector import flow_compose as compose
+
+    left = compose.hide(echo, compose.private_parts(value))
+    assert "SECRET" not in left and "zzzzzzzz" not in left
+
+
+def test_a_short_login_value_leaves_ordinary_words_alone():
+    from model_selector import flow_compose as compose
+
+    assert compose.hide("the latest test", compose.private_parts("test")) == "the latest [hidden]"
+
+
+def test_enter_at_the_header_value_goes_back(monkeypatch, capsys):
+    found = _compose_answers(monkeypatch, ["c.yml", "localhost:8000/h", "message", "", "Authorization", ""], secret=[""])
+    assert found[-1] is None and "No value typed" in capsys.readouterr().out
+
+
+def test_a_service_that_turns_the_login_down_says_so():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from model_selector import flow_compose as compose
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(b"bad token tok-secret-123")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        row = compose._send(f"http://127.0.0.1:{server.server_port}/x", "message", "hi", login=("Authorization", "tok-secret-123"))
+    finally:
+        server.shutdown()
+    assert row["turned_down"] and "tok-secret-123" not in row["error"]

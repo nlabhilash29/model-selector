@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+import re
 import shutil
 import sys
 import tempfile
@@ -86,6 +89,91 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, ...] | None:
             print(str(exc), flush=True)
 
 
+def _explain(title: str, say: str, example: str) -> None:
+    print(f"\n{title}\n  {say}\n  Example: {example}", flush=True)
+
+
+def _ask_extra(field: str) -> dict[str, Any]:
+    """Fields sent with every input, typed as JSON."""
+    from model_selector.interactive import ask
+
+    _explain("Other fields every request needs", "Type them as JSON, or press Enter if there are none.", '{"customer_id": "test-1", "channel": "web"}')
+    while True:
+        typed = ask("Other fields: ", optional=True).strip()
+        if not typed:
+            return {}
+        try:
+            found = json.loads(typed)
+        except ValueError as exc:
+            print(f"That is not valid JSON ({getattr(exc, 'msg', 'it could not be read')}). Use straight double quotes, as in the example.", flush=True)
+            continue
+        if not isinstance(found, dict):
+            print("Type names and values inside { }, as in the example.", flush=True)
+        elif field in found:
+            print(f"'{field}' already holds the input, so leave it out.", flush=True)
+        else:
+            return found
+
+
+def _read_hidden(prompt: str) -> str:
+    """Read one hidden line of any length. A terminal's own line reading stops at about 1,000 characters on a Mac."""
+    from model_selector.interactive import ask_secret
+
+    try:
+        import termios
+
+        if not sys.stdin.isatty():
+            return ask_secret(prompt)
+        fd = sys.stdin.fileno()
+        before = termios.tcgetattr(fd)
+    except (ImportError, OSError, ValueError):  # Windows reads hidden text a key at a time already.
+        return ask_secret(prompt)
+    quiet = termios.tcgetattr(fd)
+    quiet[3] &= ~(termios.ECHO | termios.ICANON)
+    quiet[6][termios.VMIN], quiet[6][termios.VTIME] = 1, 0
+    typed = bytearray()
+    try:
+        termios.tcsetattr(fd, termios.TCSADRAIN, quiet)
+        print(prompt, end="", flush=True)
+        while True:
+            key = os.read(fd, 1)
+            if key in (b"", b"\n", b"\r", b"\x04"):
+                break
+            if key in (b"\x7f", b"\x08"):
+                del typed[-1:]
+            elif key == b"\x15":  # Clear the line.
+                typed.clear()
+            else:
+                typed += key
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, before)
+        print(flush=True)
+    return typed.decode("utf-8", errors="replace")
+
+
+def _ask_login() -> tuple[str, str] | None:
+    """A header the service asks for. Its value is typed hidden and kept only while this runs."""
+    from model_selector.interactive import ask, ask_secret
+
+    _explain("Login header your service needs", "Type the header's name, or press Enter if there is none.", "Authorization")
+    while True:
+        name = ask("Header name: ", optional=True).strip()
+        if not name:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or name.lower() in {"host", "content-length", "content-type"}:
+            print("Type only the header's name, such as Authorization or X-Api-Key. Its value is asked next.", flush=True)
+            continue
+        _explain("Header value", "Type or paste it. It stays hidden and is not saved.", "Bearer my-test-token")
+        while True:
+            value = _read_hidden("Header value: ").strip()
+            if not value:
+                print("No value typed. Type the header's name again, or press Enter if there is none.", flush=True)
+                break
+            if value.isascii() and value.isprintable():
+                return name, value
+            print("Type the value on one line, in plain characters.", flush=True)
+
+
 def _start_compose(parts: list[Any], folder: Path) -> tuple[Any, ...]:
     """Everything that can be checked for free is checked here, so a problem brings back the question."""
     from model_selector import flow_compose as compose
@@ -95,9 +183,11 @@ def _start_compose(parts: list[Any], folder: Path) -> tuple[Any, ...]:
     repos = [part.repo for part in parts]
     file = compose.find_compose(ask("Compose file: ", optional=True), repos)
     url = compose.local_address(ask("Address to send each input to: ", optional=True))
-    field = ask("Field that holds the input (Enter to send plain text): ", optional=True).strip()
-    compose.ComposeFlow([part.changes for part in parts], file, url, field, folder, flows._SETTINGS).check_file()
-    return "compose", file, url, field
+    compose.ComposeFlow([part.changes for part in parts], file, url, "", folder, flows._SETTINGS).check_file()
+    _explain("Field that holds the input", "Type its name, or press Enter to send the message as plain text.", "message")
+    field = ask("Field name: ", optional=True).strip()
+    extra = _ask_extra(field) if field else {}  # Plain text has no room for other fields.
+    return "compose", file, url, field, extra, _ask_login()
 
 
 class _CouldNotStart(flows.FlowStopped):
@@ -143,8 +233,8 @@ def _run(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder
     if started[0] == "compose":
         from model_selector import flow_compose as compose
 
-        _kind, file, url, field = started
-        flow: Any = compose.ComposeFlow(changes, file, url, field, folder, flows._SETTINGS)
+        _kind, file, url, field, extra, login = started
+        flow: Any = compose.ComposeFlow(changes, file, url, field, folder, flows._SETTINGS, extra, login)
         function, label = "", f"{file.name} → {compose.shown_address(url)}"
         about = f"The program is a set of services. A request to it is one piece of text{f' in the field {field!r}' if field else ''}."
     else:

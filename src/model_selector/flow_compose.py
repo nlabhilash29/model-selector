@@ -14,6 +14,7 @@ A change counts as checked only when the changed file itself is seen to run, mat
 from __future__ import annotations
 
 import hashlib
+import base64
 import json
 import os
 import re
@@ -99,7 +100,8 @@ def _run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | N
 def _usual_folders() -> list[Path]:
     """Where Docker Desktop and the common installers put the command."""
     home = Path.home() / ".docker" / "bin"
-    return [home, Path("/Applications/Docker.app/Contents/Resources/bin"), Path("/usr/local/bin"), Path("/opt/homebrew/bin")]
+    windows = Path(os.environ.get("ProgramFiles") or "C:/Program Files") / "Docker" / "Docker" / "resources" / "bin"
+    return [home, Path("/Applications/Docker.app/Contents/Resources/bin"), Path("/usr/local/bin"), Path("/opt/homebrew/bin"), windows]
 
 
 def _docker() -> str:
@@ -140,6 +142,38 @@ def _without(text: str, secrets: list[str]) -> str:
     from model_selector.secrets import redact_text
 
     return redact_text(text, secrets) if text else ""
+
+
+def private_parts(value: str) -> list[str]:
+    """The login value, and each secret inside it, as typed and as it looks inside JSON. Longest first."""
+    parts = {value}
+    words = value.split()
+    if len(words) > 1:
+        parts.add(" ".join(words[1:]))  # Without "Bearer", "Basic" and the like.
+    for piece in re.split(r"[;,]", value):
+        word = (piece.split() or [""])[-1]
+        parts.add(word)
+        if "=" in word.rstrip("="):
+            parts.add(word.split("=", 1)[1].strip("\"'"))  # session=abc: the abc.
+    if len(words) == 2 and words[0].lower() == "basic":
+        try:
+            pair = base64.b64decode(words[1], validate=True).decode("utf-8")
+            parts |= {pair, pair.split(":", 1)[-1]}
+        except (ValueError, UnicodeDecodeError):
+            pass
+    parts = {part for part in parts if len(part) >= 6 or (part == value and len(part) >= 3)}
+    parts |= {json.dumps(part)[1:-1] for part in parts}
+    return sorted(parts, key=len, reverse=True)
+
+
+def hide(text: str, private: list[str]) -> str:
+    """Short values are hidden only as whole words, so ordinary words are left as they are."""
+    for part in private:
+        if len(part) >= 8:
+            text = text.replace(part, "[hidden]")
+        else:
+            text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(part)}(?![A-Za-z0-9])", "[hidden]", text)
+    return text
 
 
 def _files(compose: Path) -> list[Path]:
@@ -388,22 +422,27 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # A redirect could take the input off this computer.
 
 
-def _send(url: str, field: str, text: str) -> dict[str, Any]:
+def _send(url: str, field: str, text: str, extra: dict[str, Any] | None = None, login: tuple[str, str] | None = None) -> dict[str, Any]:
     """One input, with another try when the service is busy or not yet listening."""
-    body = json.dumps({field: text}).encode("utf-8") if field else text.encode("utf-8")
+    body = json.dumps({**(extra or {}), field: text}).encode("utf-8") if field else text.encode("utf-8")
+    headers = {"Content-Type": "application/json" if field else "text/plain"}
+    private = private_parts(login[1]) if login else []
+    if login:
+        headers[login[0]] = login[1]  # Only ever to this computer: no redirect is followed and no proxy is used.
     waits = [float(x) for x in os.environ.get("MODEL_SELECTOR_FLOW_WAITS", "10,30,60").split(",") if x]
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)  # Straight to this computer.
     for tries, wait in enumerate([*waits, None], start=1):
-        request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json" if field else "text/plain"}, method="POST")
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
         started = time.monotonic()
         try:
             with opener.open(request, timeout=REPLY_S) as reply:  # nosec B310 - local_address allows only this computer
-                row: dict[str, Any] = {"output": reply.read(200_000).decode("utf-8", errors="replace")}
+                row: dict[str, Any] = {"output": hide(reply.read(200_000).decode("utf-8", errors="replace"), private)}
         except urllib.error.HTTPError as exc:
             if exc.code in (429, 502, 503, 504) and wait is not None:
                 time.sleep(wait)
                 continue
-            row = {"error": f"HTTP {exc.code}: {_last_lines(exc.read(2000).decode('utf-8', errors='replace'), 2)}"[:300]}
+            said = hide(exc.read(200_000).decode("utf-8", errors="replace"), private)
+            row = {"error": f"HTTP {exc.code}: {_last_lines(said, 2)}"[:300], "turned_down": exc.code in (401, 403)}
             row["busy"] = exc.code in (429, 502, 503, 504)
             row["refused"] = exc.code in (401, 403)
         except (urllib.error.URLError, OSError, ValueError) as exc:
@@ -411,7 +450,7 @@ def _send(url: str, field: str, text: str) -> dict[str, Any]:
                 time.sleep(wait)
                 continue
             # Not an answer from the model, so it must not be scored as one.
-            row = {"error": f"The address did not answer: {exc}"[:300], "busy": True}
+            row = {"error": hide(f"The address did not answer: {exc}", private)[:300], "busy": True}
         row["seconds"] = time.monotonic() - started
         row["tries"] = tries
         return row
@@ -422,7 +461,9 @@ def _waits() -> list[float]:
     return [float(x) for x in os.environ.get("MODEL_SELECTOR_FLOW_WAITS", "10,30,60").split(",") if x]
 
 
-def _try_input(url: str, field: str, text: str, new_log_lines: Callable[[], list[str]]) -> tuple[dict[str, Any], str]:
+def _try_input(
+    url: str, field: str, text: str, new_log_lines: Callable[[], list[str]], **request: Any
+) -> tuple[dict[str, Any], str]:
     """One input, and what the services logged while answering it.
 
     A service may catch a refused request and answer something else, or turn it into an error of its
@@ -430,7 +471,7 @@ def _try_input(url: str, field: str, text: str, new_log_lines: Callable[[], list
     """
     tries = 0
     for wait in [*_waits(), None]:
-        row = _send(url, field, text)
+        row = _send(url, field, text, **request)
         tries += int(row.get("tries") or 1)
         lines = new_log_lines()
         busy = next((line for line in lines if _BUSY_LOG.search(line)), "")
@@ -451,9 +492,15 @@ def _try_input(url: str, field: str, text: str, new_log_lines: Callable[[], list
 class ComposeFlow(flows.Flow):
     """The same search and judging, with the program run by Docker Compose."""
 
-    def __init__(self, changes: list[Any], compose: Path, url: str, field: str, folder: Path, cfg: dict[str, Any]) -> None:
+    def __init__(
+        self, changes: list[Any], compose: Path, url: str, field: str, folder: Path, cfg: dict[str, Any],
+        extra: dict[str, Any] | None = None, login: tuple[str, str] | None = None,
+    ) -> None:
         super().__init__(changes, compose, "", "", folder, cfg)
         self.url, self.field = url, field
+        self.request: dict[str, Any] = {name: value for name, value in (("extra", extra), ("login", login)) if value}
+        # The login value, and the secrets inside it, are never shown, saved or judged.
+        self.private = private_parts(login[1]) if login else []
         self.project = f"{_PROJECT}-{os.getpid()}"
 
     secrets: list[str] = []  # Never shown, if a log line quoted in a message holds one.
@@ -531,14 +578,20 @@ class ComposeFlow(flows.Flow):
                 now = Counter(text.splitlines())
                 fresh = list((now - seen).elements())
                 seen.update(now - seen)
-                return fresh
+                return [hide(line, self.private) for line in fresh]  # Before any line is cut short.
 
             new_log_lines()  # What was said while starting.
             results, model_error = [], ""
             for index, text in enumerate(inputs):
                 for _ in range(flows.RUNS):
-                    row, said = _try_input(self.url, self.field, text, new_log_lines)
+                    row, said = _try_input(self.url, self.field, text, new_log_lines, **self.request)
                     said = _without(said, self.secrets)
+                    if row.get("turned_down"):
+                        # The same login goes with every input, so there is no use sending the rest.
+                        raise flows.FlowStopped(
+                            f"Your service turned down the request ({row['error'].split(':')[0]}). "
+                            "If it needs a login, check the header name and its value."
+                        )
                     if row.get("error"):
                         row["error"] = _without(row["error"], self.secrets)
                     row["input"] = index
@@ -557,7 +610,7 @@ class ComposeFlow(flows.Flow):
     def _compose(self, files: list[Path], args: list[str], compose: Path, env: dict[str, str], timeout: int, failed: str) -> subprocess.CompletedProcess[str]:
         done = _compose(files, args, cwd=compose.parent, env=env, project=self.project, timeout=timeout)
         if done.returncode:
-            raise flows.FlowStopped(f"{failed}: {_without(_last_lines(done.stderr, 6), self.secrets)}")
+            raise flows.FlowStopped(f"{failed}: {_without(_last_lines(hide(done.stderr or '', self.private), 6), self.secrets)}")
         return done
 
     def _image_pythonpaths(self, config: dict[str, Any]) -> dict[str, str]:
