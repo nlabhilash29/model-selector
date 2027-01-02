@@ -161,6 +161,7 @@ def reasoning_options(cfg: dict[str, Any], *, offline: bool) -> list[dict[str, A
 
 def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     from model_selector.catalog.load import load_catalog
+    from model_selector.providers.model_ids import own_host
 
     gateways = {row["provider"] for row in found_gateways()}
     if cfg.get("provider"):
@@ -197,9 +198,12 @@ def reachable_models(cfg: dict[str, Any]) -> list[dict[str, Any]]:
             rows = []
     for model in catalog.get("models") or []:
         provider = str(model.get("provider") or "")
-        if provider not in gateways:
-            if "openrouter" not in gateways:
+        if provider not in gateways and "openrouter" not in gateways:
+            direct = own_host(str(model.get("model") or ""), gateways)
+            if not direct:
                 continue
+            provider = direct
+        elif provider not in gateways:
             try:
                 from model_selector.catalog.load import openrouter_price
 

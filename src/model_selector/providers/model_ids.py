@@ -93,3 +93,15 @@ def judge_host_and_model(model: str, *, anthropic_key: bool, openai_key: bool, o
     raise RuntimeError(
         "No judge gateway is configured for this judge model. Set provider, or a key for that model's host."
     )
+
+
+def own_host(model: str, reachable: set[str]) -> str:
+    """The maker's own service, when its key is set and it serves this model. Empty otherwise.
+
+    A catalog row names the gateway it was written for, such as a proxy. With only the maker's key,
+    its models are still there to be used. Open-weight `gpt-oss` models are not on OpenAI's service.
+    """
+    for maker in ("anthropic", "openai"):
+        if maker in reachable and model.startswith(maker + "/") and "gpt-oss" not in model:
+            return maker
+    return ""

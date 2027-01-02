@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from model_selector.providers.model_ids import own_host
 from model_selector.adapters.base import apply_adapters
 from model_selector.code_request import without_request
 from model_selector.config import dump_yaml, load_config
@@ -2177,10 +2178,6 @@ def _explicit_gateways(cfg: dict[str, Any]) -> set[str]:
     return found
 
 
-def _served_by_anthropic(model: str, reachable: set[str]) -> bool:
-    return "anthropic" in reachable and model.startswith("anthropic/")
-
-
 def _map_suggestions_to_keyed_gateways(suggestions: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
     from model_selector.firstrun import found_gateways
 
@@ -2198,8 +2195,8 @@ def _map_suggestions_to_keyed_gateways(suggestions: list[dict[str, Any]], cfg: d
         target = ""
         if "openrouter" in reachable and _model_on_openrouter(model):
             target = "openrouter"
-        elif _served_by_anthropic(model, reachable):
-            target = "anthropic"
+        else:
+            target = own_host(model, reachable)
         if target:
             row["mapped_from"] = provider
             row["provider"] = target
@@ -2266,8 +2263,8 @@ def _filter_catalog_to_reachable(catalog: dict[str, Any]) -> tuple[dict[str, Any
             mapped["provider"] = "openrouter"
             kept.append(mapped)
             continue
-        if _served_by_anthropic(model, reachable):
-            kept.append({**row, "mapped_from": provider, "provider": "anthropic"})
+        if own_host(model, reachable):
+            kept.append({**row, "mapped_from": provider, "provider": own_host(model, reachable)})
             continue
         dropped.append(
             {
