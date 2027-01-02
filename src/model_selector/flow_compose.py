@@ -96,11 +96,33 @@ def _run(command: list[str], *, cwd: Path | None = None, env: dict[str, str] | N
         raise flows.FlowStopped(f"Docker took more than {max(1, timeout // 60)} minutes, so the check stopped.") from None
 
 
+def _usual_folders() -> list[Path]:
+    """Where Docker Desktop and the common installers put the command."""
+    home = Path.home() / ".docker" / "bin"
+    return [home, Path("/Applications/Docker.app/Contents/Resources/bin"), Path("/usr/local/bin"), Path("/opt/homebrew/bin")]
+
+
 def _docker() -> str:
     docker = shutil.which("docker")
-    if not docker:
-        raise flows.FlowStopped("Docker is not installed, or is not on your PATH.")
-    return docker
+    if docker:
+        return docker
+    for folder in _usual_folders():
+        found = shutil.which("docker", path=str(folder))
+        if found:
+            # Added at the end, so Docker's own helpers are found and nothing of the person's is replaced.
+            os.environ["PATH"] = os.pathsep.join(part for part in (os.environ.get("PATH"), str(folder)) if part)
+            return found
+    raise flows.FlowStopped("Docker was not found. Install Docker Desktop, then type 'd' again. Or type 's' to skip.")
+
+
+def check_docker() -> None:
+    """Said as soon as Docker is chosen: installed, running, and with Compose."""
+    docker = _docker()
+    running = _run([docker, "info", "--format", "{{.ServerVersion}}"], timeout=60)
+    if running.returncode or not running.stdout.strip():
+        raise flows.FlowStopped("Docker is installed but not running. Start Docker Desktop, then type 'd' again. Or type 's' to skip.")
+    if _run([docker, "compose", "version"], timeout=60).returncode:
+        raise flows.FlowStopped("Docker Compose did not respond. Update Docker Desktop, then type 'd' again. Or type 's' to skip.")
 
 
 def _compose(files: list[Path], args: list[str], *, cwd: Path, env: dict[str, str], project: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:

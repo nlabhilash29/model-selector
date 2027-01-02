@@ -855,3 +855,76 @@ def test_the_list_is_redrawn_without_eating_what_is_above_it(monkeypatch):
     board.printed_below()
     board.line_started()
     assert board.drawn == 0
+
+
+# --- Docker is found and checked as soon as it is chosen ----------------------------------
+
+
+def test_docker_is_found_in_its_usual_folder(tmp_path, monkeypatch):
+    import os
+
+    from model_selector import flow_compose as compose
+
+    tool = tmp_path / "docker"
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(compose, "_usual_folders", lambda: [tmp_path])
+    assert compose._docker() == str(tool)
+    assert os.environ["PATH"].split(os.pathsep)[-1] == str(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(compose, "_usual_folders", lambda: [])
+    with pytest.raises(flows.FlowStopped, match="not found"):
+        compose._docker()
+
+
+@pytest.mark.parametrize(
+    "answers,said",
+    [((1, ""), "not running"), ((0, ""), "not running"), ((0, "28.0"), "Compose did not respond")],
+)
+def test_a_docker_problem_is_said_plainly(monkeypatch, answers, said):
+    from model_selector import flow_compose as compose
+
+    def run(command, **_):
+        code, out = (1, "") if "compose" in command else answers
+        return subprocess.CompletedProcess(command, code, out, "")
+
+    monkeypatch.setattr(compose, "_docker", lambda: "docker")
+    monkeypatch.setattr(compose, "_run", run)
+    with pytest.raises(flows.FlowStopped, match=said):
+        compose.check_docker()
+
+
+def test_a_docker_problem_brings_back_the_question_before_any_other(capsys, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from model_selector import flow_compose as compose
+    from model_selector import flow_screen, interactive
+
+    asked, typed = [], iter(["d", "s"])
+
+    def stopped():
+        raise flows.FlowStopped("Docker is installed but not running.")
+
+    monkeypatch.setattr(compose, "check_docker", stopped)
+    monkeypatch.setattr(interactive, "ask", lambda prompt, **_: asked.append(prompt) or next(typed))
+    assert flow_screen._start([SimpleNamespace(repo=tmp_path, changes=None)], tmp_path) is None
+    assert asked == ["Flow starts at: ", "Flow starts at: "]
+    assert "not running" in capsys.readouterr().out
+
+
+def test_a_flow_that_cannot_start_is_asked_for_again(capsys, monkeypatch, tmp_path):
+    from model_selector import callguard, flow_screen
+
+    starts = iter([("compose",), ("compose",), None])
+    kept = []
+
+    def checked(run, parts, started, folder, written):
+        kept.append(written)
+        raise flow_screen._CouldNotStart("Your services did not build: boom")
+
+    monkeypatch.setattr(flow_screen, "_start", lambda parts, folder: next(starts))
+    monkeypatch.setattr(flow_screen, "_checked", checked)
+    assert flow_screen._check({}, [], tmp_path) is True
+    assert len(kept) == 2 and kept[0] is kept[1]  # Inputs already written are kept.
+    assert "did not build" in capsys.readouterr().out

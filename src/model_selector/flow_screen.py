@@ -69,7 +69,7 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, ...] | None:
             return None
         try:
             if typed.lower() in {"d", "docker"}:
-                return _start_compose(repos)
+                return _start_compose(parts, folder)
             file, function = flows.find_entry(typed, repos)
             try:
                 python = flows.find_python(repos, file, function, folder)
@@ -86,22 +86,41 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, ...] | None:
             print(str(exc), flush=True)
 
 
-def _start_compose(repos: list[Path]) -> tuple[Any, ...]:
+def _start_compose(parts: list[Any], folder: Path) -> tuple[Any, ...]:
+    """Everything that can be checked for free is checked here, so a problem brings back the question."""
     from model_selector import flow_compose as compose
     from model_selector.interactive import ask
 
+    compose.check_docker()
+    repos = [part.repo for part in parts]
     file = compose.find_compose(ask("Compose file: ", optional=True), repos)
     url = compose.local_address(ask("Address to send each input to: ", optional=True))
     field = ask("Field that holds the input (Enter to send plain text): ", optional=True).strip()
+    compose.ComposeFlow([part.changes for part in parts], file, url, field, folder, flows._SETTINGS).check_file()
     return "compose", file, url, field
+
+
+class _CouldNotStart(flows.FlowStopped):
+    """The program did not run even once, so another try is offered."""
 
 
 def _check(run: dict[str, Any], parts: list[Any], folder: Path) -> bool:
     from model_selector import callguard
 
-    started = _start(parts, folder)
-    if started is None:
-        return True
+    written: dict[str, list[dict[str, str]]] = {}  # Inputs already paid for, kept for another try.
+    while True:
+        started = _start(parts, folder)
+        if started is None:
+            return True
+        try:
+            return _checked(run, parts, started, folder, written)
+        except _CouldNotStart as exc:
+            print(f"\n{exc}\nFix it and start the flow again, or type 's' to skip.", flush=True)
+
+
+def _checked(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder: Path, written: dict[str, Any]) -> bool:
+    from model_selector import callguard
+
     if started[0] == "function":
         # Only here do the repositories share one Python, where one's module could stand in for the other's.
         clash = flows.shared_names([part.repo for part in parts])
@@ -110,13 +129,13 @@ def _check(run: dict[str, Any], parts: list[Any], folder: Path) -> bool:
             raise flows.FlowStopped(f"Your repositories both have {named}, so one could be run in place of the other.")
     before, checked = callguard.spent_usd(), _test_costs(parts)
     try:
-        return _run(run, parts, started, folder)
+        return _run(run, parts, started, folder, written)
     finally:
         # Backup test requests are counted with the changes, so they are left out here.
         run["flow_spent_usd"] = float(run.get("flow_spent_usd") or 0.0) + callguard.spent_usd() - before - (_test_costs(parts) - checked)
 
 
-def _run(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder: Path) -> bool:
+def _run(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder: Path, written: dict[str, Any] | None = None) -> bool:
     from model_selector import callguard
     from model_selector.interactive import ask, progress_work
 
@@ -127,7 +146,6 @@ def _run(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder
         _kind, file, url, field = started
         flow: Any = compose.ComposeFlow(changes, file, url, field, folder, flows._SETTINGS)
         function, label = "", f"{file.name} → {compose.shown_address(url)}"
-        flow.check_file()
         about = f"The program is a set of services. A request to it is one piece of text{f' in the field {field!r}' if field else ''}."
     else:
         _kind, file, function, python = started
@@ -138,8 +156,12 @@ def _run(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder
     callguard.record_approval("flow-check", {"file": str(file), "function": function})
     prompts = [str(site.get("prompt") or "") for step in flow.steps for site in step.task.get("call_sites") or [] if site.get("prompt")]
     print("")
-    with progress_work("Writing inputs for your flow…", done_text=f"{tick()} Inputs written"):
-        flow.cases = flows.write_inputs(about, prompts, flows._SETTINGS)
+    written = {} if written is None else written
+    if about in written:
+        flow.cases = written[about]
+    else:
+        with progress_work("Writing inputs for your flow…", done_text=f"{tick()} Inputs written"):
+            flow.cases = written[about] = flows.write_inputs(about, prompts, flows._SETTINGS)
     all_up_to, per_step = flows.limits(flows._SETTINGS)
     while True:
         needed = _plan(flow, all_up_to, per_step)
@@ -168,7 +190,12 @@ def _run(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder
     runs = []
     for number in (1, 2):
         board.today_running()
-        score = flow.evaluate({})
+        try:
+            score = flow.evaluate({})
+        except flows.FlowStopped as exc:
+            if number == 1:
+                raise _CouldNotStart(str(exc)) from None
+            raise
         if score is None:
             raise flows.FlowStopped("The budget does not cover the check.")
         runs.append(score)
