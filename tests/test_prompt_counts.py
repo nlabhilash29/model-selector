@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 from model_selector.firstrun import confirm_setup
 from model_selector.gates import configure, require
 from model_selector.models import TaskSpec
@@ -69,6 +71,7 @@ def test_first_run_asks_six_prompts_required_before_testing(tmp_path: Path, monk
 
 
 def test_repeat_run_asks_three_prompts_required_before_testing(tmp_path: Path, monkeypatch):
+    # Steps with no recorded calls have no list to show, so a repeat run still asks three things.
     prompts = _record(monkeypatch, ["y", "y", "y"])
     configure(flags=set())
     cfg = {
@@ -98,7 +101,20 @@ def test_flow_review_is_asked_when_steps_change_required_before_testing(tmp_path
     assert prompts[0] == "Your choice: "
 
 
-def test_flow_review_skipped_when_unchanged_required_before_testing(tmp_path: Path, monkeypatch):
+def test_an_unchanged_list_is_still_shown_when_someone_can_answer_required_before_testing(tmp_path: Path, monkeypatch, capsys):
+    path = _flow(tmp_path, "route")
+    flow = yaml.safe_load((path / "flow.yaml").read_text(encoding="utf-8"))
+    flow["groups"] = [{"name": "Route", "calls": [{"file": "a.py", "agent": "app"}]}]
+    (path / "flow.yaml").write_text(yaml.safe_dump(flow), encoding="utf-8")
+    prompts = _record(monkeypatch, ["y"])
+    configure(flags=set())
+    approve_flow(path, previous=["route"])
+    assert len(prompts) == 1
+    out = capsys.readouterr().out
+    assert "Question 6 of 8" in out and "These are the same steps you accepted last time." in out and "Route" in out
+
+
+def test_flow_review_skipped_when_unchanged_and_nothing_to_list_required_before_testing(tmp_path: Path, monkeypatch):
     prompts = _record(monkeypatch, [])
     configure(flags=set())
     approve_flow(_flow(tmp_path, "route"), previous=["route"])

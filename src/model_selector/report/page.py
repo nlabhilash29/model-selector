@@ -98,7 +98,7 @@ def _ranked_order(run: dict[str, Any]) -> list[str]:
 
 
 def _figures(row: dict[str, Any]) -> dict[str, float | None]:
-    """Accuracy as shown (whole percent), cost per call and typical time, from one tested model."""
+    """Accuracy as shown (whole percent), cost per call and median time, from one tested model."""
     score = _number(row.get("quality"))
     cost, calls = _number(row.get("cost_usd")), _number(row.get("n_scored") or row.get("n_cases"))
     return {
@@ -242,7 +242,7 @@ def _summary(
     order: list[str] | None = None,
 ) -> str:
     with_current = any(current_model(task) for task in decisions)
-    head = "<th>Step</th>" + ("<th>You use now</th>" if with_current else "") + "<th>Recommended</th><th>Why</th><th>Speed</th><th>Action</th>"
+    head = "<th>Step</th>" + ("<th>You use now</th>" if with_current else "") + "<th>Recommended</th><th>Why</th><th>Median time</th><th>Action</th>"
     body = []
     for number, task in enumerate(decisions, start=1):
         v = verdict(task, speed_must, order)
@@ -449,7 +449,7 @@ def _step(number: int, task: dict[str, Any], speed_must: bool = False, order: li
     if rows:
         aim = f"<br><small>limit {_speed(target)}</small>" if speed_must and _number(target) else ""
         table = (
-            f"<table><thead><tr><th>Model</th><th>Correct</th><th>Typical speed{aim}</th><th>Cost per 1,000 calls</th></tr></thead>"
+            f"<table><thead><tr><th>Model</th><th>Correct</th><th>Median time{aim}</th><th>Cost per 1,000 calls</th></tr></thead>"
             f"<tbody>{''.join(rows)}</tbody></table>"
         )
     handover = "<p>If no model fits, send this step to a person.</p>" if task.get("handover_to_human") else ""

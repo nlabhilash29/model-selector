@@ -1643,6 +1643,13 @@ def _error_reason(error: Any) -> str:
         return "daily quota exhausted"
     if "429" in text or "rate limit" in text:
         return "rate limited"
+    for said, reason in (
+        ("spending limit is reached", "your API key has reached its spending limit"),
+        ("account is out of credit", "your account is out of credit"),
+        ("api key was not accepted", "your API key was not accepted"),
+    ):
+        if said in text:
+            return reason
     match = re.search(r"http (\d{3})", text)
     if match:
         code = match.group(1)

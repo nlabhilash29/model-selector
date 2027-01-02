@@ -55,7 +55,16 @@ Each choice comes with its score, cost and speed. If no model is good enough, th
 4. **It gets test cases.** Bring your own (JSONL, DeepEval, Promptfoo or Braintrust), have them written for you, or combine both. It uses up to 10 per step unless you ask for more.
 5. **It tests a shortlist of models on each step.** You see the models and the estimated cost first. Each test case is run three times, and a model that clearly cannot pass is stopped early.
 6. **It reports and suggests.** For each step you see the recommended model, a backup, and their accuracy, cost and speed. If no model is good enough, it says so.
-7. **It can open pull requests.** One in each repository with a change, for you to review and merge.
+7. **It can check the whole flow first.** Name the function that starts your agent, such as `app.py:handle`. It runs your code with your current models, then with the new ones, and judges the final answers. With up to 3 steps to change it tries every combination of old and new; with more, it adds changes one at a time. It offers only a mix that does as well as today's. Python only, and your code really runs, so use a test setup.
+
+   Two settings in `model-selector.yaml` widen the search, at more time and money:
+
+   ```yaml
+   flow_check:
+     all_combinations_up_to: 3   # try every combination for up to this many steps
+     models_per_step: 1          # 2 also puts each step's second model in the combinations
+   ```
+8. **It can open pull requests.** One in each repository with a change, for you to review and merge.
 
 If it writes the examples, **read them before trusting the scores**. An AI can write a wrong "correct answer". The report flags cases where every model disagrees with the expected answer, but it cannot catch every mistake.
 

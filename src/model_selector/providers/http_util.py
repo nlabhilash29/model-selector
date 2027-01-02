@@ -185,7 +185,7 @@ def _request(method: str, url: str, headers: dict[str, str], timeout: float, jso
                 delay *= 2
                 continue
             if response.status_code >= 400:
-                hint = _unsupported_param_hint(response)
+                hint = _refusal_hint(response) or _unsupported_param_hint(response)
                 raise _NoRetry(f"provider returned HTTP {response.status_code}{hint}")
             if len(response.content) > MAX_HTTP_BYTES:
                 raise RuntimeError("provider response exceeded the size limit")
@@ -291,6 +291,26 @@ def name_settings(names: Iterable[str]) -> Iterator[None]:
 def _named_in(text: str, name: str) -> bool:
     words = (name, name.replace("_", " "), *_ALSO_CALLED.get(name, ()))
     return any(re.search(rf"(?<![a-z0-9_]){re.escape(word)}(?![a-z0-9_])", text) for word in words)
+
+
+_REFUSALS = {401: " (the API key was not accepted)", 402: " (the account is out of credit)"}
+
+
+def _refusal_hint(response) -> str:
+    """A fixed phrase for why a key or account was turned down. None of the response is copied."""
+    code = response.status_code
+    if code in {402, 403}:
+        try:
+            text = (response.text or "")[:800].lower()
+        except Exception:
+            text = ""
+        if "key limit exceeded" in text or "spending limit" in text:
+            return " (the API key's spending limit is reached)"
+        if "insufficient credit" in text or "insufficient_quota" in text:
+            return " (the account is out of credit)"
+        if code == 403:
+            return ""  # Other refusals have many causes, so none is guessed.
+    return _REFUSALS.get(code, "")
 
 
 def _unsupported_param_hint(response) -> str:

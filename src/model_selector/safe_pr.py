@@ -52,6 +52,7 @@ class StepChange:
     cost_usd: float = 0.0  # What the test request cost.
     question: str = ""  # "yes/no" or "pick-one" when the code will ask a decision model instead of sending a chat message.
     tests: list[str] = field(default_factory=list)  # Test files that use a file whose kind of call changes.
+    note: str = ""  # Something to know about an offered step.
 
     @property
     def offered(self) -> bool:
@@ -73,6 +74,7 @@ class SafeChanges:
     def __init__(self, repo: Path, tasks: list[dict[str, Any]], *, offline: bool, practice: bool, blocked: dict[str, str] | None = None) -> None:
         self.repo = repo
         self.blocked = blocked or {}  # Steps to leave out for a reason found before the code was read.
+        self.notes: dict[str, str] = {}
         self.offline = offline
         self.practice = practice  # Pretend models only: names are changed, nothing is redirected or tried.
         self.steps: list[StepChange] = []
@@ -104,6 +106,7 @@ class SafeChanges:
         other = SafeChanges(self.repo, self._tasks, offline=self.offline, practice=self.practice, blocked=self.blocked)
         other._outcomes = dict(self._outcomes)
         other._costs = dict(self._costs)
+        other.notes = dict(self.notes)
         _build(other, exclude={str(item) for item in step_ids}, check=False)
         return other
 
@@ -220,6 +223,8 @@ def _build(changes: SafeChanges, *, exclude: set[str], check: bool, on_step=None
         except LeaveOut as exc:
             _leave_out(step, str(exc))
             targets.pop(step.step_id, None)
+    for step in steps:
+        step.note = changes.notes.get(step.step_id, "")
     changes.steps = steps
     if changes.practice:
         changes.patch = _practice_patch(changes)
@@ -811,6 +816,39 @@ def tests_warning(step: StepChange) -> str:
     return f"tests in {named} use this code; if they fake the old call, update them before merging"
 
 
+def _flow_lines(changes: SafeChanges, flow: dict[str, Any]) -> list[str]:
+    """What the whole-flow check showed, said only about the changes it actually ran."""
+    here = (flow.get("repos") or {}).get(str(changes.repo))
+    if not here or not (here["tested"] or here["outside"]):
+        return []
+    outside = set(here["outside"])
+    mine = {step.step_id: step.new_model for step in changes.offered}
+    same = True
+    for repo, checked in flow["repos"].items():
+        final = mine if repo == str(changes.repo) else (flow.get("offered") or {}).get(repo)
+        if final is not None:
+            same = same and {key: value for key, value in final.items() if key not in set(checked["outside"])} == checked["tested"]
+    lines = ["## Whole-flow check", ""]
+    (good, total), (new_good, new_total) = flow["today"], flow["mix"]
+    if here["tested"] and same:
+        together = " together with the changes for the other repositories" if len(flow["repos"]) > 1 else ""
+        lines.append(
+            f"`{flow['start']}` was run on {flow['inputs']} inputs. Good final answers: {good} of {total} with the models used before, "
+            f"{new_good} of {new_total} with these changes{together}."
+        )
+        if flow.get("run_once"):
+            lines.append("These changes were run once only: the budget ran out before they could be run again.")
+    elif here["tested"]:
+        lines.append("The changes here are not the mix that the whole-flow check ran, so its result does not apply to them.")
+    not_run = [step.name for step in changes.offered if step.step_id in outside]
+    if not_run:
+        lines.append(f"Not run by that check, so resting on their own test only: {', '.join(not_run)}.")
+    partly = [step.name for step in changes.offered if step.step_id in set(here.get("partly") or [])]
+    if partly:
+        lines.append(f"Only some calls of these ran in that check: {', '.join(partly)}.")
+    return [*lines, ""]
+
+
 def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
     from model_selector.modes import _money_plain
 
@@ -836,7 +874,7 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
         if found.get("pick_quality") is not None:
             lines.append(
                 f"- Test result: score {found.get('pick_quality')} (target {found.get('quality_bar')}), "
-                f"typical time {found.get('pick_latency_p50_ms')} ms, cost {_money_plain(found.get('pick_cost_usd'))}"
+                f"median time {found.get('pick_latency_p50_ms')} ms, cost {_money_plain(found.get('pick_cost_usd'))}"
             )
         lines.append(f"- {_checked_text(changes, step)}")
         lines.append("")
@@ -864,6 +902,7 @@ def pull_request_body(changes: SafeChanges, run: dict[str, Any]) -> str:
             service = LABELS.get(services.get(name, ""), "")
             lines.append(f"- `{name}`" + (f": your {service} key" if service else ""))
         lines.append("")
+    lines += _flow_lines(changes, run.get("flow_check") or {})
     if changes.left_out:
         lines += ["## Left out", ""] + [f"- {step.name}: {step.reason}" for step in changes.left_out] + [""]
     lines += ["The full report is saved with the run.", ""]

@@ -43,6 +43,8 @@ def _step_lines(number: int, step: Any, left_out_by_you: bool) -> list[str]:
         lines.append(f"        {tests_warning(step)}")
     if step.new_routing and step.old_routing and step.new_routing != step.old_routing:
         lines.append(f"        requests will go to {step.new_routing} instead of {step.old_routing}")
+    if getattr(step, "note", ""):
+        lines.append(f"        {step.note}")
     return lines
 
 
@@ -81,6 +83,13 @@ def offer(run: dict[str, Any], *, repo: Path | list[Path], out_dir: Path, decisi
         return
     print_section("Checking the changes")
     changes = modes._safe_changes(run, repo=repo, decisions_path=decisions_path, quiet=True)
+    from model_selector import flow_screen
+    from model_selector.repo_changes import RepoChanges
+
+    part = RepoChanges(Path(repo).expanduser().resolve(), Path(repo).name, "", changes)
+    if not flow_screen.offer(run, [part]):
+        return
+    changes = part.changes
     skipped: set[str] = set()
     print_section("Pull request")
     print("\n".join(screen_lines(changes, skipped)), flush=True)
@@ -142,6 +151,11 @@ def _offer_each(run: dict[str, Any], repos: list[Path], *, out_dir: Path, decisi
     print_section("Checking the changes")
     with progress_work("Trying each change…"):
         everything = prepare_all(run, repos, decisions_path=decisions_path)
+    from model_selector import flow_screen
+
+    if not flow_screen.offer(run, everything.repos):
+        return
+    everything.cost_usd = flow_screen._test_costs(everything.repos)
     skipped: set[tuple[Path, str]] = set()
     print_section("Pull requests")
     lines, numbers = repo_screen(everything, skipped)
@@ -179,6 +193,11 @@ def _open_each(run: dict[str, Any], ready: list[Any], *, out_dir: Path, extra_co
     from model_selector.privacy import safe_error
 
     done: list[tuple[Any, str | None, list[str]]] = []
+    if run.get("flow_check"):
+        # What every repository ends up with, as a step may have been left out since the check.
+        run["flow_check"]["offered"] = {repo: {} for repo in run["flow_check"]["repos"]}
+        for part in ready:
+            run["flow_check"]["offered"][str(part.changes.repo)] = {step.step_id: step.new_model for step in part.changes.offered}
     for part in ready:
         print(f"\n{part.label}", flush=True)
         problems: list[str] = []
@@ -217,7 +236,7 @@ def _open_each(run: dict[str, Any], ready: list[Any], *, out_dir: Path, extra_co
             for line in lines[1:]:
                 print(f"{gap}{line}", flush=True)
     report = Path(out_dir) / "report.html"
-    spent = float((run.get("budget") or {}).get("spent_usd") or 0.0) + extra_cost
+    spent = float((run.get("budget") or {}).get("spent_usd") or 0.0) + extra_cost + float(run.get("flow_spent_usd") or 0.0)
     print(f"  {'Your report':<{width}} : {report}", flush=True)
     print(f"  {'Total spent':<{width}} : ${spent:.2f}", flush=True)
     _offer_report(report)
@@ -225,7 +244,7 @@ def _open_each(run: dict[str, Any], ready: list[Any], *, out_dir: Path, extra_co
 
 def _finish(run: dict[str, Any], *, out_dir: Path, extra_cost: float, link: str | None = None, count: int = 0) -> None:
     report = Path(out_dir) / "report.html"
-    spent = float((run.get("budget") or {}).get("spent_usd") or 0.0) + extra_cost
+    spent = float((run.get("budget") or {}).get("spent_usd") or 0.0) + extra_cost + float(run.get("flow_spent_usd") or 0.0)
     if link:
         noun = "change" if count == 1 else "changes"
         print_section("Pull request opened")
