@@ -11,6 +11,8 @@ What is planned next. These are ideas and improvements, not promises, and the or
 
 - Say that testing is about to start, as soon as you answer question 8
 - Show your budget next to the total spent
+- Say more plainly, on the whole-flow check screens, what one run is, why today's models run twice and what the score column means
+- A shorter summary for each step, without repeating the accuracy and time
 
 ## Faster and more accurate
 
@@ -24,6 +26,8 @@ What is planned next. These are ideas and improvements, not promises, and the or
 - The whole-flow check runs a function you name, over one or more repositories. Still to do: suggest the starting function for you
 - Check flows that answer later, through a queue, and services that do not start with Docker Compose
 - Check flows written in JavaScript and TypeScript
+- Look into checking services that run on Kubernetes or in the cloud
+- Help with test data for services that need a filled database
 
 ## Pull requests
 

@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
+
+- A whole-flow check before the pull request: your agent is run with today's models and with new ones, the final answers are judged, and only a mix that does as well is offered. With up to 3 steps to change, every combination is tried.
+- It runs a Python function, or services started with Docker Compose, with optional extra request fields and a login header.
+- The plan, a list that fills in as it runs, and a result with accuracy, cost and median time before and after.
+- Question 6 is shown again on a later run, so the list can still be checked.
+- Each step's result shows accuracy and median time, and a refused request says why.
+- `--version` now matches the release.
+
+## 0.1.1 to 0.1.3
 
 - Every model is now tested with the request your code sends: its system and user messages, JSON reply, temperature, reply limit and stop text. An empty or unreadable reply counts as wrong, and a model that refuses one of your settings is not recommended.
 - A change to a call that asks for JSON is tried several times, and left out if the new model returns an empty or unreadable result.

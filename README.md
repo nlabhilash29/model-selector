@@ -55,18 +55,53 @@ Each choice comes with its score, cost and speed. If no model is good enough, th
 4. **It gets test cases.** Bring your own (JSONL, DeepEval, Promptfoo or Braintrust), have them written for you, or combine both. It uses up to 10 per step unless you ask for more.
 5. **It tests a shortlist of models on each step.** You see the models and the estimated cost first. Each test case is run three times, and a model that clearly cannot pass is stopped early.
 6. **It reports and suggests.** For each step you see the recommended model, a backup, and their accuracy, cost and speed. If no model is good enough, it says so.
-7. **It can check the whole flow first.** Name the function that starts your agent, such as `app.py:handle`. It runs your code with your current models, then with the new ones, and judges the final answers. With up to 3 steps to change it tries every combination of old and new; with more, it adds changes one at a time. It offers only a mix that does as well as today's. For services that call each other, give it your Docker Compose file and a local address instead; this needs Docker Desktop, or Docker with Compose, running. It can send other JSON fields and a login header with each request; use a test login, as your service receives it. It runs them as a separate project with its own volumes (which start empty) and removes it afterwards; a file that shares volumes, networks, folders or your computer's network with your other work is refused. If a service hides a failed model request and logs nothing recognisable, its fallback answer is judged like any other. Python only for the function way, and your code really runs, so use a test setup.
-
-   Two settings in `model-selector.yaml` widen the search, at more time and money:
-
-   ```yaml
-   flow_check:
-     all_combinations_up_to: 3   # try every combination for up to this many steps
-     models_per_step: 1          # 2 also puts each step's second model in the combinations
-   ```
+7. **It can check the whole flow first.** Each step can pass on its own and still make the final answer worse. [Check the whole flow](#check-the-whole-flow) runs the steps together.
 8. **It can open pull requests.** One in each repository with a change, for you to review and merge.
 
 If it writes the examples, **read them before trusting the scores**. An AI can write a wrong "correct answer". The report flags cases where every model disagrees with the expected answer, but it cannot catch every mistake.
+
+## Check the whole flow
+
+Before a pull request, audit offers to run your whole agent with today's models and then with new ones, and to offer only a mix that does as well. Your code really runs, so use a test setup.
+
+**It works for Python code.** Calls written in JavaScript or TypeScript are tested step by step and can go in a pull request, but they are not checked as a flow.
+
+You say where the flow starts, in one of two ways.
+
+**A function.** For an agent that runs in one Python program, type the file and function, such as `app.py:handle`. The function takes one message and returns the answer.
+
+**Docker Compose.** For services that call each other, type `d`. You need Docker Desktop, or Docker with Compose, running. It asks for:
+
+| Question | Example |
+| --- | --- |
+| Compose file | `docker-compose.yml` |
+| Address to send each input to, on your own computer | `http://localhost:8000/handle` |
+| Field that holds the input, or Enter to send plain text | `message` |
+| Other fields every request needs, as JSON, or Enter | `{"customer_id": "test-1"}` |
+| Login header your service needs, or Enter | `Authorization` |
+| Its value, typed hidden: nothing shows as you type or paste, then press Enter | `Bearer my-test-token` |
+
+Each input is sent as a POST request. Use a test login: your service receives it. The value is not saved and is left out of anything shown or sent to a model.
+
+The services run as a separate project with their own volumes, which **start empty**, and are removed afterwards. A Compose file that shares volumes, networks, folders or your computer's network with your other work is refused; use a separate test file. Services that answer later, through a queue, are not supported. If a service hides a failed model request and logs nothing recognisable, its fallback answer is judged like any other.
+
+**What happens**
+
+1. It writes 5 test messages for your flow, or you give up to 20 of your own as lines of `{"input": "...", "expected": "..."}`.
+2. It shows the plan, the number of runs and the likely cost, and waits for your yes. One run sends every message 3 times.
+3. Today's models run twice. That is the score to match.
+4. With up to 3 steps to change, it tries every combination of old and new. With more, it adds changes one at a time.
+5. The best are run once more, and you see the recommended mix beside today's accuracy, cost and time.
+
+A run takes from a few minutes to about an hour. To stop early, press Ctrl+C.
+
+Two settings in `model-selector.yaml` widen the search, at more time and money:
+
+```yaml
+flow_check:
+  all_combinations_up_to: 3   # try every combination for up to this many steps
+  models_per_step: 1          # 2 also puts each step's second model in the combinations
+```
 
 ## Try it free, with made-up results
 
@@ -123,7 +158,7 @@ model-selector audit path/to/first-repo --repo path/to/second-repo
 
 ## Your data
 
-To find the steps in your agent, the parts of your code around each model call are sent to a model you approve, through your own provider. It asks before sending, and you can see the list of files first.
+To find the steps in your agent, the parts of your code around each model call are sent to a model you approve, through your own provider. It asks before sending, and you can see the list of files first. The whole-flow check also sends the file where your flow starts, your prompts, and the inputs and final answers to that model.
 
 Before anything is sent to a model, the tool removes emails, phone numbers and similar details. This can miss things, so do not test with sensitive data you could not afford to share. Reports contain your test examples and the models' answers. Read one before you pass it on.
 
