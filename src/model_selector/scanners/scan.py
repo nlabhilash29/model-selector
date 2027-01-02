@@ -463,7 +463,32 @@ def _const_str(node: ast.AST, fixed: dict[str, str] | None = None) -> str | None
     return None
 
 
+def _system_text(node: ast.Call, fixed: dict[str, str] | None = None) -> str | None:
+    """Instructions given beside the messages, as Claude's `system` and OpenAI's `instructions` are."""
+    for kw in node.keywords:
+        if kw.arg not in {"system", "instructions"}:
+            continue
+        if not isinstance(kw.value, ast.List):
+            return _const_str(kw.value, fixed)
+        chunks = [
+            _const_str(value, fixed)
+            for block in kw.value.elts
+            if isinstance(block, ast.Dict)
+            for key, value in zip(block.keys, block.values)
+            if isinstance(key, ast.Constant) and key.value == "text"
+        ]
+        return "\n".join(chunk for chunk in chunks if chunk) or None
+    return None
+
+
 def _extract_prompt(node: ast.Call, fixed: dict[str, str] | None = None) -> str | None:
+    """What the model is told: any instructions given on their own, then the message text."""
+    said = _system_text(node, fixed)
+    rest = _message_prompt(node, fixed)
+    return "\n".join(part for part in (said, rest) if part) or None
+
+
+def _message_prompt(node: ast.Call, fixed: dict[str, str] | None = None) -> str | None:
     for key in ("prompt", "input", "content"):
         value = _kw_or_arg(node, key, fixed)
         if value:
@@ -615,7 +640,7 @@ def _regex_model(text: str) -> str | None:
 
 _UNREAD: Any = object()
 _JS_NAME = r"[A-Za-z_$][\w$]*"
-_JS_TEXT_KEY = re.compile(r"""(?<![\w$.])(["']?)(?:content|prompt)\1\s*[:=]\s*(?=["'`\w$])""")
+_JS_TEXT_KEY = re.compile(r"""(?<![\w$.])(["']?)(?:content|prompt|system|instructions)\1\s*[:=]\s*(?=["'`\w$])""")
 _JS_MODEL_KEY = re.compile(r"""(?<![\w$.])(["']?)model\1\s*:\s*(?=["'`\w$])""")
 _JS_CONSTANT = re.compile(rf"^(?:export\s+)?const\s+({_JS_NAME})(?:\s*:\s*string)?\s*=\s*(?=[\"'`\w$])", re.M)
 _JS_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\n": ""}
