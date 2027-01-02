@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -299,6 +301,190 @@ def test_the_claim_falls_when_another_repository_leaves_a_step_out(tmp_path):
     assert "12 of 15" in "\n".join(_flow_lines(changes, flow))
     flow["offered"] = {str(tmp_path): {"a": "x"}, "other": {}}
     assert "does not apply" in "\n".join(_flow_lines(changes, flow))
+
+
+# --- services run by Docker Compose -------------------------------------------------
+
+
+@pytest.mark.parametrize("typed", ["http://api.example.com/handle", "https://localhost/x", "ftp://localhost/x", "http://localhost:abc/", "http://me:pw@localhost/x"])
+def test_inputs_are_only_sent_to_this_computer(typed):
+    from model_selector import flow_compose as compose
+
+    with pytest.raises(flows.FlowStopped):
+        compose.local_address(typed)
+    assert compose.local_address("localhost:8000/handle") == "http://localhost:8000/handle"
+    assert "secret" not in compose.shown_address("http://localhost:8000/h?token=secret")
+
+
+def _service(tmp_path, **extra):
+    return {"build": {"context": str(tmp_path / "base" / "app")}, **extra}
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"volumes": {"pg": {"external": True}}},
+        {"volumes": {"pg": {"driver_opts": {"device": "/srv/pg"}}}},
+        {"networks": {"live": {"external": True}}},
+        {"services": {"db": {"volumes": [{"type": "bind", "source": "/srv/pgdata", "target": "/var/lib/pg"}]}}},
+        {"services": {"api": {"volumes": [{"type": "bind", "source": "/var/run/docker.sock", "target": "/s"}]}}},
+        {"services": {"api": {"privileged": True}}},
+        {"services": {"api": {"volumes_from": ["container:prod"]}}},
+        {"services": {"api": {"build": {"context": "/home/me/code"}}}},
+    ],
+)
+def test_anything_shared_with_the_persons_other_work_stops_the_check(tmp_path, config):
+    from model_selector import flow_compose as compose
+
+    assert compose.unsafe_parts(config, tmp_path / "base")
+
+
+def test_the_check_has_its_own_volumes_networks_and_images(tmp_path):
+    from model_selector import flow_compose as compose
+
+    config = {
+        "name": "prod",
+        "volumes": {"pg": {"name": "prod_pgdata"}},
+        "networks": {"default": {"name": "prod_default"}},
+        "services": {
+            "api": _service(
+                tmp_path,
+                image="me/app",
+                container_name="api",
+                environment={"MISTRAL_API_KEY": "sk-from-env-file", "PASSWORD": "pa$$word", "PYTHONPATH": "/app"},
+            ),
+            "worker": {"image": "me/app:latest"},
+            "db": {"image": "postgres"},
+        },
+    }
+    config["services"]["api"]["build"].update(tags=["me/app:stable"], args={"TOKEN": "build-secret"})
+    assert compose.unsafe_parts(config, tmp_path / "base") == []
+    made, values = compose.isolated(config, tmp_path / "base", tmp_path / "trace", "check-1")
+    written = str(made)
+    assert not any(secret in written for secret in ("sk-from-env-file", "pa$", "build-secret", "prod", "me/app:stable"))
+    assert "pa$word" in values.values() and "build-secret" in values.values()
+    api, worker, db = (made["services"][name] for name in ("api", "worker", "db"))
+    assert api["image"] == worker["image"] == "check-1/api" and db["image"] == "postgres" and "container_name" not in api
+    assert api["environment"]["PYTHONUNBUFFERED"] == "1" and api["environment"]["OPENROUTER_API_KEY"] is None
+    assert "OPENROUTER_API_KEY" not in db["environment"]  # Keys go only to the person's own services.
+
+
+@pytest.mark.parametrize("mode", ["host", "live_net", "container:prod", "service:db"])
+def test_a_service_on_another_network_of_the_computer_stops_the_check(tmp_path, mode):
+    from model_selector import flow_compose as compose
+
+    assert compose.unsafe_parts({"services": {"api": {"network_mode": mode}}}, tmp_path)
+
+
+def test_which_log_lines_mean_what():
+    from model_selector import flow_compose as compose
+
+    assert not compose._MODEL_LOG.search("FileNotFoundError: cache miss") and not compose._MODEL_LOG.search("ModuleNotFoundError: x")
+    assert compose._MODEL_LOG.search('HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 404 Not Found"')
+    assert compose._BUSY_LOG.search("Error code: 529 - overloaded_error") and not compose._MODEL_LOG.search("Error code: 429")
+    assert compose._BUSY_LOG.search('POST https://openrouter.ai/api/v1 "HTTP/1.1 502 Bad Gateway"')
+
+
+def test_the_address_must_be_one_of_these_services():
+    from model_selector import flow_compose as compose
+
+    config = {"services": {"api": {"ports": [{"published": "18231"}]}}}
+    compose.check_address(config, "http://localhost:18231/x")
+    with pytest.raises(flows.FlowStopped):
+        compose.check_address(config, "http://localhost:18232/x")
+
+
+def test_a_changed_repository_that_no_service_is_built_from_stops_the_check(tmp_path):
+    from model_selector import flow_compose as compose
+
+    copies = [tmp_path / "one", tmp_path / "two"]
+    config = {"services": {"api": {"build": {"context": str(copies[0])}}}}
+    compose.check_covers(config, ["diff", ""], copies)
+    with pytest.raises(flows.FlowStopped):
+        compose.check_covers(config, ["diff", "diff"], copies)
+
+
+def test_a_step_counts_only_when_the_changed_file_itself_ran(tmp_path):
+    from model_selector import flow_compose as compose
+
+    repo, copy = tmp_path / "repo", tmp_path / "copy"
+    for folder, text in ((repo, "MODEL = 'old'\n"), (copy, "MODEL = 'new'\n")):
+        folder.mkdir()
+        (folder / "main.py").write_text(text, encoding="utf-8")
+    new, old = compose.fingerprint(copy / "main.py"), compose.fingerprint(repo / "main.py")
+    assert compose.what_ran({(new, "sort")}, [(0, "main.py")], [repo], [copy]) == [(0, "main.py", "sort")]
+    assert compose.what_ran({("another", "sort")}, [(0, "main.py")], [repo], [copy]) == []
+    with pytest.raises(flows.FlowStopped):
+        compose.what_ran({(old, "sort")}, [(0, "main.py")], [repo], [copy])
+
+
+def test_a_service_notes_the_contents_of_what_ran(tmp_path):
+    import subprocess as sp
+
+    from model_selector import flow_compose as compose
+
+    trace = tmp_path / "trace"
+    (trace / "calls").mkdir(parents=True)
+    (trace / "sitecustomize.py").write_text((Path(flows.__file__).with_name("flow_trace.py")).read_text(encoding="utf-8"), encoding="utf-8")
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "main.py").write_text("def sort(text):\n    return text\n\nsort('x')\n", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(trace), "MODEL_SELECTOR_TRACE_OUT": str(trace / "calls"), "MODEL_SELECTOR_SERVICE": "api"}
+    sp.run([sys.executable, str(app / "main.py")], env=env, check=True)
+    assert (compose.fingerprint(app / "main.py"), "sort") in compose.read_trace(trace)
+
+
+def test_a_rate_limit_a_service_logged_means_the_input_is_sent_again(monkeypatch):
+    from model_selector import flow_compose as compose
+
+    monkeypatch.setenv("MODEL_SELECTOR_FLOW_WAITS", "0,0")
+    monkeypatch.setattr(compose, "_send", lambda url, field, text: {"output": "fallback answer", "tries": 1})
+    logs = iter([["api | openai.RateLimitError: Error code: 429"], []])
+    row, said = compose._try_input("u", "m", "hi", lambda: next(logs))
+    assert row["tries"] == 2 and not row.get("busy") and not said
+    row, _said = compose._try_input("u", "m", "hi", lambda: ["api | Rate limit exceeded"])
+    assert row["busy"]
+    _row, said = compose._try_input("u", "m", "hi", lambda: ["api | openai.NotFoundError: model not found"])
+    assert "NotFoundError" in said
+
+
+def test_a_failed_second_run_is_not_averaged_away():
+    results = iter([flows.Score(12, 12), flows.Score(11, 12), flows.Score(0, 0, verdict=False), flows.Score(10, 12), flows.Score(0, 0, verdict=False)])
+    outcome = flows.search([_step("a", "x")], lambda mix: next(results))
+    assert outcome.chosen == {}
+
+
+def test_a_changed_step_that_stops_running_fails_the_mix():
+    task = {"call_sites": [{"file": "main.py", "enclosing": "one"}]}
+    flow = flows.Flow.__new__(flows.Flow)
+    flow.steps = [flows.Step("a", "a", task, "gpt-4o", [], homes=[(0, task)])]
+    flow.today_ran = {(0, "main.py", "one")}
+    assert flow.missing({"a": {}}, set()) and not flow.missing({"a": {}}, {(0, "main.py", "one")}) and not flow.missing({}, set())
+
+
+def test_a_key_filled_into_a_command_or_label_is_not_written(tmp_path):
+    from model_selector import flow_compose as compose
+
+    (tmp_path / ".env").write_text("REDIS_PASSWORD='only-in-env-file'\n# X=comment\n", encoding="utf-8")
+    secrets = compose.env_file_values([tmp_path])
+    config = {
+        "services": {
+            "api": {"environment": {"API_KEY": "key-value-123"}, "command": ["serve", "--key", "key-value-123"], "labels": {"k": "key-value-123"}},
+            "cache": {"image": "redis", "command": "redis-server --requirepass only-in-env-file", "healthcheck": {"test": "ping -a only-in-env-file"}},
+        }
+    }
+    made, values = compose.isolated(config, tmp_path, tmp_path, "p", secrets=secrets)
+    assert "key-value-123" not in str(made) and "only-in-env-file" not in str(made)
+    assert "only-in-env-file" in values.values()
+
+
+def test_only_ordinary_mounts_are_allowed(tmp_path):
+    from model_selector import flow_compose as compose
+
+    assert compose.unsafe_parts({"services": {"a": {"volumes": [{"type": "npipe", "source": "x", "target": "y"}]}}}, tmp_path)
+
+
+# --- what is shown while it runs and afterwards ---------------------------------------
 
 
 # --- one change at a time: nothing may lower the best score so far ------------------------
@@ -669,3 +855,195 @@ def test_the_list_is_redrawn_without_eating_what_is_above_it(monkeypatch):
     board.printed_below()
     board.line_started()
     assert board.drawn == 0
+
+
+# --- Docker is found and checked as soon as it is chosen ----------------------------------
+
+
+def test_docker_is_found_in_its_usual_folder(tmp_path, monkeypatch):
+    import os
+
+    from model_selector import flow_compose as compose
+
+    tool = tmp_path / ("docker.exe" if os.name == "nt" else "docker")  # Windows finds a command by its extension.
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(compose, "_usual_folders", lambda: [tmp_path])
+    assert os.path.normcase(compose._docker()) == os.path.normcase(str(tool))
+    assert os.environ["PATH"].split(os.pathsep)[-1] == str(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(compose, "_usual_folders", lambda: [])
+    with pytest.raises(flows.FlowStopped, match="not found"):
+        compose._docker()
+
+
+@pytest.mark.parametrize(
+    "answers,said",
+    [((1, ""), "not running"), ((0, ""), "not running"), ((0, "28.0"), "Compose did not respond")],
+)
+def test_a_docker_problem_is_said_plainly(monkeypatch, answers, said):
+    from model_selector import flow_compose as compose
+
+    def run(command, **_):
+        code, out = (1, "") if "compose" in command else answers
+        return subprocess.CompletedProcess(command, code, out, "")
+
+    monkeypatch.setattr(compose, "_docker", lambda: "docker")
+    monkeypatch.setattr(compose, "_run", run)
+    with pytest.raises(flows.FlowStopped, match=said):
+        compose.check_docker()
+
+
+def test_a_docker_problem_brings_back_the_question_before_any_other(capsys, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from model_selector import flow_compose as compose
+    from model_selector import flow_screen, interactive
+
+    asked, typed = [], iter(["d", "s"])
+
+    def stopped():
+        raise flows.FlowStopped("Docker is installed but not running.")
+
+    monkeypatch.setattr(compose, "check_docker", stopped)
+    monkeypatch.setattr(interactive, "ask", lambda prompt, **_: asked.append(prompt) or next(typed))
+    assert flow_screen._start([SimpleNamespace(repo=tmp_path, changes=None)], tmp_path) is None
+    assert asked == ["Flow starts at: ", "Flow starts at: "]
+    assert "not running" in capsys.readouterr().out
+
+
+def test_a_flow_that_cannot_start_is_asked_for_again(capsys, monkeypatch, tmp_path):
+    from model_selector import callguard, flow_screen
+
+    starts = iter([("compose",), ("compose",), None])
+    kept = []
+
+    def checked(run, parts, started, folder, written):
+        kept.append(written)
+        raise flow_screen._CouldNotStart("Your services did not build: boom")
+
+    monkeypatch.setattr(flow_screen, "_start", lambda parts, folder: next(starts))
+    monkeypatch.setattr(flow_screen, "_checked", checked)
+    assert flow_screen._check({}, [], tmp_path) is True
+    assert len(kept) == 2 and kept[0] is kept[1]  # Inputs already written are kept.
+    assert "did not build" in capsys.readouterr().out
+
+
+# --- other fields and a login header -------------------------------------------------------
+
+
+def test_the_other_fields_and_login_header_reach_the_service_and_nothing_else_sees_the_value():
+    import json as _json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from model_selector import flow_compose as compose
+
+    got = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            got.append((_json.loads(body), self.headers.get("Authorization"), self.headers.get("Content-Type")))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"you sent tok-secret-123")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/x"
+        flow = compose.ComposeFlow([], __import__("pathlib").Path("c.yml"), url, "message", None, {}, {"channel": "web"}, ("Authorization", "Bearer tok-secret-123"))
+        row, _said = compose._try_input(url, "message", "hi", lambda: [], **flow.request)
+    finally:
+        server.shutdown()
+    assert got == [({"channel": "web", "message": "hi"}, "Bearer tok-secret-123", "application/json")]
+    assert row["output"] == "you sent [hidden]"
+
+
+def _compose_answers(monkeypatch, typed, secret=""):
+    from model_selector import flow_compose as compose
+    from model_selector import flow_screen, interactive
+
+    answers = iter(typed)
+    monkeypatch.setattr(compose, "check_docker", lambda: None)
+    monkeypatch.setattr(compose, "find_compose", lambda text, repos: text)
+    monkeypatch.setattr(compose.ComposeFlow, "check_file", lambda self: None)
+    monkeypatch.setattr(interactive, "ask", lambda *_a, **_k: next(answers))
+    monkeypatch.setattr(flow_screen, "_read_hidden", lambda *_a: secret.pop(0) if isinstance(secret, list) else secret)
+    return flow_screen._start_compose([], None)
+
+
+def test_each_new_question_says_what_to_type_and_shows_an_example(capsys, monkeypatch):
+    found = _compose_answers(
+        monkeypatch, ["c.yml", "localhost:8000/h", "message", '{"a": }', "[1]", '{"message": 1}', '{"id": "t"}', "Authorization: Bearer x", "Authorization"], "Bearer abc123"
+    )
+    assert found == ("compose", "c.yml", "http://localhost:8000/h", "message", {"id": "t"}, ("Authorization", "Bearer abc123"))
+    out = capsys.readouterr().out
+    for said in ("Example: message", 'Example: {"customer_id": "test-1", "channel": "web"}', "Example: Authorization", "Example: Bearer my-test-token"):
+        assert said in out
+    assert "not valid JSON" in out and "inside { }" in out and "already holds the input" in out and "only the header's name" in out
+    assert "abc123" not in out
+
+
+def test_enter_skips_what_is_not_needed(monkeypatch):
+    assert _compose_answers(monkeypatch, ["c.yml", "localhost:8000/h", "message", "", ""])[3:] == ("message", {}, None)
+    # Plain text has no room for other fields, so they are not asked for.
+    assert _compose_answers(monkeypatch, ["c.yml", "localhost:8000/h", "", ""])[3:] == ("", {}, None)
+
+
+@pytest.mark.parametrize(
+    "value,echo",
+    [
+        ("Bearer abcdefgh12:SECRETtail", "x" * 250 + " Bearer abcdefgh12:SECRETtail"),
+        ("session=SECRETsess123; theme=dark", "hello session SECRETsess123"),
+        ('Digest k="SECRETq1value"', '{"got": "Digest k=\\"SECRETq1value\\""}'),
+        ("Basic dXNlcjpTRUNSRVRwYXNz", "user SECRETpass"),
+        ("SECRET" + "z" * 3000, "NotFoundError " + "y" * 500 + " SECRET" + "z" * 3000),
+    ],
+)
+def test_no_part_of_a_login_value_is_left_to_show(value, echo):
+    from model_selector import flow_compose as compose
+
+    left = compose.hide(echo, compose.private_parts(value))
+    assert "SECRET" not in left and "zzzzzzzz" not in left
+
+
+def test_a_short_login_value_leaves_ordinary_words_alone():
+    from model_selector import flow_compose as compose
+
+    assert compose.hide("the latest test", compose.private_parts("test")) == "the latest [hidden]"
+
+
+def test_enter_at_the_header_value_goes_back(monkeypatch, capsys):
+    found = _compose_answers(monkeypatch, ["c.yml", "localhost:8000/h", "message", "", "Authorization", ""], secret=[""])
+    assert found[-1] is None and "No value typed" in capsys.readouterr().out
+
+
+def test_a_service_that_turns_the_login_down_says_so():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from model_selector import flow_compose as compose
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(b"bad token tok-secret-123")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        row = compose._send(f"http://127.0.0.1:{server.server_port}/x", "message", "hi", login=("Authorization", "tok-secret-123"))
+    finally:
+        server.shutdown()
+    assert row["turned_down"] and "tok-secret-123" not in row["error"]

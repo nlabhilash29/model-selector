@@ -728,6 +728,8 @@ def judge(cases: list[dict[str, str]], results: list[dict[str, Any]], cfg: dict[
 class Flow:
     """A flow over one or more repositories: builds each mix of models, runs it and judges it."""
 
+    label = ""  # How the flow was started, for the pull request.
+    today_ran: set[tuple[int, str, str]] = set()
     on_short: Callable[[float], bool] | None = None  # Asks for a bigger budget. True when it was given.
     on_start: Callable[[], None] | None = None  # Told when the running line is about to be shown.
     on_print: Callable[[], None] | None = None  # Told when something else was printed.
@@ -840,6 +842,14 @@ class Flow:
         self.spent += callguard.spent_usd() - before
         return score
 
+    def execute(self, patches: list[str], inputs: list[str]) -> dict[str, Any]:
+        """Run the program on copies with these changes, RUNS times for each input."""
+        copies, start = copy_with(self.repos, patches, self.file, self.folder)
+        try:
+            return run_flow(self.python, copies, start, self.function, inputs, self.folder, self.repos)
+        finally:
+            shutil.rmtree(copies[0].parent, ignore_errors=True)
+
     def _record(self, cost: float) -> None:
         """The program's own requests are not seen by this tool, so their estimated cost is counted."""
         from model_selector import callguard
@@ -852,13 +862,9 @@ class Flow:
     def _evaluate(self, mix: dict[str, dict[str, Any]], patches: list[str]) -> Score | None:
         from model_selector import callguard
 
-        copies, start = copy_with(self.repos, patches, self.file, self.folder)
         per_run = self.per_run(mix)
         self._record(per_run * len(self.cases) * RUNS)  # Counted first, so a run that hangs is not free.
-        try:
-            out = run_flow(self.python, copies, start, self.function, [case["input"] for case in self.cases], self.folder, self.repos)
-        finally:
-            shutil.rmtree(copies[0].parent, ignore_errors=True)
+        out = self.execute(patches, [case["input"] for case in self.cases])
         results = out["results"]
         extra = sum(int(row.get("tries") or 1) - 1 for row in results)
         if extra:
@@ -868,7 +874,10 @@ class Flow:
                 f"Your program loaded {out['leaked'][0]} from your own folder instead of the copy, so the changes were not what ran. "
                 "This happens when the repository is installed into the Python that runs it."
             )
-        self.called |= {(int(number), str(file), str(name)) for number, file, name in out["called"]}
+        ran = {(int(number), str(file), str(name)) for number, file, name in out["called"]}
+        if not mix:
+            self.today_ran = self.today_ran | ran  # Anything today's models ever reached.
+        self.called |= ran
         busy = next((row for row in results if row.get("busy")), None)
         if busy:
             # Counting these as bad answers would make one side look worse than it is.
@@ -876,6 +885,11 @@ class Flow:
         refused = next((row for row in results if row.get("refused")), None)
         if refused:
             raise FlowStopped(f"A key was missing or turned down, so the results cannot be compared. It said: {refused['error'][:200]}")
+        if out.get("model_error"):
+            # The program logged a model request that failed, even if it answered something anyway.
+            if not mix:
+                raise FlowStopped(f"A model request failed with today's models, so there is nothing fair to compare with. It said: {out['model_error'][:200]}")
+            return Score(0, 0, verdict=False)
         if not mix and all(row.get("error") for row in results):
             raise FlowStopped(f"Your flow does not run with the models you use today: {results[0]['error']}")
         while True:
@@ -888,11 +902,24 @@ class Flow:
                 # Only the judging is tried again: the program has already run and been paid for.
                 if not (self.on_short and self.on_short(JUDGE_USD * ((len(results) + 14) // 15) * 2)):
                     return None  # Out of money: what was already checked still stands.
+        if mix and self.missing(mix, ran):
+            return Score(0, 0, verdict=False)  # A changed step did not run, so this result is not about it.
         answers = [{**row, "good": mark} for row, mark in zip(results, marks)]
         seconds = statistics.median([row["seconds"] for row in results]) if results else 0.0
         return Score(sum(marks), len(results), seconds, per_run, answers)
 
-    def _ran(self, step: Step) -> list[bool]:
+    def missing(self, mix: dict[str, dict[str, Any]], ran: set[tuple[int, str, str]]) -> bool:
+        """True when a call of a changed step ran with today's models and did not run with this mix."""
+        for step in self.steps:
+            if step.id not in mix:
+                continue
+            before = self._ran(step, self.today_ran)
+            after = self._ran(step, ran)
+            if any(was and not is_now for was, is_now in zip(before, after)):
+                return True
+        return False
+
+    def _ran(self, step: Step, called: set[tuple[int, str, str]] | None = None) -> list[bool]:
         from model_selector.safe_pr import _sites
 
         found = []
@@ -900,7 +927,7 @@ class Flow:
             for site in _sites(task):
                 file = str(site.get("file") or "").replace("\\", "/")
                 name = str(site.get("enclosing") or "").split(".")[-1]
-                found.append(any(home == number and file == seen and (not name or name == called) for number, seen, called in self.called))
+                found.append(any(home == number and file == seen and (not name or name == ran_name) for number, seen, ran_name in (self.called if called is None else called)))
         return found
 
     def in_flow(self, step: Step) -> bool:

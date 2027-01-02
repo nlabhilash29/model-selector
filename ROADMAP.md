@@ -22,7 +22,7 @@ What is planned next. These are ideas and improvements, not promises, and the or
 ## Quality across connected steps
 
 - The whole-flow check runs a function you name, over one or more repositories. Still to do: suggest the starting function for you
-- Check flows where separate services call each other over the network
+- Check flows that answer later, through a queue, and services that do not start with Docker Compose
 - Check flows written in JavaScript and TypeScript
 
 ## Pull requests

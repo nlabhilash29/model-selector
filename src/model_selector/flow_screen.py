@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+import re
 import shutil
 import sys
 import tempfile
@@ -44,8 +47,8 @@ def _usable(changes: Any) -> bool:
     return bool(not changes.offline and not changes.practice and changes.offered and any(str(step.file).endswith(".py") for step in changes.offered))
 
 
-def _start(parts: list[Any], folder: Path) -> tuple[Any, str, str, str] | None:
-    """Ask which function starts the flow, until it can be loaded or the person skips."""
+def _start(parts: list[Any], folder: Path) -> tuple[Any, ...] | None:
+    """Ask how the flow runs, until it can be started or the person skips."""
     from model_selector.interactive import ask
 
     model = str(flows._SETTINGS.get("reasoning_model")).split("/")[-1]
@@ -60,6 +63,7 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, str, str, str] | None:
     mark = bullet()
     print(f"  {mark} Type the file and function where your flow starts, for example 'app.py:handle'", flush=True)
     print("    (app.py is the file, handle is the function that calls your steps)", flush=True)
+    print(f"  {mark} Type 'd' if it runs with Docker Compose", flush=True)
     print(f"  {mark} Type 's' to skip\n", flush=True)
     repos = [part.repo for part in parts]
     while True:
@@ -67,6 +71,8 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, str, str, str] | None:
         if typed.lower() in {"", "s", "skip", "n"}:
             return None
         try:
+            if typed.lower() in {"d", "docker"}:
+                return _start_compose(parts, folder)
             file, function = flows.find_entry(typed, repos)
             try:
                 python = flows.find_python(repos, file, function, folder)
@@ -78,42 +84,174 @@ def _start(parts: list[Any], folder: Path) -> tuple[Any, str, str, str] | None:
                 if chosen.lower() in {"", "s", "skip"}:
                     return None
                 python = flows.find_python(repos, file, function, folder, chosen)
-            return file, function, python
+            return "function", file, function, python
         except flows.FlowStopped as exc:
             print(str(exc), flush=True)
+
+
+def _explain(title: str, say: str, example: str) -> None:
+    print(f"\n{title}\n  {say}\n  Example: {example}", flush=True)
+
+
+def _ask_extra(field: str) -> dict[str, Any]:
+    """Fields sent with every input, typed as JSON."""
+    from model_selector.interactive import ask
+
+    _explain("Other fields every request needs", "Type them as JSON, or press Enter if there are none.", '{"customer_id": "test-1", "channel": "web"}')
+    while True:
+        typed = ask("Other fields: ", optional=True).strip()
+        if not typed:
+            return {}
+        try:
+            found = json.loads(typed)
+        except ValueError as exc:
+            print(f"That is not valid JSON ({getattr(exc, 'msg', 'it could not be read')}). Use straight double quotes, as in the example.", flush=True)
+            continue
+        if not isinstance(found, dict):
+            print("Type names and values inside { }, as in the example.", flush=True)
+        elif field in found:
+            print(f"'{field}' already holds the input, so leave it out.", flush=True)
+        else:
+            return found
+
+
+def _read_hidden(prompt: str) -> str:
+    """Read one hidden line of any length. A terminal's own line reading stops at about 1,000 characters on a Mac."""
+    from model_selector.interactive import ask_secret
+
+    try:
+        import termios
+
+        if not sys.stdin.isatty():
+            return ask_secret(prompt)
+        fd = sys.stdin.fileno()
+        before = termios.tcgetattr(fd)
+    except (ImportError, OSError, ValueError):  # Windows reads hidden text a key at a time already.
+        return ask_secret(prompt)
+    quiet = termios.tcgetattr(fd)
+    quiet[3] &= ~(termios.ECHO | termios.ICANON)
+    quiet[6][termios.VMIN], quiet[6][termios.VTIME] = 1, 0
+    typed = bytearray()
+    try:
+        termios.tcsetattr(fd, termios.TCSADRAIN, quiet)
+        print(prompt, end="", flush=True)
+        while True:
+            key = os.read(fd, 1)
+            if key in (b"", b"\n", b"\r", b"\x04"):
+                break
+            if key in (b"\x7f", b"\x08"):
+                del typed[-1:]
+            elif key == b"\x15":  # Clear the line.
+                typed.clear()
+            else:
+                typed += key
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, before)
+        print(flush=True)
+    return typed.decode("utf-8", errors="replace")
+
+
+def _ask_login() -> tuple[str, str] | None:
+    """A header the service asks for. Its value is typed hidden and kept only while this runs."""
+    from model_selector.interactive import ask, ask_secret
+
+    _explain("Login header your service needs", "Type the header's name, or press Enter if there is none.", "Authorization")
+    while True:
+        name = ask("Header name: ", optional=True).strip()
+        if not name:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or name.lower() in {"host", "content-length", "content-type"}:
+            print("Type only the header's name, such as Authorization or X-Api-Key. Its value is asked next.", flush=True)
+            continue
+        _explain("Header value", "Type or paste it. It stays hidden and is not saved.", "Bearer my-test-token")
+        while True:
+            value = _read_hidden("Header value: ").strip()
+            if not value:
+                print("No value typed. Type the header's name again, or press Enter if there is none.", flush=True)
+                break
+            if value.isascii() and value.isprintable():
+                return name, value
+            print("Type the value on one line, in plain characters.", flush=True)
+
+
+def _start_compose(parts: list[Any], folder: Path) -> tuple[Any, ...]:
+    """Everything that can be checked for free is checked here, so a problem brings back the question."""
+    from model_selector import flow_compose as compose
+    from model_selector.interactive import ask
+
+    compose.check_docker()
+    repos = [part.repo for part in parts]
+    file = compose.find_compose(ask("Compose file: ", optional=True), repos)
+    url = compose.local_address(ask("Address to send each input to: ", optional=True))
+    compose.ComposeFlow([part.changes for part in parts], file, url, "", folder, flows._SETTINGS).check_file()
+    _explain("Field that holds the input", "Type its name, or press Enter to send the message as plain text.", "message")
+    field = ask("Field name: ", optional=True).strip()
+    extra = _ask_extra(field) if field else {}  # Plain text has no room for other fields.
+    return "compose", file, url, field, extra, _ask_login()
+
+
+class _CouldNotStart(flows.FlowStopped):
+    """The program did not run even once, so another try is offered."""
 
 
 def _check(run: dict[str, Any], parts: list[Any], folder: Path) -> bool:
     from model_selector import callguard
 
-    clash = flows.shared_names([part.repo for part in parts])
-    if clash:
-        named = ", ".join(f"'{name}'" for name in clash)
-        raise flows.FlowStopped(f"Your repositories both have {named}, so one could be run in place of the other.")
-    started = _start(parts, folder)
-    if started is None:
-        return True
-    file, function, python = started
+    written: dict[str, list[dict[str, str]]] = {}  # Inputs already paid for, kept for another try.
+    while True:
+        started = _start(parts, folder)
+        if started is None:
+            return True
+        try:
+            return _checked(run, parts, started, folder, written)
+        except _CouldNotStart as exc:
+            print(f"\n{exc}\nFix it and start the flow again, or type 's' to skip.", flush=True)
+
+
+def _checked(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder: Path, written: dict[str, Any]) -> bool:
+    from model_selector import callguard
+
+    if started[0] == "function":
+        # Only here do the repositories share one Python, where one's module could stand in for the other's.
+        clash = flows.shared_names([part.repo for part in parts])
+        if clash:
+            named = ", ".join(f"'{name}'" for name in clash)
+            raise flows.FlowStopped(f"Your repositories both have {named}, so one could be run in place of the other.")
     before, checked = callguard.spent_usd(), _test_costs(parts)
     try:
-        return _run(run, parts, file, function, python, folder)
+        return _run(run, parts, started, folder, written)
     finally:
         # Backup test requests are counted with the changes, so they are left out here.
         run["flow_spent_usd"] = float(run.get("flow_spent_usd") or 0.0) + callguard.spent_usd() - before - (_test_costs(parts) - checked)
 
 
-def _run(run: dict[str, Any], parts: list[Any], file: Path, function: str, python: str, folder: Path) -> bool:
+def _run(run: dict[str, Any], parts: list[Any], started: tuple[Any, ...], folder: Path, written: dict[str, Any] | None = None) -> bool:
     from model_selector import callguard
     from model_selector.interactive import ask, progress_work
 
-    flow = flows.Flow([part.changes for part in parts], file, function, python, folder, flows._SETTINGS)
+    changes = [part.changes for part in parts]
+    if started[0] == "compose":
+        from model_selector import flow_compose as compose
+
+        _kind, file, url, field, extra, login = started
+        flow: Any = compose.ComposeFlow(changes, file, url, field, folder, flows._SETTINGS, extra, login)
+        function, label = "", f"{file.name} → {compose.shown_address(url)}"
+        about = f"The program is a set of services. A request to it is one piece of text{f' in the field {field!r}' if field else ''}."
+    else:
+        _kind, file, function, python = started
+        flow = flows.Flow(changes, file, function, python, folder, flows._SETTINGS)
+        label, about = f"{file.name}:{function}", file.read_text(encoding="utf-8", errors="replace")
     flow.steps = flows.candidates(flow.changes, flows.ranking_order(run.get("ranking")))
     flow.limit = flows.run_limit(flows._SETTINGS, run.get("ranking"))
     callguard.record_approval("flow-check", {"file": str(file), "function": function})
     prompts = [str(site.get("prompt") or "") for step in flow.steps for site in step.task.get("call_sites") or [] if site.get("prompt")]
     print("")
-    with progress_work("Writing inputs for your flow…", done_text=f"{tick()} Inputs written"):
-        flow.cases = flows.write_inputs(file.read_text(encoding="utf-8", errors="replace"), prompts, flows._SETTINGS)
+    written = {} if written is None else written
+    if about in written:
+        flow.cases = written[about]
+    else:
+        with progress_work("Writing inputs for your flow…", done_text=f"{tick()} Inputs written"):
+            flow.cases = written[about] = flows.write_inputs(about, prompts, flows._SETTINGS)
     all_up_to, per_step = flows.limits(flows._SETTINGS)
     while True:
         needed = _plan(flow, all_up_to, per_step)
@@ -142,7 +280,12 @@ def _run(run: dict[str, Any], parts: list[Any], file: Path, function: str, pytho
     runs = []
     for number in (1, 2):
         board.today_running()
-        score = flow.evaluate({})
+        try:
+            score = flow.evaluate({})
+        except flows.FlowStopped as exc:
+            if number == 1:
+                raise _CouldNotStart(str(exc)) from None
+            raise
         if score is None:
             raise flows.FlowStopped("The budget does not cover the check.")
         runs.append(score)
@@ -155,6 +298,7 @@ def _run(run: dict[str, Any], parts: list[Any], file: Path, function: str, pytho
     outside = [step for step in changing if step not in flow.steps]
     if not flow.steps:
         raise flows.FlowStopped("Your flow did not reach any step that has a change, so there is nothing to compare.")
+    flow.label = label
     board.steps_are(flow.steps, every=flows.every_combination(flow.steps, all_up_to, per_step))
     outcome = flows.search(
         flow.steps, flow.evaluate, board, today,
@@ -650,7 +794,7 @@ def _results(run: dict[str, Any], parts: list[Any], flow: Any, outcome: Any, out
             }
             for part in parts
         },
-        "start": f"{flow.file.name}:{flow.function}",
+        "start": flow.label,
         "inputs": len(flow.cases),
         "today": [outcome.today.good, outcome.today.total],
         "mix": [outcome.mix.good, outcome.mix.total],
